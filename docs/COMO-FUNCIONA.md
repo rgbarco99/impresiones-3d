@@ -42,6 +42,20 @@ Pinia store (oData) → pantallas
 - **Sin conexión**: la cola se guarda en IndexedDB y se sube sola al volver la red.
 - **Historial**: cada guardado es un commit → historial completo y copia de seguridad gratis.
 
+### Imágenes (placas del .3mf y fotos)
+
+- Un `.3mf` es un ZIP. `src/lib/threemf.ts` lo abre en el navegador con `fflate` y solo
+  descomprime los metadatos (`Metadata/model_settings.config`, `slice_info.config`) y los
+  renders `Metadata/plate_N.png`; las mallas, que son casi todo el fichero, ni se tocan.
+- `src/lib/images.ts` recorta el margen transparente del render, lo deja en un cuadrado de
+  640 px como mucho y lo pasa a WebP (unos 10–30 KB).
+- La imagen se guarda en `photos/<uuid>.webp` del repo de datos. Hasta que se guarda la
+  impresión que la usa, espera en memoria; entonces sube **en el mismo commit** que el JSON
+  (operación `file` de la cola; los binarios van como *blob* de la API Git Data).
+- Para mostrarla: el repo es privado, así que un `<img src>` normal no sirve. `src/lib/photos.ts`
+  la pide con el token, la guarda en IndexedDB y crea una URL `blob:`. Como el nombre nunca se
+  repite, la copia local no caduca nunca.
+
 Este patrón (cola de operaciones + reintento optimista) es el mismo que usan las apps
 *offline-first*. En un proyecto SAP sería el equivalente a un *draft* local que se manda
 al backend cuando hay conexión, con control de concurrencia por ETag.
