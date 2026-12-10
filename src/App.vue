@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import SyncIndicator from './components/SyncIndicator.vue'
 import { THEME_STORAGE_KEY } from './plugins/vuetify'
-import { CURRENT_PHASE, SECTIONS } from './sections'
+import { SECTIONS } from './sections'
 import { useAuthStore } from './stores/auth'
 import { useDataStore } from './stores/data'
 
@@ -64,7 +64,7 @@ watch(
             :title="oSection.title"
             @click="onNavigate"
           >
-            <template v-if="oSection.phase > CURRENT_PHASE" #append>
+            <template v-if="!oSection.ready" #append>
               <v-chip size="x-small" variant="tonal">Fase {{ oSection.phase }}</v-chip>
             </template>
           </v-list-item>

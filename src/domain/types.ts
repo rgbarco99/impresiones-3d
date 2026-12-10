@@ -86,7 +86,8 @@ export interface Print extends BaseRecord {
   completedPct?: number // for failed/cancelled prints
   modelG?: number // model + support
   purgeG?: number // flushed + prime tower
-  usage: FilamentUsage[]
+  usage: FilamentUsage[] // sliced grams per spool (failed prints are prorated by completedPct)
+  usageEstimated?: boolean // split not measured (e.g. migrated from Notion, equal parts)
   failureCause?: FailureCause
   modelUrl?: string
   colors?: string[]

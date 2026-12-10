@@ -9,10 +9,14 @@ const HomeView = () => import('./views/HomeView.vue')
 const LoginView = () => import('./views/LoginView.vue')
 const PlaceholderView = () => import('./views/PlaceholderView.vue')
 const SettingsView = () => import('./views/SettingsView.vue')
+const PrintsView = () => import('./views/PrintsView.vue')
+const FilamentsView = () => import('./views/FilamentsView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
   settings: SettingsView,
+  prints: PrintsView,
+  filaments: FilamentsView,
 }
 
 const aRoutes: RouteRecordRaw[] = [

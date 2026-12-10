@@ -11,8 +11,8 @@ import {
   mdiWrench,
 } from '@mdi/js'
 
-/** Phase currently delivered; later sections show a placeholder. */
-export const CURRENT_PHASE = 0
+/** Phase in progress (Inicio shows it as "Ahora"). */
+export const CURRENT_PHASE = 1
 
 export interface Section {
   path: string
@@ -20,18 +20,20 @@ export interface Section {
   title: string
   icon: string
   phase: number
+  ready: boolean // implemented; otherwise the drawer shows its phase and the route a placeholder
   summary: string
   mobileTab?: boolean
 }
 
 export const SECTIONS: Section[] = [
-  { path: '/', name: 'home', title: 'Inicio', icon: mdiHome, phase: 0, summary: 'Avisos y estado.', mobileTab: true },
+  { path: '/', name: 'home', title: 'Inicio', icon: mdiHome, phase: 0, ready: true, summary: 'Avisos y estado.', mobileTab: true },
   {
     path: '/impresiones',
     name: 'prints',
     title: 'Impresiones',
     icon: mdiPrinter3dNozzle,
     phase: 1,
+    ready: true,
     summary: 'Registro de cada placa con consumo por bobina, coste ponderado, luz y amortización con tarifas congeladas.',
     mobileTab: true,
   },
@@ -41,6 +43,7 @@ export const SECTIONS: Section[] = [
     title: 'Filamentos',
     icon: mdiAlbum,
     phase: 1,
+    ready: true,
     summary: 'Bobinas, ranura del AMS, calibración y restante calculado con cada consumo.',
     mobileTab: true,
   },
@@ -50,6 +53,7 @@ export const SECTIONS: Section[] = [
     title: 'Proyectos',
     icon: mdiFolderMultiple,
     phase: 2,
+    ready: false,
     summary: 'Importación de .3mf y marcado de placas impresas; cada placa genera su impresión con los gramos de cada bobina.',
     mobileTab: true,
   },
@@ -59,6 +63,7 @@ export const SECTIONS: Section[] = [
     title: 'Mantenimiento',
     icon: mdiWrench,
     phase: 1,
+    ready: false,
     summary: 'Tareas por días o por horas de impresora, con historial y avisos al abrir la app.',
   },
   {
@@ -67,6 +72,7 @@ export const SECTIONS: Section[] = [
     title: 'Compras',
     icon: mdiCart,
     phase: 1,
+    ready: false,
     summary: 'Lista de la compra; los recambios de la impresora se suman a la amortización.',
   },
   {
@@ -75,6 +81,7 @@ export const SECTIONS: Section[] = [
     title: 'Estadísticas',
     icon: mdiChartBar,
     phase: 3,
+    ready: false,
     summary: 'Costes, horas, fallos por causa, purga, consumo por material y color, stock y amortización.',
   },
   {
@@ -83,6 +90,7 @@ export const SECTIONS: Section[] = [
     title: 'Galería',
     icon: mdiImageMultiple,
     phase: 4,
+    ready: false,
     summary: 'Impresiones con fotos y créditos, publicadas sin costes y listas para compartir.',
   },
   {
@@ -91,7 +99,8 @@ export const SECTIONS: Section[] = [
     title: 'Calculadora',
     icon: mdiCalculator,
     phase: 5,
+    ready: false,
     summary: 'Precio de venta a partir del coste real, fallos, acabado, embalaje, margen y comisión.',
   },
-  { path: '/ajustes', name: 'settings', title: 'Ajustes', icon: mdiCog, phase: 0, summary: 'Tarifas, consumo, amortización y acceso.' },
+  { path: '/ajustes', name: 'settings', title: 'Ajustes', icon: mdiCog, phase: 0, ready: true, summary: 'Tarifas, consumo, amortización y acceso.' },
 ]

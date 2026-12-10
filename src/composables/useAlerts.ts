@@ -1,8 +1,9 @@
 /* In-app alerts, computed every time the app opens or data changes.
-   Phase 1 adds maintenance due dates and low spools flagged "Notificar". */
+   Phase 1b adds maintenance due dates. */
 
 import { computed } from 'vue'
-import { daysUntil, formatDate } from '../lib/format'
+import { lowStockFilaments } from '../domain/calc'
+import { daysUntil, formatDate, formatNumber } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
 
@@ -35,6 +36,19 @@ export function useAlerts() {
           title: iDays < 0 ? 'El token de GitHub ha caducado' : `El token de GitHub caduca en ${iDays} días`,
           text: `Fecha: ${formatDate(dExpires)}. Sustitución en Ajustes → Acceso.`,
           to: '/ajustes',
+        })
+      }
+    }
+
+    const oData = oDataStore.oData
+    if (oData) {
+      for (const { oFilament, oStock, fThresholdG } of lowStockFilaments(oData)) {
+        aResult.push({
+          id: `low-${oFilament.id}`,
+          level: oStock.fRemainingG <= fThresholdG / 2 ? 'error' : 'warning',
+          title: `Poco filamento: ${oFilament.name}`,
+          text: `${formatNumber(Math.round(oStock.fRemainingG))} g restantes (umbral ${formatNumber(fThresholdG)} g) y sin bobina de recambio.${oStock.bEstimated ? ' Cifra estimada: conviene pesarla.' : ''}`,
+          to: '/filamentos',
         })
       }
     }

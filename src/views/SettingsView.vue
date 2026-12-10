@@ -3,7 +3,7 @@ import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, m
 import { computed, ref, watch } from 'vue'
 import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
 import type { Settings } from '../domain/types'
-import { daysUntil, formatDate, formatEur, formatNumber } from '../lib/format'
+import { daysUntil, formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
 
@@ -155,7 +155,7 @@ const changePassword = () => {
         <div class="d-flex align-center flex-wrap ga-2 mt-2">
           <v-btn :prepend-icon="mdiPlus" variant="tonal" size="small" @click="addRate">Nueva tarifa</v-btn>
           <span v-if="oCurrentRate" class="text-caption text-medium-emphasis">
-            Vigente hoy: {{ formatEur(oCurrentRate.eurPerKwh) }}/kWh desde {{ formatDate(oCurrentRate.from) }}
+            Vigente hoy: {{ formatRate(oCurrentRate.eurPerKwh) }}/kWh desde {{ formatDate(oCurrentRate.from) }}
           </span>
         </div>
       </v-card-text>
@@ -206,7 +206,7 @@ const changePassword = () => {
           <v-col cols="6" sm="2"><v-text-field :model-value="formatNumber(fRealHours)" label="Horas reales" variant="filled" readonly /></v-col>
           <v-col cols="6" sm="2" class="text-tabular">
             <div class="text-caption text-medium-emphasis">€/h</div>
-            <div>{{ fRealHours > 0 ? formatEur(eurPerHour(fBase, fRealHours)) : '—' }}</div>
+            <div>{{ fRealHours > 0 ? formatRate(eurPerHour(fBase, fRealHours)) : '—' }}</div>
           </v-col>
           <v-col cols="12" sm="4" class="text-caption text-medium-emphasis">
             Horas de todas las impresiones registradas (sin Pendiente ni En curso; las fallidas, hasta el % alcanzado).
@@ -227,7 +227,7 @@ const changePassword = () => {
           <v-col cols="6" sm="2"><v-text-field v-model.number="oScenario.lifeHours" type="number" min="1" step="100" label="Horas de vida" /></v-col>
           <v-col cols="6" sm="2" class="text-tabular">
             <div class="text-caption text-medium-emphasis">€/h</div>
-            <div>{{ formatEur(eurPerHour(fBase, oScenario.lifeHours)) }}</div>
+            <div>{{ formatRate(eurPerHour(fBase, oScenario.lifeHours)) }}</div>
           </v-col>
           <v-col cols="10" sm="3"><v-text-field v-model="oScenario.note" label="Nota" /></v-col>
           <v-col cols="2" sm="1" class="text-right">

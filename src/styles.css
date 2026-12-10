@@ -22,3 +22,9 @@ html {
   line-height: 1.4;
   hyphens: none;
 }
+
+/* Long names (prints, spools) wrap instead of being cut */
+.v-card-item .v-card-title {
+  white-space: normal;
+  line-height: 1.35;
+}

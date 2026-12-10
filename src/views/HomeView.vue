@@ -3,7 +3,7 @@ import { mdiBellOutline, mdiCheckCircleOutline } from '@mdi/js'
 import { computed } from 'vue'
 import { useAlerts } from '../composables/useAlerts'
 import { amortizationBase, effectiveAt, eurPerHour, resolveActiveScenario } from '../domain/calc'
-import { formatEur, formatNumber } from '../lib/format'
+import { formatNumber, formatRate } from '../lib/format'
 import { CURRENT_PHASE } from '../sections'
 import { useDataStore } from '../stores/data'
 
@@ -29,7 +29,7 @@ const oSummary = computed(() => {
 
 const aPhases = [
   { iPhase: 0, sTitle: 'Cimientos', sText: 'Acceso con contraseña, sincronización con GitHub, PWA y Ajustes.' },
-  { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Filamentos, impresiones, mantenimiento, compras, cálculos, avisos y migración.' },
+  { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Hecho: impresiones, filamentos, cálculos y migración. Falta: mantenimiento, compras y panel de amortización.' },
   { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Proyectos de varias placas y consumo por bobina automático.' },
   { iPhase: 3, sTitle: 'Estadísticas', sText: 'Todas las métricas y botones rápidos en el móvil.' },
   { iPhase: 4, sTitle: 'Galería', sText: 'Publicación sin costes y compartir.' },
@@ -56,9 +56,11 @@ const aPhases = [
             variant="tonal"
             density="compact"
             class="mb-2"
+            :class="{ 'cursor-pointer': oAlert.to }"
+            @click="oAlert.to && $router.push(oAlert.to)"
           />
           <div class="text-caption text-medium-emphasis mt-3">
-            Avisos de mantenimiento y de bobinas con «Notificar»: disponibles en la fase 1.
+            Avisos de mantenimiento: disponibles en la fase 1b.
           </div>
         </v-card-text>
       </v-card>
@@ -69,7 +71,7 @@ const aPhases = [
           <v-row dense class="text-tabular">
             <v-col cols="6" sm="3">
               <div class="text-caption text-medium-emphasis">Luz</div>
-              <div class="text-h6">{{ oSummary.oRate ? formatEur(oSummary.oRate.eurPerKwh) : '—' }}</div>
+              <div class="text-h6">{{ oSummary.oRate ? formatRate(oSummary.oRate.eurPerKwh) : '—' }}</div>
               <div class="text-caption">por kWh</div>
             </v-col>
             <v-col cols="6" sm="3">
@@ -82,7 +84,7 @@ const aPhases = [
             </v-col>
             <v-col cols="6" sm="3">
               <div class="text-caption text-medium-emphasis">Amortización</div>
-              <div class="text-h6">{{ oSummary.fEurPerHour > 0 ? formatEur(oSummary.fEurPerHour) : '—' }}</div>
+              <div class="text-h6">{{ oSummary.fEurPerHour > 0 ? formatRate(oSummary.fEurPerHour) : '—' }}</div>
               <div class="text-caption">por hora · {{ oSummary.sScenario }}</div>
             </v-col>
           </v-row>

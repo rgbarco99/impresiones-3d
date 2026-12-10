@@ -1,15 +1,32 @@
-/* Derived values. Phase 0 only needs the settings helpers; print and
-   spool calculations are added in phase 1. */
+/* Derived values: everything here is computed from stored facts, never stored itself
+   (the only exception is FrozenRates, captured on purpose when a print is closed). */
 
-import type { AmortScenario, DataSet, IsoDate, Print, PrintStatus } from './types'
+import type {
+  AmortScenario,
+  DataSet,
+  Filament,
+  FrozenRates,
+  IsoDate,
+  Print,
+  PrintStatus,
+  StockAdjustment,
+} from './types'
 
 /** Built-in scenario: real hours printed so far instead of an estimated lifetime. */
 export const ACTUAL_SCENARIO_ID = 'actual'
 
+/** Low-stock threshold for spools flagged "Notificar" without their own value. */
+export const DEFAULT_ALERT_THRESHOLD_G = 150
+
 /** Statuses that count as machine time (same rule as Notion: no Pending, no In progress). */
-const CLOSED_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada']
+export const CLOSED_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada']
+
+/** Statuses whose filament is already off the spool (an in-progress print is consuming it). */
+const STOCK_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada', 'En curso']
 
 export const todayIso = (): IsoDate => new Date().toISOString().slice(0, 10)
+
+export const isClosed = (oPrint: Pick<Print, 'status'>): boolean => CLOSED_STATUSES.includes(oPrint.status)
 
 /** Entry of a dated history that applies on sDate (latest "from" not after it). */
 export function effectiveAt<T extends { from: IsoDate }>(aHistory: T[], sDate: IsoDate = todayIso()): T | undefined {
@@ -17,6 +34,13 @@ export function effectiveAt<T extends { from: IsoDate }>(aHistory: T[], sDate: I
     .filter((oEntry) => oEntry.from <= sDate)
     .sort((oLeft, oRight) => oRight.from.localeCompare(oLeft.from))[0]
 }
+
+/** Like effectiveAt, but falls back to the oldest entry for dates before the first one. */
+function effectiveOrFirst<T extends { from: IsoDate }>(aHistory: T[], sDate: IsoDate): T | undefined {
+  return effectiveAt(aHistory, sDate) ?? [...aHistory].sort((oLeft, oRight) => oLeft.from.localeCompare(oRight.from))[0]
+}
+
+/* ── Amortization ──────────────────────────────────────────────────── */
 
 /** Printer value plus bought spare parts flagged as printer spares. */
 export function amortizationBase(oData: Pick<DataSet, 'settings' | 'shopping'>): number {
@@ -30,17 +54,20 @@ export function eurPerHour(fBase: number, iLifeHours: number): number {
   return iLifeHours > 0 ? fBase / iLifeHours : 0
 }
 
+/** Fraction of the sliced job actually printed: failed and cancelled prints stop at completedPct. */
+export function printedShare(oPrint: Pick<Print, 'status' | 'completedPct'>): number {
+  if (oPrint.status === 'Fallida' || oPrint.status === 'Cancelada') return (oPrint.completedPct ?? 100) / 100
+  return 1
+}
+
 /** Machine hours of one print; failed or cancelled prints count up to the % they reached. */
-export function effectiveHours(oPrint: Print): number {
-  const fShare = oPrint.status === 'OK' ? 1 : (oPrint.completedPct ?? 100) / 100
-  return (oPrint.minutes / 60) * fShare
+export function effectiveHours(oPrint: Pick<Print, 'status' | 'minutes' | 'completedPct'>): number {
+  return (oPrint.minutes / 60) * printedShare(oPrint)
 }
 
 /** Hours actually printed, from every closed print registered. */
-export function realPrinterHours(aPrints: Print[]): number {
-  return aPrints
-    .filter((oPrint) => CLOSED_STATUSES.includes(oPrint.status))
-    .reduce((fSum, oPrint) => fSum + effectiveHours(oPrint), 0)
+export function realPrinterHours(aPrints: Pick<Print, 'status' | 'minutes' | 'completedPct'>[]): number {
+  return aPrints.filter(isClosed).reduce((fSum, oPrint) => fSum + effectiveHours(oPrint), 0)
 }
 
 export interface ResolvedScenario extends AmortScenario {
@@ -57,4 +84,161 @@ export function resolveActiveScenario(oData: Pick<DataSet, 'settings' | 'prints'
   if (oAmort.activeScenarioId === ACTUAL_SCENARIO_ID) return actualScenario(oData)
   const oScenario = oAmort.scenarios.find((oCandidate) => oCandidate.id === oAmort.activeScenarioId) ?? oAmort.scenarios[0]
   return oScenario ? { ...oScenario, bActual: false } : undefined
+}
+
+/* ── Print costs ───────────────────────────────────────────────────── */
+
+type CostInputs = Pick<DataSet, 'settings' | 'shopping' | 'prints'>
+
+/** Rates that would be frozen for a print dated sDate if it were closed now. */
+export function currentRates(oData: CostInputs, sDate: IsoDate): FrozenRates {
+  const oRate = effectiveOrFirst(oData.settings.electricity, sDate)
+  const oPower = effectiveOrFirst(oData.settings.power, sDate)
+  const oScenario = resolveActiveScenario(oData)
+  return {
+    eurPerKwh: oRate?.eurPerKwh ?? 0,
+    startupKwh: oPower?.startupKwh ?? 0,
+    runningKw: oPower?.runningKw ?? 0,
+    amortEurPerHour: oScenario ? eurPerHour(amortizationBase(oData), oScenario.lifeHours) : 0,
+    amortScenarioId: oScenario?.id ?? '',
+  }
+}
+
+export const pricePerGram = (oFilament: Pick<Filament, 'price' | 'nominalWeightG'>): number =>
+  oFilament.nominalWeightG > 0 ? oFilament.price / oFilament.nominalWeightG : 0
+
+export interface PrintCosts {
+  fHours: number
+  fGrams: number // filament actually used (prorated for failed prints)
+  fPurgePct: number
+  fFilament: number
+  fElectricity: number
+  fAmortization: number
+  fTotal: number
+  fPerUnit: number
+  oRates: FrozenRates
+  bFrozen: boolean
+  aMissingFilamentIds: string[]
+}
+
+export function printCosts(oPrint: Print, oData: CostInputs, mFilaments: Map<string, Filament>): PrintCosts {
+  const fShare = printedShare(oPrint)
+  const fHours = effectiveHours(oPrint)
+  const oRates = oPrint.rates ?? currentRates(oData, oPrint.date)
+  const aMissingFilamentIds: string[] = []
+
+  let fFilament = 0
+  let fUsageGrams = 0
+  for (const oUsage of oPrint.usage) {
+    fUsageGrams += oUsage.grams
+    const oFilament = mFilaments.get(oUsage.filamentId)
+    if (!oFilament) aMissingFilamentIds.push(oUsage.filamentId)
+    else fFilament += oUsage.grams * fShare * pricePerGram(oFilament)
+  }
+
+  const fSlicedGrams = (oPrint.modelG ?? 0) + (oPrint.purgeG ?? 0)
+  // Startup energy is spent whenever the printer runs, even if the print fails
+  const fElectricity = oPrint.minutes > 0 ? (oRates.startupKwh + oRates.runningKw * fHours) * oRates.eurPerKwh : 0
+  const fAmortization = fHours * oRates.amortEurPerHour
+  const fTotal = fFilament + fElectricity + fAmortization
+
+  return {
+    fHours,
+    fGrams: (fUsageGrams > 0 ? fUsageGrams : fSlicedGrams) * fShare,
+    fPurgePct: fSlicedGrams > 0 ? (oPrint.purgeG ?? 0) / fSlicedGrams : 0,
+    fFilament,
+    fElectricity,
+    fAmortization,
+    fTotal,
+    fPerUnit: fTotal / Math.max(oPrint.units || 1, 1),
+    oRates,
+    bFrozen: oPrint.rates !== undefined,
+    aMissingFilamentIds,
+  }
+}
+
+/** Closing a print freezes the rates in force, so later setting changes do not rewrite it. */
+export function withFrozenRates(oPrint: Print, oData: CostInputs): Print {
+  if (!isClosed(oPrint) || oPrint.rates) return oPrint
+  return { ...oPrint, rates: currentRates(oData, oPrint.date) }
+}
+
+/* ── Spool stock ───────────────────────────────────────────────────── */
+
+const normalize = (sValue: string | undefined): string => (sValue ?? '').trim().toLocaleLowerCase('es')
+
+/** True if the print happened after the weighing (same day: compare creation times). */
+function isAfterWeighing(oPrint: Print, oWeighing: StockAdjustment): boolean {
+  if (oPrint.date !== oWeighing.date) return oPrint.date > oWeighing.date
+  return oPrint.createdAt > oWeighing.createdAt
+}
+
+export interface SpoolStock {
+  fRemainingG: number
+  fRemainingPct: number
+  fConsumedG: number
+  oLastWeighing?: StockAdjustment
+  bEstimated: boolean // some consumption comes from an estimated split
+  iPrintCount: number
+}
+
+export function spoolStock(oFilament: Filament, oData: Pick<DataSet, 'prints' | 'stock'>): SpoolStock {
+  const oLastWeighing = oData.stock
+    .filter((oAdjustment) => oAdjustment.filamentId === oFilament.id)
+    .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt))[0]
+
+  let fConsumedG = 0
+  let bEstimated = false
+  let iPrintCount = 0
+  for (const oPrint of oData.prints) {
+    const oUsage = oPrint.usage.find((oCandidate) => oCandidate.filamentId === oFilament.id)
+    if (!oUsage) continue
+    iPrintCount++
+    if (!STOCK_STATUSES.includes(oPrint.status)) continue
+    if (oLastWeighing && !isAfterWeighing(oPrint, oLastWeighing)) continue
+    fConsumedG += oUsage.grams * printedShare(oPrint)
+    if (oPrint.usageEstimated) bEstimated = true
+  }
+
+  const fStartG = oLastWeighing
+    ? oLastWeighing.measuredG - oLastWeighing.tareG
+    : oFilament.nominalWeightG - (oFilament.usedBeforeG ?? 0)
+  const fRemainingG = Math.max(0, fStartG - fConsumedG)
+  return {
+    fRemainingG,
+    fRemainingPct: oFilament.nominalWeightG > 0 ? Math.min(1, fRemainingG / oFilament.nominalWeightG) : 0,
+    fConsumedG,
+    oLastWeighing,
+    bEstimated,
+    iPrintCount,
+  }
+}
+
+/** Another unopened spool of the same material and colour is waiting. */
+export function hasSpare(oFilament: Filament, aFilaments: Filament[]): boolean {
+  return aFilaments.some(
+    (oOther) =>
+      oOther.id !== oFilament.id &&
+      oOther.status === 'Sin abrir' &&
+      normalize(oOther.material) === normalize(oFilament.material) &&
+      normalize(oOther.color) === normalize(oFilament.color),
+  )
+}
+
+export interface LowStockEntry {
+  oFilament: Filament
+  oStock: SpoolStock
+  fThresholdG: number
+}
+
+/** Spools flagged "Notificar", below their threshold and without a spare. */
+export function lowStockFilaments(oData: Pick<DataSet, 'filaments' | 'prints' | 'stock'>): LowStockEntry[] {
+  return oData.filaments
+    .filter((oFilament) => oFilament.notify && oFilament.status !== 'Agotado')
+    .map((oFilament) => ({
+      oFilament,
+      oStock: spoolStock(oFilament, oData),
+      fThresholdG: oFilament.alertThresholdG ?? DEFAULT_ALERT_THRESHOLD_G,
+    }))
+    .filter((oEntry) => oEntry.oStock.fRemainingG < oEntry.fThresholdG && !hasSpare(oEntry.oFilament, oData.filaments))
 }
