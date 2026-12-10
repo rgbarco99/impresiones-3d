@@ -1,0 +1,270 @@
+<script setup lang="ts">
+/* Opens a Bambu Studio .3mf and shows its plates as Bambu Studio renders them.
+   One plate (picture for a print) or several (parts of a print in several parts). */
+import { mdiCheckCircle, mdiClose, mdiCubeOutline, mdiFileUploadOutline } from '@mdi/js'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useDisplay } from 'vuetify'
+import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { formatNumber } from '../lib/format'
+
+const bOpen = defineModel<boolean>({ required: true })
+const oProps = withDefaults(defineProps<{ bMultiple?: boolean; oInitialFile?: File | null; aTakenPlates?: number[] }>(), {
+  bMultiple: false,
+  oInitialFile: null,
+  aTakenPlates: () => [],
+})
+const emit = defineEmits<{ picked: [aPlates: ThreeMfPlate[], oFile: ThreeMfFile] }>()
+const { smAndDown } = useDisplay()
+
+const oFile = ref<ThreeMfFile | null>(null)
+const bLoading = ref(false)
+const sError = ref('')
+const aSelected = ref<number[]>([])
+const bDragging = ref(false)
+const oInput = ref<HTMLInputElement | null>(null)
+
+/* Object URLs for the plate renders, released when the dialog closes */
+const mUrls = new Map<number, string>()
+const releaseUrls = () => {
+  for (const sUrl of mUrls.values()) URL.revokeObjectURL(sUrl)
+  mUrls.clear()
+}
+onBeforeUnmount(releaseUrls)
+const imageOf = (oPlate: ThreeMfPlate) => {
+  if (!oPlate.oImage) return ''
+  let sUrl = mUrls.get(oPlate.index)
+  if (!sUrl) {
+    sUrl = URL.createObjectURL(oPlate.oImage)
+    mUrls.set(oPlate.index, sUrl)
+  }
+  return sUrl
+}
+
+async function load(oSource: File) {
+  if (!/\.3mf$/i.test(oSource.name)) return void (sError.value = 'Solo se admiten ficheros .3mf de Bambu Studio.')
+  bLoading.value = true
+  sError.value = ''
+  releaseUrls()
+  try {
+    oFile.value = await readThreeMf(oSource)
+    aSelected.value = oProps.bMultiple ? oFile.value.aPlates.filter((oPlate) => !oProps.aTakenPlates.includes(oPlate.index)).map((oPlate) => oPlate.index) : []
+  } catch (oError) {
+    oFile.value = null
+    sError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bLoading.value = false
+  }
+}
+
+watch(bOpen, (bIsOpen) => {
+  if (!bIsOpen) return
+  sError.value = ''
+  if (oProps.oInitialFile) void load(oProps.oInitialFile)
+})
+
+const onInput = (oEvent: Event) => {
+  const oSource = (oEvent.target as HTMLInputElement).files?.[0]
+  if (oSource) void load(oSource)
+  ;(oEvent.target as HTMLInputElement).value = ''
+}
+const onDrop = (oEvent: DragEvent) => {
+  bDragging.value = false
+  const oSource = oEvent.dataTransfer?.files?.[0]
+  if (oSource) void load(oSource)
+}
+
+const toggle = (oPlate: ThreeMfPlate) => {
+  if (!oFile.value) return
+  if (!oProps.bMultiple) {
+    emit('picked', [oPlate], oFile.value)
+    bOpen.value = false
+    return
+  }
+  aSelected.value = aSelected.value.includes(oPlate.index)
+    ? aSelected.value.filter((iIndex) => iIndex !== oPlate.index)
+    : [...aSelected.value, oPlate.index]
+}
+const confirm = () => {
+  if (!oFile.value) return
+  emit('picked', oFile.value.aPlates.filter((oPlate) => aSelected.value.includes(oPlate.index)), oFile.value)
+  bOpen.value = false
+}
+
+const sDuration = (iMinutes: number) => `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min`
+const sMeta = (oPlate: ThreeMfPlate) => {
+  const aParts: string[] = []
+  if (oPlate.iPredictedMinutes) aParts.push(sDuration(oPlate.iPredictedMinutes))
+  if (oPlate.fWeightG) aParts.push(`${formatNumber(Math.round(oPlate.fWeightG * 10) / 10)} g`)
+  if (oPlate.objects.length) aParts.push(oPlate.objects.length === 1 ? '1 objeto' : `${oPlate.objects.length} objetos`)
+  return aParts.join(', ')
+}
+const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imagen de una placa'))
+</script>
+
+<template>
+  <v-dialog v-model="bOpen" max-width="1100" :fullscreen="smAndDown" scrollable>
+    <v-card class="editor">
+      <div class="editor__head">
+        <v-icon :icon="mdiCubeOutline" size="28" color="primary" />
+        <div class="editor__name">
+          <div class="text-caption text-medium-emphasis">{{ oFile?.sFileName ?? 'Bambu Studio' }}</div>
+          <div class="text-h6">{{ sTitle }}</div>
+        </div>
+        <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
+      </div>
+      <v-divider />
+
+      <v-card-text>
+        <input ref="oInput" type="file" accept=".3mf" hidden @change="onInput" />
+
+        <div
+          class="dropzone"
+          :class="{ 'dropzone--active': bDragging, 'dropzone--compact': !!oFile }"
+          role="button"
+          tabindex="0"
+          @click="oInput?.click()"
+          @keydown.enter="oInput?.click()"
+          @dragover.prevent="bDragging = true"
+          @dragleave="bDragging = false"
+          @drop.prevent="onDrop"
+        >
+          <v-icon :icon="mdiFileUploadOutline" :size="oFile ? 22 : 36" color="primary" />
+          <div>
+            <div class="font-weight-medium">{{ oFile ? 'Abrir otro .3mf' : 'Seleccionar o arrastrar un .3mf' }}</div>
+            <div v-if="!oFile" class="text-body-2 text-medium-emphasis">
+              Proyecto guardado en Bambu Studio o fichero laminado (.gcode.3mf). Cada placa trae su imagen renderizada.
+            </div>
+          </div>
+        </div>
+
+        <v-progress-linear v-if="bLoading" indeterminate color="primary" class="mt-4" />
+        <v-alert v-if="sError" type="error" variant="tonal" density="compact" class="mt-4">{{ sError }}</v-alert>
+
+        <template v-if="oFile && !bLoading">
+          <div class="text-body-2 text-medium-emphasis mt-4 mb-3">
+            {{ oFile.aPlates.length === 1 ? '1 placa' : `${oFile.aPlates.length} placas` }}.
+            {{ bMultiple ? 'Cada placa marcada se añade como parte pendiente, con su imagen y su tiempo previsto.' : 'La placa elegida pasa a ser la imagen.' }}
+            <template v-if="oFile.sPrinterModel && oFile.sPrinterModel !== OWN_PRINTER_MODEL">
+              Laminado para la {{ printerName(oFile.sPrinterModel) }}: el tiempo previsto puede no coincidir con la X2D.
+            </template>
+          </div>
+          <div class="plates">
+            <button
+              v-for="oPlate in oFile.aPlates"
+              :key="oPlate.index"
+              type="button"
+              class="plate"
+              :class="{ 'plate--selected': aSelected.includes(oPlate.index), 'plate--taken': aTakenPlates.includes(oPlate.index) }"
+              @click="toggle(oPlate)"
+            >
+              <div class="plate__image">
+                <img v-if="oPlate.oImage" :src="imageOf(oPlate)" :alt="plateLabel(oPlate)" />
+                <v-icon v-else :icon="mdiCubeOutline" size="40" class="text-medium-emphasis" />
+                <v-icon v-if="bMultiple && aSelected.includes(oPlate.index)" :icon="mdiCheckCircle" color="primary" class="plate__check" />
+              </div>
+              <div class="plate__name">{{ plateLabel(oPlate) }}</div>
+              <div class="plate__meta text-tabular">{{ sMeta(oPlate) }}</div>
+              <div v-if="aTakenPlates.includes(oPlate.index)" class="plate__meta text-info">Ya es una parte</div>
+            </button>
+          </div>
+        </template>
+      </v-card-text>
+
+      <template v-if="bMultiple">
+        <v-divider />
+        <v-card-actions class="editor__actions ga-2">
+          <span class="text-body-2 text-medium-emphasis">{{ aSelected.length }} seleccionadas</span>
+          <v-spacer />
+          <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
+          <v-btn color="primary" variant="flat" :disabled="aSelected.length === 0" @click="confirm">
+            {{ aSelected.length === 1 ? 'Añadir 1 parte' : `Añadir ${aSelected.length} partes` }}
+          </v-btn>
+        </v-card-actions>
+      </template>
+    </v-card>
+  </v-dialog>
+</template>
+
+<style scoped>
+.dropzone {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  border: 2px dashed rgba(var(--v-border-color), 0.3);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.dropzone--compact {
+  padding: 10px 16px;
+  border-width: 1px;
+}
+.dropzone:hover,
+.dropzone:focus-visible,
+.dropzone--active {
+  border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.06);
+  outline: none;
+}
+.plates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+}
+.plate {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface-light));
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plate:hover,
+.plate:focus-visible {
+  border-color: rgb(var(--v-theme-primary));
+  outline: none;
+}
+.plate--selected {
+  border-color: rgb(var(--v-theme-primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--v-theme-primary));
+}
+.plate--taken {
+  opacity: 0.6;
+}
+.plate__image {
+  position: relative;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgb(var(--v-theme-surface-bright));
+  overflow: hidden;
+}
+.plate__image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.plate__check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.plate__name {
+  font-weight: 600;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  margin-top: 4px;
+}
+.plate__meta {
+  font-size: 0.75rem;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+</style>

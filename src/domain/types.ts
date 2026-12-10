@@ -78,7 +78,7 @@ export interface FrozenRates {
 
 export interface Print extends BaseRecord {
   icon?: string // legacy, no longer edited
-  photo?: string // image URL (e.g. the MakerWorld cover) or, later, a path in the data repo
+  photo?: string // image URL (e.g. the MakerWorld cover) or a path in the data repo (photos/…)
   title: string
   date: IsoDate
   status: PrintStatus
@@ -93,8 +93,8 @@ export interface Print extends BaseRecord {
   modelUrl?: string
   colors?: string[]
   notes?: string
-  projectId?: string
-  plateIndex?: number
+  projectId?: string // part of a print in several parts
+  plateIndex?: number // plate number in the .3mf
   rates?: FrozenRates
 }
 
@@ -124,18 +124,25 @@ export interface Plate {
   printIds: string[]
 }
 
+/**
+ * A piece printed in several parts (plates): the bases and the logos of a
+ * stand, the 17 plates of a figure… Each part is a Print with projectId.
+ * Shown in Impresiones as one print that unfolds into its parts.
+ */
 export interface Project extends BaseRecord {
   name: string
-  sourceFile: string
+  units: number // complete pieces the parts add up to
+  photo?: string // URL or path in the data repo (photos/…)
+  modelUrl?: string
+  colors?: string[]
+  notes?: string
+  sourceFile?: string // .3mf the parts came from
   slicerVersion?: string
   slicedForPrinter?: string
-  units: number // complete figures this project produces
-  modelUrl?: string
   designer?: string
   license?: string
   commercialUse?: boolean
-  plates: Plate[]
-  notes?: string
+  plates?: Plate[] // planned plates, filled by the .3mf importer (phase 2)
 }
 
 /* ── Maintenance ──────────────────────────────────────────────────── */

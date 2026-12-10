@@ -54,7 +54,7 @@ export const SECTIONS: Section[] = [
     icon: mdiFolderMultiple,
     phase: 2,
     ready: false,
-    summary: 'Importación de .3mf y marcado de placas impresas; cada placa genera su impresión con los gramos de cada bobina.',
+    summary: 'Importación completa de .3mf: gramos de cada bobina por placa, emparejados con las bobinas. Las impresiones por partes y las imágenes de placa ya están en Impresiones.',
     mobileTab: true,
   },
   {

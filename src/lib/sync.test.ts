@@ -8,6 +8,7 @@ import { SyncEngine, type RepoApi, type Snapshot, type SyncCache } from './sync'
 /* In-memory GitHub: a linear history of commits, refusing non fast-forward updates. */
 class FakeRepo implements RepoApi {
   aCommits: { sha: string; mFiles: Record<string, string> }[] = [{ sha: 'c0', mFiles: { 'README.md': '# data' } }]
+  aLastWrites: FileWrite[] = []
   iReads = 0
 
   get head() {
@@ -27,6 +28,7 @@ class FakeRepo implements RepoApi {
 
   async commit(sParentSha: string, aFiles: FileWrite[]) {
     if (sParentSha !== this.head.sha) throw new ConflictError()
+    this.aLastWrites = aFiles
     const mFiles = { ...this.head.mFiles }
     for (const oFile of aFiles) mFiles[oFile.path] = oFile.content
     const sSha = `c${this.aCommits.length}`
@@ -141,5 +143,22 @@ describe('SyncEngine', () => {
     await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('a', 'A2') })
     await oEngine.enqueue({ kind: 'delete', collection: 'filaments', id: 'b' })
     expect(oEngine.view?.filaments.map((oFilament) => oFilament.name)).toEqual(['A2'])
+  })
+
+  it('sends an image in the same commit as the record that points to it', async () => {
+    const oRepo = new FakeRepo()
+    const oEngine = new SyncEngine(oRepo, new MemoryCache())
+    await oEngine.pull()
+    const oFilament = makeFilament('f1', 'PLA Basic Negro')
+    await oEngine.enqueue({ kind: 'file', path: 'photos/a.webp', base64: 'UklGRg==' })
+    await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: oFilament })
+    await oEngine.push()
+    expect(oRepo.aCommits).toHaveLength(2)
+    expect(oRepo.aLastWrites.map((oFile) => [oFile.path, oFile.encoding ?? 'utf-8'])).toEqual([
+      [COLLECTION_FILES.filaments, 'utf-8'],
+      ['photos/a.webp', 'base64'],
+    ])
+    // Images live outside the data set
+    expect(oEngine.view?.filaments).toHaveLength(1)
   })
 })

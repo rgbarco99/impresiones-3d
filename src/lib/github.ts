@@ -13,6 +13,7 @@ export interface RepoRef {
 export interface FileWrite {
   path: string
   content: string
+  encoding?: 'utf-8' | 'base64' // base64 = binary file (images)
 }
 
 export class GitHubError extends Error {
@@ -114,16 +115,36 @@ export class GitHubClient {
     return oResponse.text()
   }
 
+  /** Binary file at the branch head (files written by the app are immutable), or null if missing. */
+  async readBlob(oRef: RepoRef, sPath: string): Promise<Blob | null> {
+    const oResponse = await this.request(
+      `${GitHubClient.base(oRef)}/contents/${encodePath(sPath)}?ref=${oRef.branch}`,
+      {},
+      'application/vnd.github.raw+json',
+    )
+    if (oResponse.status === 404) return null
+    if (!oResponse.ok) throw await toError(oResponse)
+    return oResponse.blob()
+  }
+
   /** Creates one commit on top of sParentSha and moves the branch to it (no force). Returns the new commit SHA. */
   async commit(oRef: RepoRef, sParentSha: string, aFiles: FileWrite[], sMessage: string): Promise<string> {
     const sBase = GitHubClient.base(oRef)
     const oParent = await this.json<{ tree: { sha: string } }>(`${sBase}/git/commits/${sParentSha}`)
+    // Inline tree content must be text: binary files are uploaded as blobs first
+    const aEntries = await Promise.all(
+      aFiles.map(async (oFile) => {
+        if (oFile.encoding !== 'base64') return { path: oFile.path, mode: '100644', type: 'blob', content: oFile.content }
+        const oBlob = await this.json<{ sha: string }>(`${sBase}/git/blobs`, {
+          method: 'POST',
+          body: JSON.stringify({ content: oFile.content, encoding: 'base64' }),
+        })
+        return { path: oFile.path, mode: '100644', type: 'blob', sha: oBlob.sha }
+      }),
+    )
     const oTree = await this.json<{ sha: string }>(`${sBase}/git/trees`, {
       method: 'POST',
-      body: JSON.stringify({
-        base_tree: oParent.tree.sha,
-        tree: aFiles.map((oFile) => ({ path: oFile.path, mode: '100644', type: 'blob', content: oFile.content })),
-      }),
+      body: JSON.stringify({ base_tree: oParent.tree.sha, tree: aEntries }),
     })
     const oCommit = await this.json<{ sha: string }>(`${sBase}/git/commits`, {
       method: 'POST',

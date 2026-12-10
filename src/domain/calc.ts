@@ -9,6 +9,7 @@ import type {
   IsoDate,
   Print,
   PrintStatus,
+  Project,
   StockAdjustment,
 } from './types'
 
@@ -225,6 +226,17 @@ export function hasSpare(oFilament: Filament, aFilaments: Filament[]): boolean {
   )
 }
 
+/* Traffic light for what is left on a spool: red below its alert threshold,
+   orange under 40 %, green otherwise. */
+export type StockLevel = 'ok' | 'mid' | 'low'
+export const STOCK_LEVEL_COLOR: Record<StockLevel, string> = { ok: 'success', mid: 'warning', low: 'error' }
+export const MID_STOCK_RATIO = 0.4
+
+export function stockLevel(oFilament: Pick<Filament, 'alertThresholdG'>, oStock: Pick<SpoolStock, 'fRemainingG' | 'fRemainingPct'>): StockLevel {
+  if (oStock.fRemainingG < (oFilament.alertThresholdG ?? DEFAULT_ALERT_THRESHOLD_G)) return 'low'
+  return oStock.fRemainingPct < MID_STOCK_RATIO ? 'mid' : 'ok'
+}
+
 export interface LowStockEntry {
   oFilament: Filament
   oStock: SpoolStock
@@ -241,4 +253,85 @@ export function lowStockFilaments(oData: Pick<DataSet, 'filaments' | 'prints' | 
       fThresholdG: oFilament.alertThresholdG ?? DEFAULT_ALERT_THRESHOLD_G,
     }))
     .filter((oEntry) => oEntry.oStock.fRemainingG < oEntry.fThresholdG && !hasSpare(oEntry.oFilament, oData.filaments))
+}
+
+/* ── Prints in several parts ────────────────────────────────────────── */
+
+export interface ProjectSummary {
+  aParts: Print[]
+  sStatus: PrintStatus
+  iDone: number // OK parts
+  iOpen: number // pending or in progress
+  iFailed: number // failed or cancelled attempts
+  fTotal: number
+  fFilament: number
+  fElectricity: number
+  fAmortization: number
+  fPerUnit: number // per complete piece
+  fHours: number
+  fGrams: number
+  fLost: number // spent on failed attempts
+  sDate: IsoDate | null // latest part
+}
+
+/** Plate order first, then date: the order in which the piece is built. */
+export function sortParts(aParts: Print[]): Print[] {
+  return [...aParts].sort(
+    (oLeft, oRight) =>
+      (oLeft.plateIndex ?? Number.MAX_SAFE_INTEGER) - (oRight.plateIndex ?? Number.MAX_SAFE_INTEGER) ||
+      oLeft.date.localeCompare(oRight.date) ||
+      oLeft.createdAt.localeCompare(oRight.createdAt),
+  )
+}
+
+/**
+ * Status of the whole piece: in progress while any part is running or some are
+ * done and others pending; OK when nothing is left open and at least one part
+ * came out; failed attempts alone never close it.
+ */
+export function projectStatus(aParts: Pick<Print, 'status'>[]): PrintStatus {
+  if (aParts.length === 0) return 'Pendiente'
+  const iDone = aParts.filter((oPart) => oPart.status === 'OK').length
+  const iOpen = aParts.filter((oPart) => oPart.status === 'Pendiente' || oPart.status === 'En curso').length
+  if (aParts.some((oPart) => oPart.status === 'En curso')) return 'En curso'
+  if (iOpen > 0) return iDone > 0 ? 'En curso' : 'Pendiente'
+  if (iDone > 0) return 'OK'
+  return aParts.some((oPart) => oPart.status === 'Fallida') ? 'Fallida' : 'Cancelada'
+}
+
+export function projectSummary(oProject: Pick<Project, 'id' | 'units'>, aPrints: Print[], mCosts: Map<string, PrintCosts>): ProjectSummary {
+  const aParts = sortParts(aPrints.filter((oPrint) => oPrint.projectId === oProject.id))
+  const oSummary: ProjectSummary = {
+    aParts,
+    sStatus: projectStatus(aParts),
+    iDone: 0,
+    iOpen: 0,
+    iFailed: 0,
+    fTotal: 0,
+    fFilament: 0,
+    fElectricity: 0,
+    fAmortization: 0,
+    fPerUnit: 0,
+    fHours: 0,
+    fGrams: 0,
+    fLost: 0,
+    sDate: null,
+  }
+  for (const oPart of aParts) {
+    const oCosts = mCosts.get(oPart.id)
+    if (oPart.status === 'OK') oSummary.iDone++
+    else if (oPart.status === 'Fallida' || oPart.status === 'Cancelada') oSummary.iFailed++
+    else oSummary.iOpen++
+    if (!oSummary.sDate || oPart.date > oSummary.sDate) oSummary.sDate = oPart.date
+    if (!oCosts) continue
+    oSummary.fTotal += oCosts.fTotal
+    oSummary.fFilament += oCosts.fFilament
+    oSummary.fElectricity += oCosts.fElectricity
+    oSummary.fAmortization += oCosts.fAmortization
+    oSummary.fHours += oCosts.fHours
+    oSummary.fGrams += oCosts.fGrams
+    if (oPart.status === 'Fallida' || oPart.status === 'Cancelada') oSummary.fLost += oCosts.fTotal
+  }
+  oSummary.fPerUnit = oSummary.fTotal / Math.max(1, oProject.units || 1)
+  return oSummary
 }

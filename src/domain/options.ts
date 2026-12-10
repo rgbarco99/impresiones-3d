@@ -1,8 +1,11 @@
+import { BAMBU_LINES } from './bambuColors'
 import type { AmsSlot, FailureCause, FilamentStatus, PrintStatus } from './types'
 
 export const FILAMENT_STATUSES: FilamentStatus[] = ['En uso', 'Sin abrir', 'Húmedo', 'Agotado']
 export const AMS_SLOTS: AmsSlot[] = ['A1', 'A2', 'A3', 'A4', 'Auxiliar', 'Guardado']
-export const MATERIALS = ['PLA Basic', 'PLA Matte', 'PLA Silk+', 'PETG HF', 'PETG', 'ABS', 'ASA', 'TPU', 'Soporte']
+const COMMON_MATERIALS = ['PLA Basic', 'PLA Matte', 'PLA Silk+', 'PLA Silk', 'PETG HF', 'PETG Basic', 'PLA Translucent', 'ABS', 'ASA', 'TPU for AMS']
+/** Common lines first, then every other Bambu Lab line, then generic entries */
+export const MATERIALS = [...new Set([...COMMON_MATERIALS, ...[...BAMBU_LINES].sort((sLeft, sRight) => sLeft.localeCompare(sRight)), 'PETG', 'TPU', 'Soporte'])]
 export const BRANDS = ['Bambu Lab', 'Otra']
 
 export const PRINT_STATUSES: PrintStatus[] = ['En curso', 'OK', 'Fallida', 'Cancelada', 'Pendiente']

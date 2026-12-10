@@ -12,9 +12,11 @@ import {
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
+import ColorSwatch from './ColorSwatch.vue'
 import SpoolRing from './SpoolRing.vue'
 import { useLookups } from '../composables/useLookups'
-import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, todayIso } from '../domain/calc'
+import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, STOCK_LEVEL_COLOR, stockLevel, todayIso } from '../domain/calc'
+import { lineColorOptions, normalizeName, type ColorOption } from '../domain/colors'
 import { AMS_SLOTS, BRANDS, FILAMENT_STATUS_COLOR, FILAMENT_STATUSES, MATERIALS } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Filament, FilamentStatus, StockAdjustment } from '../domain/types'
@@ -69,6 +71,19 @@ const fRemainingValue = computed(() =>
   oStock.value && oDraft.value.nominalWeightG > 0 ? (oStock.value.fRemainingG * Number(oDraft.value.price)) / oDraft.value.nominalWeightG : 0,
 )
 const statusColor = (sStatus: FilamentStatus) => FILAMENT_STATUS_COLOR[sStatus]
+const sLevelColor = computed(() => {
+  const oValues = oStock.value
+  return oValues ? `rgb(var(--v-theme-${STOCK_LEVEL_COLOR[stockLevel(oDraft.value, oValues)]}))` : 'rgb(var(--v-theme-success))'
+})
+
+/* Bambu Lab colours of the chosen line; picking one fills the swatch */
+const aColorOptions = computed<ColorOption[]>(() => lineColorOptions(oDraft.value.material))
+const onColorPicked = (vValue: string | ColorOption | null) => {
+  const sName = typeof vValue === 'string' ? vValue : (vValue?.title ?? '')
+  oDraft.value.color = sName
+  const oMatch = aColorOptions.value.find((oOption) => normalizeName(oOption.title) === normalizeName(sName))
+  if (oMatch?.aHex[0]) oDraft.value.colorHex = oMatch.aHex[0].slice(0, 7)
+}
 const bHasSpare = computed(() =>
   oDraft.value.id && oDataStore.oData ? hasSpare(oDraft.value as Filament, oDataStore.oData.filaments) : false,
 )
@@ -190,7 +205,23 @@ const addWeighing = async () => {
               <v-row dense>
                 <v-col cols="12" sm="3"><v-combobox v-model="oDraft.brand" :items="BRANDS" label="Marca" /></v-col>
                 <v-col cols="12" sm="4"><v-combobox v-model="oDraft.material" :items="MATERIALS" label="Material" /></v-col>
-                <v-col cols="8" sm="3"><v-text-field v-model="oDraft.color" label="Color" /></v-col>
+                <v-col cols="8" sm="3">
+                  <v-combobox
+                    :model-value="oDraft.color"
+                    :items="aColorOptions"
+                    item-title="title"
+                    item-value="title"
+                    :return-object="false"
+                    label="Color"
+                    @update:model-value="onColorPicked"
+                  >
+                    <template #item="{ props: oItemProps, item }">
+                      <v-list-item v-bind="oItemProps" :subtitle="item.sSubtitle">
+                        <template #prepend><ColorSwatch :s-color="item.sSwatch" :i-size="20" class="mr-3" /></template>
+                      </v-list-item>
+                    </template>
+                  </v-combobox>
+                </v-col>
                 <v-col cols="4" sm="2"><v-text-field v-model="oDraft.colorHex" type="color" label="Muestra" class="color-input" /></v-col>
               </v-row>
             </section>
@@ -260,7 +291,7 @@ const addWeighing = async () => {
           <aside class="editor__side">
             <div class="editor__sticky">
               <div class="stock-dial">
-                <SpoolRing :s-color="oDraft.colorHex" :f-ratio="oStock?.fRemainingPct ?? 1" :i-size="xs ? 150 : 184" :b-hub="false" />
+                <SpoolRing :s-color="sLevelColor" :f-ratio="oStock?.fRemainingPct ?? 1" :i-size="xs ? 150 : 184" :b-hub="false" />
                 <div class="stock-dial__text text-tabular">
                   <div class="stock-dial__grams">{{ formatNumber(Math.round(oStock?.fRemainingG ?? Number(oDraft.nominalWeightG) ?? 0)) }} g</div>
                   <div class="text-body-2 text-medium-emphasis">{{ Math.round((oStock?.fRemainingPct ?? 1) * 100) }} % restante</div>

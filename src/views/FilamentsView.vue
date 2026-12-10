@@ -6,7 +6,7 @@ import ColorSwatch from '../components/ColorSwatch.vue'
 import FilamentDialog from '../components/FilamentDialog.vue'
 import SpoolRing from '../components/SpoolRing.vue'
 import { useLookups } from '../composables/useLookups'
-import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, pricePerGram } from '../domain/calc'
+import { hasSpare, pricePerGram, STOCK_LEVEL_COLOR, stockLevel, type StockLevel } from '../domain/calc'
 import { FILAMENT_STATUS_COLOR } from '../domain/options'
 import type { AmsSlot, Filament, FilamentStatus } from '../domain/types'
 import { formatEur, formatNumber } from '../lib/format'
@@ -27,15 +27,19 @@ const aSlots = computed(() =>
   AMS_POSITIONS.map((sSlot) => {
     const oFilament = aFilaments.value.find((oCandidate) => oCandidate.amsSlot === sSlot && oCandidate.status !== 'Agotado')
     const oStock = oFilament ? mStock.value.get(oFilament.id) : undefined
-    return { sSlot, oFilament, oStock, bLow: isLow(oFilament) }
+    const sLevel = levelOf(oFilament)
+    return { sSlot, oFilament, oStock, sLevel, bLow: sLevel === 'low' }
   }),
 )
 
-function isLow(oFilament: Filament | undefined): boolean {
-  if (!oFilament || oFilament.status === 'Agotado') return false
+function levelOf(oFilament: Filament | undefined): StockLevel | undefined {
+  if (!oFilament || oFilament.status === 'Agotado') return undefined
   const oStock = mStock.value.get(oFilament.id)
-  return !!oStock && oStock.fRemainingG < (oFilament.alertThresholdG ?? DEFAULT_ALERT_THRESHOLD_G)
+  return oStock ? stockLevel(oFilament, oStock) : undefined
 }
+const levelColor = (sLevel: StockLevel | undefined) => (sLevel ? STOCK_LEVEL_COLOR[sLevel] : 'pending')
+/** Text only turns orange or red: a page of green figures would say nothing */
+const levelText = (sLevel: StockLevel | undefined) => (sLevel === 'mid' || sLevel === 'low' ? `text-${STOCK_LEVEL_COLOR[sLevel]}` : '')
 
 /* ── Everything else, grouped by status ─────────────────────────────── */
 const GROUPS: { sStatus: FilamentStatus; sTitle: string }[] = [
@@ -57,7 +61,8 @@ const aGroups = computed(() => {
           oFilament,
           oStock: mStock.value.get(oFilament.id),
           bSpare: hasSpare(oFilament, aFilaments.value),
-          bLow: isLow(oFilament),
+          sLevel: levelOf(oFilament),
+          bLow: levelOf(oFilament) === 'low',
         }))
       return { ...oGroup, aRows, fGrams: aRows.reduce((fSum, oRow) => fSum + (oRow.oStock?.fRemainingG ?? 0), 0) }
     })
@@ -112,7 +117,7 @@ const openEditor = (oFilament: Filament | null) => {
           <template v-if="oSlot.oFilament">
             <SpoolRing :s-color="oSlot.oFilament.colorHex" :f-ratio="oSlot.oStock?.fRemainingPct ?? 0" :i-size="xs ? 46 : 76" />
             <div class="ams-slot__name">{{ oSlot.oFilament.name }}</div>
-            <div class="ams-slot__grams text-tabular" :class="{ 'text-warning': oSlot.bLow }">
+            <div class="ams-slot__grams text-tabular" :class="levelText(oSlot.sLevel)">
               {{ formatNumber(Math.round(oSlot.oStock?.fRemainingG ?? 0)) }} g
               <span v-if="!xs" class="text-medium-emphasis">({{ Math.round((oSlot.oStock?.fRemainingPct ?? 0) * 100) }} %)</span>
             </div>
@@ -148,7 +153,7 @@ const openEditor = (oFilament: Filament | null) => {
               <div class="font-weight-bold spool-card__name">{{ oRow.oFilament.name }}</div>
               <div class="text-body-2 text-medium-emphasis">{{ oRow.oFilament.material }}, {{ oRow.oFilament.brand }}</div>
             </div>
-            <v-icon v-if="oRow.oFilament.notify" :icon="mdiBellOutline" size="18" :color="oRow.bLow && !oRow.bSpare ? 'warning' : 'primary'" aria-label="Avisar si queda poco" />
+            <v-icon v-if="oRow.oFilament.notify" :icon="mdiBellOutline" size="18" :color="oRow.bLow && !oRow.bSpare ? 'error' : 'primary'" aria-label="Avisar si queda poco" />
           </div>
 
           <div class="d-flex flex-wrap ga-1 my-3">
@@ -156,15 +161,15 @@ const openEditor = (oFilament: Filament | null) => {
               {{ oRow.oFilament.amsSlot }}
             </v-chip>
             <v-chip v-if="oRow.bSpare" size="x-small" variant="tonal" color="info">Con recambio</v-chip>
-            <v-chip v-if="oRow.bLow" size="x-small" variant="tonal" color="warning">Queda poco</v-chip>
+            <v-chip v-if="oRow.bLow" size="x-small" variant="tonal" color="error">Queda poco</v-chip>
             <v-chip v-if="oRow.oStock?.bEstimated" size="x-small" variant="outlined">Estimado</v-chip>
           </div>
 
           <div class="stock-bar" :title="`${Math.round((oRow.oStock?.fRemainingPct ?? 0) * 100)} %`">
-            <div class="stock-bar__fill" :style="{ width: `${(oRow.oStock?.fRemainingPct ?? 0) * 100}%`, background: oRow.oFilament.colorHex || 'rgb(var(--v-theme-primary))' }" />
+            <div class="stock-bar__fill" :class="`bg-${levelColor(oRow.sLevel)}`" :style="{ width: `${(oRow.oStock?.fRemainingPct ?? 0) * 100}%` }" />
           </div>
           <div class="d-flex justify-space-between text-body-2 mt-2 text-tabular">
-            <span :class="{ 'text-warning': oRow.bLow }">{{ formatNumber(Math.round(oRow.oStock?.fRemainingG ?? 0)) }} g de {{ formatNumber(oRow.oFilament.nominalWeightG) }}</span>
+            <span :class="levelText(oRow.sLevel)">{{ formatNumber(Math.round(oRow.oStock?.fRemainingG ?? 0)) }} g de {{ formatNumber(oRow.oFilament.nominalWeightG) }}</span>
             <span class="text-medium-emphasis">{{ formatEur(pricePerGram(oRow.oFilament) * 1000) }}/kg</span>
           </div>
         </v-card>
@@ -218,7 +223,7 @@ const openEditor = (oFilament: Filament | null) => {
   background: transparent;
 }
 .ams-slot--low {
-  border-color: rgba(var(--v-theme-warning), 0.6);
+  border-color: rgba(var(--v-theme-error), 0.65);
 }
 .ams-slot__label {
   align-self: flex-start;
@@ -321,7 +326,6 @@ const openEditor = (oFilament: Filament | null) => {
 .stock-bar__fill {
   height: 100%;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 1px rgba(var(--v-border-color), 0.25);
 }
 .min-w-0 {
   min-width: 0;

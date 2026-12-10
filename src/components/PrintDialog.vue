@@ -6,7 +6,6 @@ import {
   mdiContentCopy,
   mdiDelete,
   mdiDivision,
-  mdiImageOutline,
   mdiLayersTripleOutline,
   mdiNoteTextOutline,
   mdiOpenInNew,
@@ -17,17 +16,20 @@ import {
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import ColorSwatch from './ColorSwatch.vue'
+import ColorTagsField from './ColorTagsField.vue'
+import PhotoField from './PhotoField.vue'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
 import { isClosed, printCosts, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
+import type { ThreeMfPlate } from '../lib/threemf'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
-const oProps = defineProps<{ oPrint: Print | null }>()
+const oProps = defineProps<{ oPrint: Print | null; oDefaults?: Partial<Print> }>()
 
 const oDataStore = useDataStore()
 const { mFilaments, mStock, filamentLabel } = useLookups()
@@ -43,6 +45,7 @@ const emptyPrint = (): PrintDraft => ({
   minutes: 0,
   usage: [],
   colors: [],
+  ...oProps.oDefaults,
 })
 
 const oDraft = ref<PrintDraft>(emptyPrint())
@@ -83,6 +86,11 @@ const aFilamentItems = computed(() =>
     })),
 )
 
+const aColors = computed({
+  get: () => oDraft.value.colors ?? [],
+  set: (aValue: string[]) => (oDraft.value.colors = aValue),
+})
+const aSpoolColors = computed(() => oDraft.value.usage.map((oUsage) => mFilaments.value.get(oUsage.filamentId)?.color ?? '').filter(Boolean))
 const aColorItems = computed(() => [...new Set((oDataStore.oData?.prints ?? []).flatMap((oPrint) => oPrint.colors ?? []))].sort())
 
 const addUsage = () => oDraft.value.usage.push({ filamentId: '', grams: oDraft.value.usage.length === 0 ? fSlicedGrams.value : 0 })
@@ -101,7 +109,7 @@ const splitEqually = () => {
 watch(
   () => oDraft.value.modelUrl,
   (sUrl) => {
-    if (!sUrl || oDraft.value.photo) return
+    if (!sUrl || oDraft.value.photo || oDraft.value.projectId) return
     const sKey = sUrl.split('#')[0]
     const oMatch = oDataStore.oData?.prints.find((oPrint) => oPrint.photo && oPrint.modelUrl?.split('#')[0] === sKey)
     if (oMatch) oDraft.value.photo = oMatch.photo
@@ -124,6 +132,12 @@ const aCostParts = computed(() => {
   ].map((oPart) => ({ ...oPart, fShare: (oPart.fValue / oValues.fTotal) * 100 }))
 })
 
+/* A link button inside the field never navigates: the field takes the click to focus its input */
+const openModel = () => {
+  const sUrl = oDraft.value.modelUrl?.trim()
+  if (sUrl) window.open(sUrl, '_blank', 'noopener')
+}
+
 const recalculate = () => {
   delete oDraft.value.rates
 }
@@ -145,7 +159,8 @@ function sanitize(oPrint: PrintDraft): PrintDraft {
     delete oClean.completedPct
     delete oClean.failureCause
   }
-  for (const sKey of ['icon', 'photo', 'modelUrl', 'notes', 'failureCause'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  for (const sKey of ['icon', 'photo', 'modelUrl', 'notes', 'failureCause', 'projectId'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  if (!(Number(oClean.plateIndex) > 0)) delete oClean.plateIndex
   if (!oClean.usageEstimated) delete oClean.usageEstimated
   // Re-opened prints lose their frozen rates; they are frozen again when closed
   if (!isClosed(oClean)) delete oClean.rates
@@ -178,6 +193,19 @@ const remove = async () => {
 }
 
 const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
+
+/* ── Prints in several parts ────────────────────────────────────────── */
+const aProjectItems = computed(() =>
+  [...(oDataStore.oData?.projects ?? [])].sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).map((oProject) => ({ value: oProject.id, title: oProject.name })),
+)
+const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => oCandidate.id === oDraft.value.projectId))
+
+/** A plate picked from a .3mf: its image is already set; fill what is still empty. */
+const onPlate = (oPlate: ThreeMfPlate) => {
+  oDraft.value.plateIndex = oPlate.index
+  if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || `Placa ${oPlate.index}`
+  if (!Number(oDraft.value.minutes) && oPlate.iPredictedMinutes) oDraft.value.minutes = oPlate.iPredictedMinutes
+}
 </script>
 
 <template>
@@ -187,7 +215,10 @@ const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
       <div class="editor__head">
         <PrintThumb :o-print="oDraft" :i-size="56" />
         <div class="editor__name">
-          <div class="text-caption text-medium-emphasis">{{ bNew ? 'Nueva impresión' : `Creada el ${formatDate(oDraft.createdAt ?? oDraft.date)}` }}</div>
+          <div class="text-caption text-medium-emphasis">
+            <template v-if="oProject">Parte de «{{ oProject.name }}»{{ oDraft.plateIndex ? `, placa ${oDraft.plateIndex}` : '' }}</template>
+            <template v-else>{{ bNew ? 'Nueva impresión' : `Creada el ${formatDate(oDraft.createdAt ?? oDraft.date)}` }}</template>
+          </div>
           <input v-model="oDraft.title" class="editor__title" placeholder="Nombre de la impresión" aria-label="Nombre de la impresión" />
         </div>
         <v-select
@@ -308,12 +339,24 @@ const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
                 <v-col cols="12" md="7">
                   <v-text-field v-model="oDraft.modelUrl" label="Enlace del modelo" type="url">
                     <template v-if="oDraft.modelUrl" #append-inner>
-                      <v-btn :icon="mdiOpenInNew" size="x-small" variant="text" :href="oDraft.modelUrl" target="_blank" aria-label="Abrir enlace" />
+                      <v-btn :icon="mdiOpenInNew" size="small" variant="text" aria-label="Abrir enlace" @mousedown.stop @click.stop="openModel" />
                     </template>
                   </v-text-field>
                 </v-col>
                 <v-col cols="12" md="5">
-                  <v-combobox v-model="oDraft.colors" :items="aColorItems" label="Colores" multiple chips closable-chips />
+                  <ColorTagsField v-model="aColors" :a-filaments="oDataStore.oData?.filaments ?? []" :a-used-names="aColorItems" :a-spool-colors="aSpoolColors" />
+                </v-col>
+                <v-col cols="12" md="7">
+                  <v-autocomplete
+                    v-model="oDraft.projectId"
+                    :items="aProjectItems"
+                    label="Forma parte de"
+                    placeholder="Impresión independiente"
+                    persistent-placeholder
+                    clearable
+                    hint="Impresión por partes a la que pertenece esta placa"
+                    persistent-hint
+                  />
                 </v-col>
                 <v-col cols="12"><v-textarea v-model="oDraft.notes" label="Notas" rows="4" auto-grow /></v-col>
               </v-row>
@@ -324,16 +367,13 @@ const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
           <!-- Side panel: picture and costs, always in view -->
           <aside class="editor__side">
             <div class="editor__sticky">
-              <PrintThumb :o-print="oDraft" :i-size="smAndDown ? 160 : 300" :i-height="smAndDown ? 120 : 170" class="mx-auto editor__photo" />
-              <v-text-field
+              <PhotoField
                 v-model="oDraft.photo"
-                :prepend-inner-icon="mdiImageOutline"
-                label="Foto (dirección de la imagen)"
-                density="compact"
-                class="mt-3"
-                clearable
-                hint="MakerWorld: clic derecho en la portada → «Copiar dirección de imagen»."
-                persistent-hint
+                :s-title="oDraft.title"
+                :a-usage="oDraft.usage"
+                :i-size="smAndDown ? 180 : 300"
+                :i-height="smAndDown ? 120 : 170"
+                @plate="onPlate"
               />
 
               <div v-if="oCosts" class="cost mt-5 text-tabular">
@@ -435,19 +475,6 @@ const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
   background: rgb(var(--v-theme-warning));
 }
 
-.cost__total {
-  font-size: 2.25rem;
-  font-weight: 600;
-  line-height: 1.15;
-  color: rgb(var(--v-theme-primary));
-}
-.cost__bar {
-  display: flex;
-  height: 10px;
-  border-radius: 5px;
-  overflow: hidden;
-  gap: 2px;
-}
 .min-w-0 {
   min-width: 0;
 }

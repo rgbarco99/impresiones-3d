@@ -7,6 +7,7 @@ import type { Op } from '../domain/ops'
 import type { DataSet, ListCollectionKey, RecordOf, Settings } from '../domain/types'
 import { createIndexedDbCache } from '../lib/cache'
 import { GitHubError } from '../lib/github'
+import { takeUnsentPhoto } from '../lib/photos'
 import { createRepoApi } from '../lib/repoApi'
 import { SyncEngine } from '../lib/sync'
 import { DATA_REF, useAuthStore } from './auth'
@@ -116,8 +117,13 @@ export const useDataStore = defineStore('data', () => {
     iPushTimer = setTimeout(() => void flush(), PUSH_DELAY_MS)
   }
 
-  const upsert = <K extends ListCollectionKey>(sCollection: K, oRecord: RecordOf<K>) =>
-    apply({ kind: 'upsert', collection: sCollection, record: oRecord })
+  /** Saves a record; an image it points to that is not uploaded yet goes in the same commit. */
+  async function upsert<K extends ListCollectionKey>(sCollection: K, oRecord: RecordOf<K>): Promise<void> {
+    const sPhoto = (oRecord as { photo?: string }).photo
+    const sBase64 = takeUnsentPhoto(sPhoto)
+    if (sPhoto && sBase64) await apply({ kind: 'file', path: sPhoto, base64: sBase64 })
+    await apply({ kind: 'upsert', collection: sCollection, record: oRecord })
+  }
 
   const remove = (sCollection: ListCollectionKey, sId: string) => apply({ kind: 'delete', collection: sCollection, id: sId })
 

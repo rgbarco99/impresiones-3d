@@ -1,0 +1,493 @@
+<script setup lang="ts">
+/* Editor of a print in several parts: the piece (name, complete units, link,
+   colours, notes, picture) and its parts, each one a regular print. Parts are
+   saved as they are edited; the piece is saved with Guardar. */
+import {
+  mdiCubeOutline,
+  mdiClose,
+  mdiDelete,
+  mdiDotsVertical,
+  mdiLinkVariantPlus,
+  mdiNoteTextOutline,
+  mdiOpenInNew,
+  mdiPlus,
+  mdiPuzzleOutline,
+  mdiTagOutline,
+} from '@mdi/js'
+import { computed, ref, watch } from 'vue'
+import { useDisplay } from 'vuetify'
+import ColorTagsField from './ColorTagsField.vue'
+import PhotoField from './PhotoField.vue'
+import PlatePickerDialog from './PlatePickerDialog.vue'
+import PrintDialog from './PrintDialog.vue'
+import PrintThumb from './PrintThumb.vue'
+import { useLookups } from '../composables/useLookups'
+import { projectSummary, todayIso } from '../domain/calc'
+import { PRINT_STATUS_COLOR } from '../domain/options'
+import { cloneRecord, createRecord, touch } from '../domain/records'
+import type { Print, Project } from '../domain/types'
+import { formatEur, formatNumber, formatShortDate } from '../lib/format'
+import { savePhoto } from '../lib/photos'
+import type { ThreeMfFile, ThreeMfPlate } from '../lib/threemf'
+import { useDataStore } from '../stores/data'
+
+const bOpen = defineModel<boolean>({ required: true })
+const oProps = defineProps<{ oProject: Project | null }>()
+
+const oDataStore = useDataStore()
+const { mCosts, mFilaments } = useLookups()
+const { smAndDown, xs } = useDisplay()
+
+type ProjectDraft = Omit<Project, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<Project, 'id' | 'createdAt' | 'updatedAt'>>
+const emptyProject = (): ProjectDraft => ({ name: '', units: 1, colors: [] })
+
+const oDraft = ref<ProjectDraft>(emptyProject())
+const sError = ref('')
+const bConfirm = ref(false)
+
+watch(bOpen, (bIsOpen) => {
+  if (!bIsOpen) return
+  oDraft.value = oProps.oProject ? cloneRecord(oProps.oProject) : emptyProject()
+  oDraft.value.colors ??= []
+  sError.value = ''
+  bConfirm.value = false
+  bAttach.value = false
+})
+
+/* ── Parts and figures ──────────────────────────────────────────────── */
+const oSummary = computed(() =>
+  projectSummary({ id: oDraft.value.id ?? '', units: Number(oDraft.value.units) || 1 }, oDraft.value.id ? (oDataStore.oData?.prints ?? []) : [], mCosts.value),
+)
+const aParts = computed(() => oSummary.value.aParts)
+const sFallbackPhoto = computed(() => aParts.value.find((oPart) => oPart.photo)?.photo)
+const aAllUsage = computed(() => aParts.value.flatMap((oPart) => oPart.usage))
+const aCostParts = computed(() => {
+  const oValues = oSummary.value
+  if (oValues.fTotal <= 0) return []
+  return [
+    { sLabel: 'Filamento', fValue: oValues.fFilament, sColor: 'primary' },
+    { sLabel: 'Luz', fValue: oValues.fElectricity, sColor: 'info' },
+    { sLabel: 'Amortización', fValue: oValues.fAmortization, sColor: 'tertiary' },
+  ].map((oPart) => ({ ...oPart, fShare: (oPart.fValue / oValues.fTotal) * 100 }))
+})
+const sProgress = computed(() => {
+  const { iDone, iOpen, iFailed } = oSummary.value
+  const aBits = [`${iDone} de ${iDone + iOpen} hechas`]
+  if (iFailed) aBits.push(iFailed === 1 ? '1 intento fallido' : `${iFailed} intentos fallidos`)
+  return aBits.join(', ')
+})
+
+const aColors = computed({
+  get: () => oDraft.value.colors ?? [],
+  set: (aValue: string[]) => (oDraft.value.colors = aValue),
+})
+const aUsedColorNames = computed(() => [...new Set((oDataStore.oData?.prints ?? []).flatMap((oPrint) => oPrint.colors ?? []))])
+const aPartColors = computed(() => [...new Set(aAllUsage.value.map((oUsage) => mFilaments.value.get(oUsage.filamentId)?.color ?? '').filter(Boolean))])
+
+/* ── Saving the piece ───────────────────────────────────────────────── */
+function sanitize(oProject: ProjectDraft): ProjectDraft {
+  const oClean: ProjectDraft = { ...oProject, name: oProject.name.trim(), units: Math.max(1, Math.round(Number(oProject.units) || 1)) }
+  for (const sKey of ['photo', 'modelUrl', 'notes'] as const) if (!oClean[sKey]?.trim()) delete oClean[sKey]
+  if (!oClean.colors?.length) delete oClean.colors
+  return oClean
+}
+
+/** Stores the piece (creating it the first time) and returns it; parts need its id. */
+async function persist(): Promise<Project | null> {
+  const oClean = sanitize(oDraft.value)
+  if (!oClean.name) {
+    sError.value = 'Falta el nombre de la impresión.'
+    return null
+  }
+  sError.value = ''
+  const oRecord = oClean.id ? touch(oClean as Project) : createRecord<Project>(oClean)
+  await oDataStore.upsert('projects', oRecord)
+  oDraft.value = { ...oDraft.value, id: oRecord.id, createdAt: oRecord.createdAt, updatedAt: oRecord.updatedAt }
+  return oRecord
+}
+
+const save = async () => {
+  if (await persist()) bOpen.value = false
+}
+
+/* ── Part editor ────────────────────────────────────────────────────── */
+const bPartDialog = ref(false)
+const oPart = ref<Print | null>(null)
+const oPartDefaults = ref<Partial<Print>>({})
+
+const editPart = (oSelected: Print) => {
+  oPart.value = oSelected
+  bPartDialog.value = true
+}
+const addPart = async () => {
+  const oProject = await persist()
+  if (!oProject) return
+  oPart.value = null
+  oPartDefaults.value = { projectId: oProject.id, status: 'Pendiente', modelUrl: oProject.modelUrl, units: 1 }
+  bPartDialog.value = true
+}
+
+/* Existing prints that can join: same model link first */
+const bAttach = ref(false)
+const sAttachId = ref<string | null>(null)
+const aAttachItems = computed(() => {
+  const sLink = oDraft.value.modelUrl?.split('#')[0]
+  return (oDataStore.oData?.prints ?? [])
+    .filter((oPrint) => !oPrint.projectId)
+    .map((oPrint) => ({ oPrint, bSameModel: !!sLink && oPrint.modelUrl?.split('#')[0] === sLink }))
+    .sort((oLeft, oRight) => Number(oRight.bSameModel) - Number(oLeft.bSameModel) || oRight.oPrint.date.localeCompare(oLeft.oPrint.date))
+    .map(({ oPrint, bSameModel }) => ({
+      value: oPrint.id,
+      title: oPrint.title,
+      sSubtitle: `${formatShortDate(oPrint.date)}, ${oPrint.status}${bSameModel ? ', mismo enlace de modelo' : ''}`,
+      oPrint,
+    }))
+})
+
+/** "Soporte mando · bases" becomes part "Bases" of "Soporte mando". */
+function partTitle(sTitle: string, sPieceName: string): string {
+  const sPrefix = sPieceName.trim().toLocaleLowerCase('es')
+  const sLower = sTitle.toLocaleLowerCase('es')
+  if (sPrefix && sLower.startsWith(sPrefix)) {
+    const sRest = sTitle.slice(sPrefix.length).replace(/^[\s·:\-–—]+/, '').trim()
+    if (sRest) return sRest.charAt(0).toUpperCase() + sRest.slice(1)
+  }
+  return sTitle
+}
+
+const attach = async (sPrintId: string | null) => {
+  if (!sPrintId) return
+  const oProject = await persist()
+  const oPrint = oDataStore.oData?.prints.find((oCandidate) => oCandidate.id === sPrintId)
+  if (!oProject || !oPrint) return
+  await oDataStore.upsert('prints', touch({ ...oPrint, projectId: oProject.id, title: partTitle(oPrint.title, oProject.name) }))
+  sAttachId.value = null
+  bAttach.value = false
+}
+
+/** Back to an independent print; the title keeps the piece name so it still makes sense alone. */
+const detach = async (oSelected: Print) => {
+  const { projectId: _sProject, plateIndex: _iPlate, ...oRest } = oSelected
+  await oDataStore.upsert('prints', touch({ ...oRest, title: `${oDraft.value.name.trim()} · ${oSelected.title}` } as Print))
+}
+
+/* ── Parts from a .3mf ──────────────────────────────────────────────── */
+const bPicker = ref(false)
+const oModelInput = ref<HTMLInputElement | null>(null)
+const oPickedFile = ref<File | null>(null)
+const bImporting = ref(false)
+const aTakenPlates = computed(() => aParts.value.map((oCandidate) => oCandidate.plateIndex).filter((iIndex): iIndex is number => !!iIndex))
+
+const onModelInput = (oEvent: Event) => {
+  const oFile = (oEvent.target as HTMLInputElement).files?.[0]
+  ;(oEvent.target as HTMLInputElement).value = ''
+  if (!oFile) return
+  oPickedFile.value = oFile
+  bPicker.value = true
+}
+
+async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
+  if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
+  oDraft.value.sourceFile = oFile.sFileName
+  const oProject = await persist()
+  if (!oProject) return
+  bImporting.value = true
+  try {
+    for (const oPlate of aPlates) {
+      const sPhoto = oPlate.oImage ? await savePhoto(oPlate.oImage) : undefined
+      await oDataStore.upsert(
+        'prints',
+        createRecord<Print>({
+          title: oPlate.name || `Placa ${oPlate.index}`,
+          date: todayIso(),
+          status: 'Pendiente',
+          units: 1,
+          minutes: oPlate.iPredictedMinutes ?? 0,
+          usage: [],
+          projectId: oProject.id,
+          plateIndex: oPlate.index,
+          modelUrl: oProject.modelUrl,
+          ...(sPhoto ? { photo: sPhoto } : {}),
+          notes: oPlate.objects.length ? `Objetos: ${oPlate.objects.join(', ')}` : undefined,
+        }),
+      )
+    }
+  } catch (oError) {
+    sError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bImporting.value = false
+  }
+}
+
+/* ── Removing ───────────────────────────────────────────────────────── */
+const ungroupOrDelete = async () => {
+  const sId = oDraft.value.id
+  if (!sId) return
+  for (const oSelected of aParts.value) await detach(oSelected)
+  await oDataStore.remove('projects', sId)
+  bOpen.value = false
+}
+
+const openModel = () => {
+  const sUrl = oDraft.value.modelUrl?.trim()
+  if (sUrl) window.open(sUrl, '_blank', 'noopener')
+}
+const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) / 100)} h`
+</script>
+
+<template>
+  <v-dialog v-model="bOpen" max-width="1240" :fullscreen="smAndDown" scrollable>
+    <v-card class="editor">
+      <div class="editor__head">
+        <PrintThumb :o-print="{ photo: oDraft.photo || sFallbackPhoto, usage: aAllUsage, title: oDraft.name }" :i-size="56" />
+        <div class="editor__name">
+          <div class="text-caption text-medium-emphasis">{{ oDraft.id ? 'Impresión por partes' : 'Nueva impresión por partes' }}</div>
+          <input v-model="oDraft.name" class="editor__title" placeholder="Nombre de la pieza" aria-label="Nombre de la pieza" />
+        </div>
+        <div class="editor__status-wrap">
+          <v-chip variant="tonal" :color="PRINT_STATUS_COLOR[oSummary.sStatus]">
+            <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oSummary.sStatus]}`" />{{ oSummary.sStatus }}
+          </v-chip>
+        </div>
+        <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
+      </div>
+      <v-divider />
+
+      <v-card-text class="pa-0">
+        <div class="editor__grid">
+          <div class="editor__main">
+            <!-- Parts -->
+            <section class="form-section">
+              <div class="form-section__title flex-wrap">
+                <v-icon :icon="mdiPuzzleOutline" size="20" color="primary" />Partes
+                <span v-if="aParts.length" class="text-body-2 text-medium-emphasis font-weight-regular">{{ sProgress }}</span>
+                <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
+                  <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="bAttach = !bAttach">Añadir existente</v-btn>
+                  <v-btn size="small" variant="text" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">Partes desde .3mf</v-btn>
+                  <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="addPart">Añadir parte</v-btn>
+                </div>
+                <v-menu v-else location="bottom end">
+                  <template #activator="{ props: oMenuProps }">
+                    <v-btn v-bind="oMenuProps" size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" :loading="bImporting" class="ms-auto">Añadir</v-btn>
+                  </template>
+                  <v-list density="compact">
+                    <v-list-item :prepend-icon="mdiPlus" title="Parte nueva" @click="addPart" />
+                    <v-list-item :prepend-icon="mdiCubeOutline" title="Partes desde .3mf" @click="oModelInput?.click()" />
+                    <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresión existente" @click="bAttach = true" />
+                  </v-list>
+                </v-menu>
+              </div>
+              <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
+
+              <v-autocomplete
+                v-if="bAttach"
+                v-model="sAttachId"
+                :items="aAttachItems"
+                label="Impresión existente"
+                placeholder="Buscar por nombre"
+                class="mb-3"
+                autofocus
+                @update:model-value="attach"
+              >
+                <template #item="{ props: oItemProps, item }">
+                  <v-list-item v-bind="oItemProps" :subtitle="item.sSubtitle">
+                    <template #prepend><PrintThumb :o-print="item.oPrint" :i-size="32" class="mr-3" /></template>
+                  </v-list-item>
+                </template>
+              </v-autocomplete>
+
+              <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
+                <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" />
+                <div class="part__body">
+                  <div class="part__title">
+                    <span v-if="oSelected.plateIndex" class="part__plate">{{ oSelected.plateIndex }}</span>{{ oSelected.title }}
+                  </div>
+                  <div class="text-caption text-medium-emphasis text-tabular">
+                    {{ formatShortDate(oSelected.date) }}, {{ sDuration(mCosts.get(oSelected.id)?.fHours ?? 0) }},
+                    {{ formatNumber(Math.round(mCosts.get(oSelected.id)?.fGrams ?? 0)) }} g<template v-if="oSelected.units > 1">, {{ oSelected.units }} uds en la placa</template>
+                  </div>
+                </div>
+                <v-chip size="small" variant="tonal" :color="PRINT_STATUS_COLOR[oSelected.status]" class="part__status">{{ oSelected.status }}</v-chip>
+                <div class="part__cost text-tabular">{{ formatEur(mCosts.get(oSelected.id)?.fTotal ?? 0) }}</div>
+                <v-menu location="bottom end">
+                  <template #activator="{ props: oMenuProps }">
+                    <v-btn v-bind="oMenuProps" :icon="mdiDotsVertical" size="small" variant="text" aria-label="Más acciones" @click.stop @keydown.enter.stop />
+                  </template>
+                  <v-list density="compact">
+                    <v-list-item title="Sacar de esta impresión" subtitle="Queda como impresión independiente" @click="detach(oSelected)" />
+                  </v-list>
+                </v-menu>
+              </div>
+              <div v-if="aParts.length === 0" class="empty-parts text-body-2 text-medium-emphasis">
+                Sin partes. «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir existente» agrupa impresiones ya registradas.
+              </div>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiTagOutline" size="20" color="primary" />Pieza</div>
+              <v-row dense>
+                <v-col cols="12" sm="4">
+                  <v-text-field v-model.number="oDraft.units" type="number" min="1" label="Piezas completas" hint="Reparten el coste total" persistent-hint />
+                </v-col>
+                <v-col cols="12" sm="8">
+                  <v-text-field v-model="oDraft.modelUrl" label="Enlace del modelo" type="url">
+                    <template v-if="oDraft.modelUrl" #append-inner>
+                      <v-btn :icon="mdiOpenInNew" size="small" variant="text" aria-label="Abrir enlace" @mousedown.stop @click.stop="openModel" />
+                    </template>
+                  </v-text-field>
+                </v-col>
+                <v-col cols="12">
+                  <ColorTagsField v-model="aColors" :a-filaments="oDataStore.oData?.filaments ?? []" :a-used-names="aUsedColorNames" :a-spool-colors="aPartColors" />
+                </v-col>
+              </v-row>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiNoteTextOutline" size="20" color="primary" />Notas</div>
+              <v-textarea v-model="oDraft.notes" label="Notas" rows="3" auto-grow />
+            </section>
+            <v-alert v-if="sError" type="error" variant="tonal" density="compact">{{ sError }}</v-alert>
+          </div>
+
+          <aside class="editor__side">
+            <div class="editor__sticky">
+              <PhotoField
+                v-model="oDraft.photo"
+                :s-title="oDraft.name"
+                :a-usage="aAllUsage"
+                :s-fallback="sFallbackPhoto"
+                :i-size="smAndDown ? 180 : 300"
+                :i-height="smAndDown ? 120 : 170"
+              />
+              <div v-if="!oDraft.photo && sFallbackPhoto" class="text-caption text-medium-emphasis mt-2">Sin imagen propia: se muestra la de la primera parte.</div>
+
+              <div class="mt-5 text-tabular">
+                <div class="text-body-2 text-medium-emphasis">Coste total</div>
+                <div class="cost__total">{{ formatEur(oSummary.fTotal) }}</div>
+                <div class="text-body-2">{{ formatEur(oSummary.fPerUnit) }} por pieza completa</div>
+                <div v-if="aCostParts.length" class="cost__bar mt-4">
+                  <div v-for="oPart in aCostParts" :key="oPart.sLabel" :class="`bg-${oPart.sColor}`" :style="{ width: `${oPart.fShare}%` }" />
+                </div>
+                <div class="mt-3">
+                  <div v-for="oPart in aCostParts" :key="oPart.sLabel" class="cost__line">
+                    <span class="status-dot mr-2" :class="`bg-${oPart.sColor}`" />
+                    <span class="flex-grow-1">{{ oPart.sLabel }}</span>
+                    <span>{{ formatEur(oPart.fValue) }}</span>
+                  </div>
+                </div>
+                <v-divider class="my-3" />
+                <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Horas de máquina</span><span>{{ sDuration(oSummary.fHours) }}</span></div>
+                <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Filamento gastado</span><span>{{ formatNumber(Math.round(oSummary.fGrams * 100) / 100) }} g</span></div>
+                <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Partes</span><span>{{ aParts.length }}</span></div>
+                <div v-if="oSummary.fLost > 0" class="cost__line text-error">
+                  <span class="flex-grow-1">Perdido en intentos fallidos</span><span>{{ formatEur(oSummary.fLost) }}</span>
+                </div>
+                <div v-if="oDraft.sourceFile" class="text-caption text-medium-emphasis mt-3">Placas de {{ oDraft.sourceFile }}</div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </v-card-text>
+
+      <v-divider />
+      <v-card-actions class="editor__actions ga-2">
+        <template v-if="oDraft.id">
+          <v-btn v-if="!bConfirm" :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirm = true">{{ aParts.length ? 'Desagrupar' : 'Eliminar' }}</v-btn>
+          <template v-else>
+            <v-btn color="error" variant="flat" @click="ungroupOrDelete">{{ aParts.length ? 'Confirmar' : 'Confirmar eliminación' }}</v-btn>
+            <span v-if="aParts.length && !xs" class="text-caption text-medium-emphasis">Las partes quedan como impresiones independientes.</span>
+          </template>
+        </template>
+        <v-spacer />
+        <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
+        <v-btn color="primary" variant="flat" min-width="120" @click="save">Guardar</v-btn>
+      </v-card-actions>
+    </v-card>
+
+    <PrintDialog v-model="bPartDialog" :o-print="oPart" :o-defaults="oPartDefaults" />
+    <PlatePickerDialog v-model="bPicker" b-multiple :o-initial-file="oPickedFile" :a-taken-plates="aTakenPlates" @picked="addPlates" />
+  </v-dialog>
+</template>
+
+<style scoped>
+.editor__status-wrap {
+  flex: none;
+}
+.part {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 8px 8px 10px;
+  margin-top: 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface));
+  cursor: pointer;
+}
+.part:hover,
+.part:focus-visible {
+  border-color: rgba(var(--v-theme-primary), 0.7);
+  outline: none;
+}
+.part--error {
+  box-shadow: inset 3px 0 0 rgb(var(--v-theme-error));
+  background: rgba(var(--v-theme-error), 0.06);
+}
+.part--warning {
+  box-shadow: inset 3px 0 0 rgb(var(--v-theme-warning));
+}
+.part--info {
+  box-shadow: inset 3px 0 0 rgb(var(--v-theme-info));
+}
+.part__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.part__title {
+  font-weight: 600;
+  line-height: 1.3;
+}
+.part__plate {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  margin-right: 8px;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  background: rgba(var(--v-theme-primary), 0.16);
+  color: rgb(var(--v-theme-primary));
+}
+.part__cost {
+  font-weight: 600;
+  min-width: 64px;
+  text-align: right;
+}
+.empty-parts {
+  padding: 16px;
+  border: 1px dashed rgba(var(--v-border-color), 0.3);
+  border-radius: 12px;
+}
+@media (max-width: 599px) {
+  .part {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .part__body {
+    flex-basis: calc(100% - 110px);
+  }
+  .part__status {
+    margin-left: 58px;
+  }
+  .part__cost {
+    margin-left: auto;
+  }
+}
+@media (max-width: 959px) {
+  .editor__status-wrap {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+</style>

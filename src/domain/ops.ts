@@ -8,6 +8,7 @@ export type Op =
   | { kind: 'upsert'; collection: ListCollectionKey; record: BaseRecord }
   | { kind: 'delete'; collection: ListCollectionKey; id: string }
   | { kind: 'settings'; settings: Settings }
+  | { kind: 'file'; path: string; base64: string } // binary file for the data repo (plate images, photos)
 
 /** Pure function: returns a new DataSet; untouched collections keep their reference. */
 export function applyOps(oData: DataSet, aOps: Op[]): DataSet {
@@ -23,6 +24,7 @@ export function applyOps(oData: DataSet, aOps: Op[]): DataSet {
   }
 
   for (const oOp of aOps) {
+    if (oOp.kind === 'file') continue // files live outside the data set
     if (oOp.kind === 'settings') {
       oResult.settings = oOp.settings
       continue
@@ -40,12 +42,18 @@ export function applyOps(oData: DataSet, aOps: Op[]): DataSet {
 }
 
 export function touchedCollections(aOps: Op[]): Set<CollectionKey> {
-  return new Set(aOps.map((oOp) => (oOp.kind === 'settings' ? 'settings' : oOp.collection)))
+  const oKeys = new Set<CollectionKey>()
+  for (const oOp of aOps) {
+    if (oOp.kind === 'settings') oKeys.add('settings')
+    else if (oOp.kind !== 'file') oKeys.add(oOp.collection)
+  }
+  return oKeys
 }
 
 /** Human-readable commit message, e.g. "app: 3 cambios (prints, filaments)". */
 export function describeOps(aOps: Op[]): string {
-  const aKeys = [...touchedCollections(aOps)]
+  const aKeys: string[] = [...touchedCollections(aOps)]
+  if (aOps.some((oOp) => oOp.kind === 'file')) aKeys.push('imágenes')
   const sCount = aOps.length === 1 ? '1 cambio' : `${aOps.length} cambios`
   return `app: ${sCount} (${aKeys.join(', ')})`
 }

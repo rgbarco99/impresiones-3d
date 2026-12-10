@@ -25,7 +25,7 @@ const fDash = computed(() => fCircumference.value * Math.min(1, Math.max(0, oPro
       :cy="iSize / 2"
       :r="fRadius"
       fill="none"
-      :stroke="sColor"
+      :style="{ stroke: sColor }"
       :stroke-width="iStroke"
       :stroke-dasharray="`${fDash} ${fCircumference}`"
       stroke-linecap="butt"

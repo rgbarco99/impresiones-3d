@@ -158,3 +158,16 @@ html {
   padding: 3px 0;
   font-size: 0.875rem;
 }
+.cost__total {
+  font-size: 2.25rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: rgb(var(--v-theme-primary));
+}
+.cost__bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  gap: 2px;
+}

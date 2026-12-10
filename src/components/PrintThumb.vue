@@ -4,6 +4,7 @@
 import { mdiPrinter3dNozzleOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useLookups } from '../composables/useLookups'
+import { usePhotoSrc } from '../lib/photos'
 import type { Print } from '../domain/types'
 
 const oProps = withDefaults(defineProps<{ oPrint: Pick<Print, 'photo' | 'usage' | 'title'>; iSize?: number; iHeight?: number; bRounded?: boolean }>(), {
@@ -17,10 +18,11 @@ watch(
   () => oProps.oPrint.photo,
   () => (bBroken.value = false),
 )
+const sSrc = usePhotoSrc(() => oProps.oPrint.photo?.trim())
 
 /** MakerWorld's CDN resizes on request: ask for a small version for list thumbnails. */
 const sImage = computed(() => {
-  const sPhoto = oProps.oPrint.photo?.trim()
+  const sPhoto = sSrc.value
   if (!sPhoto || bBroken.value) return ''
   if (/bblmw\.com\//.test(sPhoto) && !sPhoto.includes('?')) {
     return `${sPhoto}?x-oss-process=image/resize,w_${Math.min(800, oProps.iSize * 3)}/format,webp`

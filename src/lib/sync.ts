@@ -121,6 +121,9 @@ export class SyncEngine {
         path: COLLECTION_FILES[sKey],
         content: serializeCollection(sKey, oNextData),
       }))
+      for (const oOp of aOps) {
+        if (oOp.kind === 'file') aFiles.push({ path: oOp.path, content: oOp.base64, encoding: 'base64' })
+      }
       try {
         const sNewHead = await this.oApi.commit(oBase.headSha, aFiles, describeOps(aOps))
         this.oBase = { headSha: sNewHead, data: oNextData, loadedAt: new Date().toISOString() }
