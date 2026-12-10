@@ -100,28 +100,24 @@ export interface Print extends BaseRecord {
 
 /* ── Projects (multi-plate .3mf) ──────────────────────────────────── */
 
-export type PlateStatus = 'Pendiente' | 'Impresa' | 'Fallida'
-
+/** One filament of a plate as sliced (slice_info.config of a sliced .3mf). */
 export interface PlateFilament {
   slot: number // filament index in the project
   materialCode?: string // Bambu tray_info_idx, e.g. GFA00
-  type: string
+  type: string // PLA, PETG…
   colorHex: string
-  grams: number
-  meters: number
-  filamentId?: string // matched spool
+  grams: number // includes flushing and prime tower
+  meters?: number
 }
 
+/** What the .3mf says about a plate; the part printed from it is a Print with the same plateIndex. */
 export interface Plate {
   index: number
   name: string
-  thumbnail?: string // path in the data repo
-  predictedMinutes: number
-  predictedG: number
+  predictedMinutes?: number
+  predictedG?: number
   filaments: PlateFilament[]
   objects: string[]
-  status: PlateStatus
-  printIds: string[]
 }
 
 /**

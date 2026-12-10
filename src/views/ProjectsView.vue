@@ -1,0 +1,386 @@
+<script setup lang="ts">
+/* Pieces printed in parts, plate by plate: what is done, what is running and
+   what is left. Each plate can be started, marked as printed or as failed from
+   here; marking opens the print editor with the proposal filled in. */
+import {
+  mdiCheck,
+  mdiCloseCircleOutline,
+  mdiCubeOutline,
+  mdiLinkVariantPlus,
+  mdiMagnify,
+  mdiPencilOutline,
+  mdiPlay,
+  mdiPuzzleOutline,
+  mdiReplay,
+} from '@mdi/js'
+import { computed, ref } from 'vue'
+import { useDisplay } from 'vuetify'
+import GroupPrintsDialog from '../components/GroupPrintsDialog.vue'
+import PrintDialog from '../components/PrintDialog.vue'
+import PrintThumb from '../components/PrintThumb.vue'
+import ProjectDialog from '../components/ProjectDialog.vue'
+import { useLookups } from '../composables/useLookups'
+import { isClosed, projectSummary, todayIso } from '../domain/calc'
+import { usageFromSlice } from '../domain/colors'
+import { PRINT_STATUS_COLOR } from '../domain/options'
+import { cloneRecord, createRecord, touch } from '../domain/records'
+import type { Print, PrintStatus, Project } from '../domain/types'
+import { formatEur, formatNumber, formatShortDate } from '../lib/format'
+import { useDataStore } from '../stores/data'
+
+const oDataStore = useDataStore()
+const { mCosts } = useLookups()
+const { xs } = useDisplay()
+
+type Filter = 'open' | 'done' | 'all'
+const sFilter = ref<Filter>('open')
+const sSearch = ref('')
+
+const aCards = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return []
+  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  return oData.projects
+    .map((oProject) => ({ oProject, oSummary: projectSummary(oProject, oData.prints, mCosts.value) }))
+    .filter(({ oProject, oSummary }) => {
+      if (sQuery && !`${oProject.name} ${oSummary.aParts.map((oPart) => oPart.title).join(' ')}`.toLocaleLowerCase('es').includes(sQuery)) return false
+      const bOpen = oSummary.iOpen > 0 || oSummary.aParts.length === 0
+      return sFilter.value === 'all' || (sFilter.value === 'open' ? bOpen : !bOpen)
+    })
+    .sort(
+      (oLeft, oRight) =>
+        Number(oRight.oSummary.sStatus === 'En curso') - Number(oLeft.oSummary.sStatus === 'En curso') ||
+        (oRight.oSummary.sDate ?? oRight.oProject.createdAt).localeCompare(oLeft.oSummary.sDate ?? oLeft.oProject.createdAt),
+    )
+})
+const iOpenCount = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return 0
+  return oData.projects.filter((oProject) => {
+    const oSummary = projectSummary(oProject, oData.prints, mCosts.value)
+    return oSummary.iOpen > 0 || oSummary.aParts.length === 0
+  }).length
+})
+
+const progressOf = (iDone: number, iOpen: number) => (iDone + iOpen === 0 ? 0 : (iDone / (iDone + iOpen)) * 100)
+const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 10) / 10)} h`
+const thumbOf = (oProject: Project, aParts: Print[]) => ({
+  photo: oProject.photo || aParts.find((oPart) => oPart.photo)?.photo,
+  usage: aParts.flatMap((oPart) => oPart.usage),
+  title: oProject.name,
+})
+
+/* ── Editors ────────────────────────────────────────────────────────── */
+const bProjectDialog = ref(false)
+const oSelectedProject = ref<Project | null>(null)
+const openProject = (oProject: Project | null) => {
+  oSelectedProject.value = oProject
+  bProjectDialog.value = true
+}
+const bGroup = ref(false)
+
+const bPrintDialog = ref(false)
+const oSelectedPart = ref<Print | null>(null)
+const oPatch = ref<Partial<Print> | undefined>(undefined)
+const openPart = (oPart: Print, oChanges?: Partial<Print>) => {
+  oSelectedPart.value = oPart
+  oPatch.value = oChanges
+  bPrintDialog.value = true
+}
+
+/* ── Plate actions ──────────────────────────────────────────────────── */
+
+/** Spools for a plate: the ones already set, otherwise the ones proposed by the .3mf. */
+function proposedUsage(oProject: Project, oPart: Print) {
+  if (oPart.usage.length) return oPart.usage
+  const oPlate = oProject.plates?.find((oCandidate) => oCandidate.index === oPart.plateIndex)
+  return oPlate ? usageFromSlice(oPlate.filaments, oDataStore.oData?.filaments ?? []) : []
+}
+
+const start = async (oProject: Project, oPart: Print) => {
+  await oDataStore.upsert('prints', touch({ ...oPart, status: 'En curso', date: todayIso(), usage: proposedUsage(oProject, oPart) }))
+}
+
+/** Opens the editor with the result proposed: date of today, spools from the .3mf. */
+const finish = (oProject: Project, oPart: Print, sStatus: PrintStatus) =>
+  openPart(oPart, {
+    status: sStatus,
+    date: oPart.status === 'Pendiente' || oPart.status === 'En curso' ? todayIso() : oPart.date,
+    usage: proposedUsage(oProject, oPart),
+  })
+
+/** New pending attempt of a failed plate: same plate, picture and spools. */
+const retry = async (oPart: Print) => {
+  const { id: _sId, createdAt: _sCreated, updatedAt: _sUpdated, rates: _oRates, failureCause: _sCause, completedPct: _iPct, ...oFields } = cloneRecord(oPart)
+  await oDataStore.upsert('prints', createRecord<Print>({ ...oFields, status: 'Pendiente', date: todayIso() }))
+}
+
+const sLostOf = (aParts: Print[]) =>
+  aParts.filter((oPart) => isClosed(oPart) && oPart.status !== 'OK').reduce((fSum, oPart) => fSum + (mCosts.value.get(oPart.id)?.fTotal ?? 0), 0)
+</script>
+
+<template>
+  <div>
+    <!-- Tools -->
+    <div class="toolbar mb-5">
+      <v-text-field v-model="sSearch" :prepend-inner-icon="mdiMagnify" placeholder="Buscar pieza o placa" density="compact" clearable class="toolbar__search" />
+      <v-btn-toggle v-model="sFilter" mandatory density="comfortable" variant="outlined" divided color="primary" class="toolbar__filter">
+        <v-btn value="open">En marcha<span class="ml-1 text-medium-emphasis">({{ iOpenCount }})</span></v-btn>
+        <v-btn value="done">Terminadas</v-btn>
+        <v-btn value="all">Todas</v-btn>
+      </v-btn-toggle>
+      <v-spacer class="toolbar__spacer" />
+      <div class="toolbar__new d-flex ga-2">
+        <v-btn variant="tonal" color="primary" :prepend-icon="mdiLinkVariantPlus" @click="bGroup = true">{{ xs ? 'Agrupar' : 'Agrupar ya hechas' }}</v-btn>
+        <v-btn variant="flat" color="primary" :prepend-icon="mdiCubeOutline" @click="openProject(null)">{{ xs ? 'Nueva' : 'Nueva por partes' }}</v-btn>
+      </div>
+    </div>
+
+    <!-- One card per piece -->
+    <v-card v-for="{ oProject, oSummary } in aCards" :key="oProject.id" border flat class="piece mb-5">
+      <div class="piece__head">
+        <PrintThumb :o-print="thumbOf(oProject, oSummary.aParts)" :i-size="xs ? 56 : 72" b-zoom />
+        <div class="piece__title-block">
+          <div class="d-flex align-center flex-wrap ga-2">
+            <h2 class="piece__name">{{ oProject.name }}</h2>
+            <v-chip size="small" variant="tonal" :color="PRINT_STATUS_COLOR[oSummary.sStatus]">
+              <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oSummary.sStatus]}`" />{{ oSummary.sStatus }}
+            </v-chip>
+          </div>
+          <div class="text-body-2 text-medium-emphasis text-tabular mt-1">
+            <template v-if="oSummary.aParts.length">
+              {{ oSummary.iDone }} de {{ oSummary.iDone + oSummary.iOpen }} placas hechas<template v-if="oSummary.iFailed">, {{ oSummary.iFailed }} {{ oSummary.iFailed === 1 ? 'fallida' : 'fallidas' }}</template>,
+              {{ sDuration(oSummary.fHours) }}, {{ formatNumber(Math.round(oSummary.fGrams)) }} g
+            </template>
+            <template v-else>Sin placas todavía</template>
+          </div>
+          <v-progress-linear
+            :model-value="progressOf(oSummary.iDone, oSummary.iOpen)"
+            color="success"
+            bg-color="pending"
+            bg-opacity="0.25"
+            height="6"
+            rounded
+            class="mt-2 piece__progress"
+          />
+        </div>
+        <div class="piece__cost text-tabular">
+          <div class="piece__total">{{ formatEur(oSummary.fTotal) }}</div>
+          <div class="text-caption text-medium-emphasis">{{ formatEur(oSummary.fPerUnit) }} por pieza<template v-if="oProject.units > 1"> ({{ oProject.units }})</template></div>
+          <div v-if="sLostOf(oSummary.aParts) > 0" class="text-caption text-error">{{ formatEur(sLostOf(oSummary.aParts)) }} en fallos</div>
+        </div>
+        <v-btn :icon="mdiPencilOutline" variant="text" aria-label="Editar pieza" title="Editar pieza" @click="openProject(oProject)" />
+      </div>
+
+      <!-- Plates -->
+      <div class="plates">
+        <div
+          v-for="oPart in oSummary.aParts"
+          :key="oPart.id"
+          class="plate"
+          :class="`plate--${PRINT_STATUS_COLOR[oPart.status]}`"
+          role="button"
+          tabindex="0"
+          @click="openPart(oPart)"
+          @keydown.enter="openPart(oPart)"
+        >
+          <div class="plate__image">
+            <PrintThumb :o-print="oPart" :i-size="xs ? 104 : 128" :b-rounded="true" b-zoom />
+            <span v-if="oPart.plateIndex" class="plate__badge">{{ oPart.plateIndex }}</span>
+          </div>
+          <div class="plate__name">{{ oPart.title }}</div>
+          <div class="d-flex align-center justify-space-between ga-1">
+            <v-chip size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPart.status]">{{ oPart.status }}</v-chip>
+            <span class="text-caption text-medium-emphasis text-tabular">
+              {{ oPart.status === 'Pendiente' ? sDuration((mCosts.get(oPart.id)?.fHours ?? 0)) : formatShortDate(oPart.date) }}
+            </span>
+          </div>
+          <!-- Quick actions; the click never reaches the tile -->
+          <div class="plate__actions" @click.stop @keydown.enter.stop>
+            <template v-if="oPart.status === 'Pendiente'">
+              <v-btn size="small" variant="tonal" color="info" :prepend-icon="mdiPlay" @click="start(oProject, oPart)">Empezar</v-btn>
+              <v-btn size="small" variant="tonal" color="success" :icon="mdiCheck" aria-label="Marcar como impresa" title="Marcar como impresa" @click="finish(oProject, oPart, 'OK')" />
+            </template>
+            <template v-else-if="oPart.status === 'En curso'">
+              <v-btn size="small" variant="tonal" color="success" :prepend-icon="mdiCheck" @click="finish(oProject, oPart, 'OK')">Hecha</v-btn>
+              <v-btn size="small" variant="tonal" color="error" :icon="mdiCloseCircleOutline" aria-label="Marcar como fallida" title="Marcar como fallida" @click="finish(oProject, oPart, 'Fallida')" />
+            </template>
+            <v-btn v-else-if="oPart.status === 'Fallida' || oPart.status === 'Cancelada'" size="small" variant="text" :prepend-icon="mdiReplay" @click="retry(oPart)">
+              Repetir
+            </v-btn>
+          </div>
+        </div>
+        <div v-if="oSummary.aParts.length === 0" class="plates__empty text-body-2 text-medium-emphasis">
+          Sin placas. Desde «Editar pieza» se añaden placas de un .3mf o impresiones ya hechas.
+        </div>
+      </div>
+    </v-card>
+
+    <v-empty-state
+      v-if="aCards.length === 0"
+      :icon="mdiPuzzleOutline"
+      :title="sFilter === 'open' ? 'Ninguna pieza en marcha' : 'Ninguna pieza'"
+      text="Las piezas por partes reúnen las placas de un mismo modelo: «Nueva por partes» las crea desde un .3mf y «Agrupar ya hechas» junta impresiones registradas."
+    />
+
+    <ProjectDialog v-model="bProjectDialog" :o-project="oSelectedProject" />
+    <GroupPrintsDialog v-model="bGroup" />
+    <PrintDialog v-model="bPrintDialog" :o-print="oSelectedPart" :o-patch="oPatch" />
+  </div>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.toolbar__search {
+  flex: 1 1 240px;
+  max-width: 340px;
+}
+.piece {
+  padding: 18px 20px 20px;
+}
+.piece__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.piece__title-block {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.piece__name {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.piece__progress {
+  max-width: 420px;
+}
+.piece__cost {
+  text-align: right;
+}
+.piece__total {
+  font-size: 1.375rem;
+  font-weight: 600;
+  color: rgb(var(--v-theme-primary));
+}
+.plates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.plates__empty {
+  grid-column: 1 / -1;
+  padding: 16px;
+  border: 1px dashed rgba(var(--v-border-color), 0.3);
+  border-radius: 12px;
+}
+.plate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface-light));
+  cursor: pointer;
+}
+.plate:hover,
+.plate:focus-visible {
+  border-color: rgba(var(--v-theme-primary), 0.7);
+  outline: none;
+}
+.plate--success {
+  border-color: rgba(var(--v-theme-success), 0.45);
+}
+.plate--info {
+  border-color: rgba(var(--v-theme-info), 0.7);
+  box-shadow: inset 0 0 0 1px rgba(var(--v-theme-info), 0.4);
+}
+.plate--error {
+  border-color: rgba(var(--v-theme-error), 0.6);
+  background: rgba(var(--v-theme-error), 0.06);
+}
+.plate--pending .plate__image {
+  opacity: 0.75;
+}
+.plate__image {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px 0;
+}
+.plate__badge {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: rgba(var(--v-theme-primary), 0.18);
+  color: rgb(var(--v-theme-primary));
+}
+.plate__name {
+  font-weight: 600;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  min-height: 2.6em;
+}
+.plate__actions {
+  display: flex;
+  gap: 6px;
+  min-height: 32px;
+}
+.plate__actions .v-btn:first-child:not(.v-btn--icon) {
+  flex: 1 1 auto;
+}
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+@media (max-width: 599px) {
+  .toolbar__search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .toolbar__spacer {
+    display: none;
+  }
+  .toolbar__new {
+    flex: 1 1 100%;
+  }
+  .toolbar__new .v-btn {
+    flex: 1 1 0;
+  }
+  .piece {
+    padding: 14px;
+  }
+  .piece__head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .piece__title-block {
+    flex-basis: calc(100% - 140px);
+  }
+  .piece__cost {
+    text-align: left;
+    margin-left: 68px;
+  }
+  .plates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+</style>

@@ -1,20 +1,35 @@
 <script setup lang="ts">
-import { mdiChevronDown, mdiMagnify, mdiPlus, mdiPuzzleOutline } from '@mdi/js'
+import { mdiChevronDown, mdiCubeOutline, mdiImageMultipleOutline, mdiLinkVariantPlus, mdiMagnify, mdiPlus, mdiPuzzleOutline } from '@mdi/js'
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import PrintDialog from '../components/PrintDialog.vue'
 import PrintThumb from '../components/PrintThumb.vue'
+import GroupPrintsDialog from '../components/GroupPrintsDialog.vue'
 import ProjectDialog from '../components/ProjectDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { isClosed, projectSummary, type ProjectSummary } from '../domain/calc'
 import { PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
-import type { Print, PrintStatus, Project } from '../domain/types'
+import type { GalleryEntry, Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
 const { width: iWidth, mdAndUp, xs } = useDisplay()
+
+const oRouter = useRouter()
+
+/* Gallery entries by print or piece: rows that have one get a button to it */
+const mGallery = computed(() => {
+  const mResult = new Map<string, GalleryEntry>()
+  for (const oEntry of oDataStore.oData?.gallery ?? []) {
+    if (oEntry.printId) mResult.set(oEntry.printId, oEntry)
+    if (oEntry.projectId) mResult.set(oEntry.projectId, oEntry)
+  }
+  return mResult
+})
+const openGallery = (oEntry: GalleryEntry) => void oRouter.push({ path: '/galeria', query: { ficha: oEntry.id } })
 
 const sSearch = ref('')
 const aStatusFilter = ref<PrintStatus[]>([...PRINT_STATUSES])
@@ -176,6 +191,7 @@ const aHeaders = computed<Header[]>(() => {
     { title: 'Horas', key: 'fHours', align: 'end', iMinWidth: 1300 },
     { title: 'Gramos', key: 'fGrams', align: 'end', iMinWidth: 1500 },
     { title: 'Fecha', key: 'date', align: 'end', width: '100px', iMinWidth: 0 },
+    { title: '', key: 'gallery', align: 'end', width: '56px', iMinWidth: 0, sortable: false },
   ]
   return aAll.filter((oHeader) => iWidth.value >= oHeader.iMinWidth).map(({ iMinWidth: _iMin, ...oHeader }) => oHeader)
 })
@@ -202,6 +218,11 @@ const oSelectedProject = ref<Project | null>(null)
 const openProject = (oProject: Project | null) => {
   oSelectedProject.value = oProject
   bProjectDialog.value = true
+}
+const bGroup = ref(false)
+/** A piece just grouped is shown unfolded */
+const onGrouped = (sProjectId: string) => {
+  if (!aExpanded.value.includes(sProjectId)) aExpanded.value = [...aExpanded.value, sProjectId]
 }
 const openRow = (oRow: Row) => (oRow.bProject ? openProject(oRow.oProject) : openEditor(oRow.oPrint))
 const onRowClick = (_oEvent: unknown, oRow: { item: Row }) => openRow(oRow.item)
@@ -263,8 +284,16 @@ function partCell(oPart: PrintRow, sKey: string): string {
       </div>
       <v-spacer class="toolbar__spacer" />
       <div class="toolbar__new d-flex ga-2">
-        <v-btn v-if="xs" variant="tonal" color="primary" :icon="mdiPuzzleOutline" aria-label="Nueva impresión por partes" @click="openProject(null)" />
-        <v-btn v-else variant="tonal" color="primary" :prepend-icon="mdiPuzzleOutline" @click="openProject(null)">Por partes</v-btn>
+        <v-menu location="bottom end">
+          <template #activator="{ props: oMenuProps }">
+            <v-btn v-if="xs" v-bind="oMenuProps" variant="tonal" color="primary" :icon="mdiPuzzleOutline" aria-label="Impresión por partes" />
+            <v-btn v-else v-bind="oMenuProps" variant="tonal" color="primary" :prepend-icon="mdiPuzzleOutline">Por partes</v-btn>
+          </template>
+          <v-list density="comfortable" max-width="360">
+            <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Agrupar impresiones ya hechas" subtitle="Nombre de la pieza y las impresiones que la forman" @click="bGroup = true" />
+            <v-list-item :prepend-icon="mdiCubeOutline" title="Nueva pieza por partes" subtitle="Vacía o con las placas de un .3mf" @click="openProject(null)" />
+          </v-list>
+        </v-menu>
         <v-btn color="primary" variant="flat" :prepend-icon="mdiPlus" @click="openEditor(null)">{{ xs ? 'Nueva' : 'Nueva impresión' }}</v-btn>
       </div>
     </div>
@@ -328,7 +357,7 @@ function partCell(oPart: PrintRow, sKey: string): string {
       </template>
       <template #[`item.title`]="{ item }">
         <div class="d-flex align-center ga-3 py-1">
-          <PrintThumb :o-print="item.bProject ? item.oThumb : item.oPrint" :i-size="40" />
+          <PrintThumb :o-print="item.bProject ? item.oThumb : item.oPrint" :i-size="40" b-zoom />
           <div class="min-w-0">
             <div class="title-cell">{{ item.title }}</div>
             <div v-if="item.bProject" class="parts-label">
@@ -350,6 +379,18 @@ function partCell(oPart: PrintRow, sKey: string): string {
       <template #[`item.fHours`]="{ value }">{{ formatNumber(round1(value)) }}</template>
       <template #[`item.fGrams`]="{ value }">{{ formatNumber(Math.round(value)) }}</template>
       <template #[`item.date`]="{ value }"><span class="text-no-wrap text-medium-emphasis">{{ formatShortDate(value) }}</span></template>
+      <template #[`item.gallery`]="{ item }">
+        <v-btn
+          v-if="mGallery.get(item.sKey)"
+          :icon="mdiImageMultipleOutline"
+          size="small"
+          variant="tonal"
+          color="primary"
+          aria-label="Ver en la galería"
+          title="Ver en la galería"
+          @click.stop="openGallery(mGallery.get(item.sKey)!)"
+        />
+      </template>
 
       <!-- Parts of a print in parts, aligned with the main columns -->
       <template #expanded-row="{ columns, item }">
@@ -363,7 +404,7 @@ function partCell(oPart: PrintRow, sKey: string): string {
           >
             <td v-for="oColumn in columns" :key="oColumn.key ?? ''" :class="oColumn.align === 'end' ? 'text-end' : ''">
               <div v-if="oColumn.key === 'title'" class="d-flex align-center ga-3 py-1 part-row__title">
-                <PrintThumb :o-print="oPart.oPrint" :i-size="34" />
+                <PrintThumb :o-print="oPart.oPrint" :i-size="34" b-zoom />
                 <div class="title-cell">
                   <span v-if="oPart.oPrint.plateIndex" class="plate-badge">{{ oPart.oPrint.plateIndex }}</span>{{ oPart.title }}
                 </div>
@@ -372,6 +413,16 @@ function partCell(oPart: PrintRow, sKey: string): string {
                 <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oPart.status]}`" />{{ oPart.status }}
               </v-chip>
               <span v-else-if="oColumn.key === 'date'" class="text-no-wrap text-medium-emphasis">{{ partCell(oPart, 'date') }}</span>
+              <v-btn
+                v-else-if="oColumn.key === 'gallery' && mGallery.get(oPart.sKey)"
+                :icon="mdiImageMultipleOutline"
+                size="x-small"
+                variant="tonal"
+                color="primary"
+                aria-label="Ver en la galería"
+                title="Ver en la galería"
+                @click.stop="openGallery(mGallery.get(oPart.sKey)!)"
+              />
               <template v-else-if="oColumn.key">{{ partCell(oPart, oColumn.key) }}</template>
             </td>
           </tr>
@@ -394,7 +445,7 @@ function partCell(oPart: PrintRow, sKey: string): string {
       >
         <div class="d-flex align-center">
           <div class="d-flex align-center ga-3 pa-3 flex-grow-1 min-w-0" role="button" tabindex="0" @click="openRow(oRow)" @keydown.enter="openRow(oRow)">
-            <PrintThumb :o-print="oRow.bProject ? oRow.oThumb : oRow.oPrint" :i-size="52" />
+            <PrintThumb :o-print="oRow.bProject ? oRow.oThumb : oRow.oPrint" :i-size="52" b-zoom />
             <div class="flex-grow-1 min-w-0">
               <div class="font-weight-medium title-cell">{{ oRow.title }}</div>
               <div v-if="oRow.bProject" class="parts-label"><v-icon :icon="mdiPuzzleOutline" size="14" class="mr-1" />{{ partsLabel(oRow) }}</div>
@@ -407,6 +458,16 @@ function partCell(oPart: PrintRow, sKey: string): string {
               <v-chip size="x-small" variant="tonal" class="mt-1" :color="PRINT_STATUS_COLOR[oRow.status]">{{ oRow.status }}</v-chip>
             </div>
           </div>
+          <v-btn
+            v-if="mGallery.get(oRow.sKey)"
+            :icon="mdiImageMultipleOutline"
+            size="small"
+            variant="tonal"
+            color="primary"
+            class="mr-2"
+            aria-label="Ver en la galería"
+            @click="openGallery(mGallery.get(oRow.sKey)!)"
+          />
           <v-btn
             v-if="oRow.bProject"
             :icon="mdiChevronDown"
@@ -429,7 +490,7 @@ function partCell(oPart: PrintRow, sKey: string): string {
             @click="openEditor(oPart.oPrint)"
             @keydown.enter="openEditor(oPart.oPrint)"
           >
-            <PrintThumb :o-print="oPart.oPrint" :i-size="40" />
+            <PrintThumb :o-print="oPart.oPrint" :i-size="40" b-zoom />
             <div class="flex-grow-1 min-w-0">
               <div class="text-body-2 font-weight-medium title-cell">
                 <span v-if="oPart.oPrint.plateIndex" class="plate-badge">{{ oPart.oPrint.plateIndex }}</span>{{ oPart.title }}
@@ -449,6 +510,7 @@ function partCell(oPart: PrintRow, sKey: string): string {
 
     <PrintDialog v-model="bDialog" :o-print="oSelected" />
     <ProjectDialog v-model="bProjectDialog" :o-project="oSelectedProject" />
+    <GroupPrintsDialog v-model="bGroup" @done="onGrouped" />
   </div>
 </template>
 
@@ -493,55 +555,6 @@ function partCell(oPart: PrintRow, sKey: string): string {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-}
-
-/* One band split in equal cells: every figure has label, value and note, so heights match */
-.figures {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  overflow: hidden;
-}
-.figure {
-  padding: 14px 18px;
-  border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.figure:first-child {
-  border-left: none;
-}
-.figure--alert {
-  background: rgba(var(--v-theme-error), 0.07);
-}
-.figure__label {
-  font-size: 0.8125rem;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-.figure__value {
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.3;
-  margin: 2px 0;
-}
-.figure__note {
-  font-size: 0.75rem;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-@media (max-width: 959px) {
-  .figures {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .figure {
-    border-left: none;
-    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  }
-  .figure:nth-child(-n + 2) {
-    border-top: none;
-  }
-  .figure:nth-child(even) {
-    border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  }
-  .figure:last-child {
-    grid-column: span 2;
-  }
 }
 
 .prints-table {

@@ -25,11 +25,13 @@ import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/op
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
 import type { ThreeMfPlate } from '../lib/threemf'
+import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
-const oProps = defineProps<{ oPrint: Print | null; oDefaults?: Partial<Print> }>()
+/* oPatch: changes proposed on opening (e.g. "mark as printed"); nothing is saved until Guardar */
+const oProps = defineProps<{ oPrint: Print | null; oDefaults?: Partial<Print>; oPatch?: Partial<Print> }>()
 
 const oDataStore = useDataStore()
 const { mFilaments, mStock, filamentLabel } = useLookups()
@@ -56,6 +58,7 @@ const bConfirmDelete = ref(false)
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
   oDraft.value = oProps.oPrint ? cloneRecord(oProps.oPrint) : emptyPrint()
+  if (oProps.oPatch) Object.assign(oDraft.value, cloneRecord(oProps.oPatch))
   oDraft.value.colors ??= []
   sError.value = ''
   bConfirmDelete.value = false
@@ -205,6 +208,9 @@ const onPlate = (oPlate: ThreeMfPlate) => {
   oDraft.value.plateIndex = oPlate.index
   if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || `Placa ${oPlate.index}`
   if (!Number(oDraft.value.minutes) && oPlate.iPredictedMinutes) oDraft.value.minutes = oPlate.iPredictedMinutes
+  if (oDraft.value.usage.length === 0 && oPlate.aFilaments.length) {
+    oDraft.value.usage = usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? [])
+  }
 }
 </script>
 

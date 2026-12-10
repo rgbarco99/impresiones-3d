@@ -52,9 +52,9 @@ export const SECTIONS: Section[] = [
     name: 'projects',
     title: 'Proyectos',
     icon: mdiFolderMultiple,
-    phase: 2,
-    ready: false,
-    summary: 'Importación completa de .3mf: gramos de cada bobina por placa, emparejados con las bobinas. Las impresiones por partes y las imágenes de placa ya están en Impresiones.',
+    phase: 1,
+    ready: true,
+    summary: 'Piezas impresas por partes, placa a placa: empezar, marcar como impresa o fallida, con las bobinas propuestas desde el .3mf.',
     mobileTab: true,
   },
   {
@@ -72,7 +72,7 @@ export const SECTIONS: Section[] = [
     title: 'Compras',
     icon: mdiCart,
     phase: 1,
-    ready: false,
+    ready: true,
     summary: 'Lista de la compra; los recambios de la impresora se suman a la amortización.',
   },
   {

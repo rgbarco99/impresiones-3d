@@ -80,3 +80,10 @@ export function takeUnsentPhoto(sPath: string | undefined): string | undefined {
   mUnsent.delete(sPath)
   return sBase64
 }
+
+/** MakerWorld's CDN resizes on request: same picture, at the width needed. Other addresses pass through. */
+export function sizedPhotoUrl(sUrl: string, iWidth: number): string {
+  if (!/bblmw\.com\//.test(sUrl)) return sUrl
+  const sBase = sUrl.split('?')[0]
+  return `${sBase}?x-oss-process=image/resize,w_${Math.min(2000, Math.round(iWidth))}/format,webp`
+}

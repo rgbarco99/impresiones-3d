@@ -3,6 +3,8 @@ import { mdiLogout, mdiPrinter3dNozzle, mdiWeatherNight, mdiWeatherSunny } from 
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
+import PhotoLightbox from './components/PhotoLightbox.vue'
+import ThumbPreview from './components/ThumbPreview.vue'
 import SyncIndicator from './components/SyncIndicator.vue'
 import { THEME_STORAGE_KEY } from './plugins/vuetify'
 import { SECTIONS } from './sections'
@@ -107,5 +109,7 @@ watch(
     <v-main v-else>
       <router-view />
     </v-main>
+    <PhotoLightbox />
+    <ThumbPreview />
   </v-app>
 </template>

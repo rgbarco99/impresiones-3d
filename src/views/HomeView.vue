@@ -29,8 +29,8 @@ const oSummary = computed(() => {
 
 const aPhases = [
   { iPhase: 0, sTitle: 'Cimientos', sText: 'Acceso con contraseña, sincronización con GitHub, PWA y Ajustes.' },
-  { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Hecho: impresiones, filamentos, cálculos y migración. Falta: mantenimiento, compras y panel de amortización.' },
-  { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Proyectos de varias placas y consumo por bobina automático.' },
+  { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Hecho: impresiones, filamentos, proyectos por partes, compras, cálculos y migración. Falta: mantenimiento y panel de amortización.' },
+  { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Reimportar tras volver a laminar y desglose de purga del G-code. Placas, imágenes y bobinas propuestas ya funcionan.' },
   { iPhase: 3, sTitle: 'Estadísticas', sText: 'Todas las métricas y botones rápidos en el móvil.' },
   { iPhase: 4, sTitle: 'Galería', sText: 'Publicación sin costes y compartir.' },
   { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta y presupuestos.' },

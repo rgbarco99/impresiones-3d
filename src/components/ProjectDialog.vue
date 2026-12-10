@@ -17,6 +17,7 @@ import {
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import ColorTagsField from './ColorTagsField.vue'
+import GroupPrintsDialog from './GroupPrintsDialog.vue'
 import PhotoField from './PhotoField.vue'
 import PlatePickerDialog from './PlatePickerDialog.vue'
 import PrintDialog from './PrintDialog.vue'
@@ -28,7 +29,8 @@ import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
-import type { ThreeMfFile, ThreeMfPlate } from '../lib/threemf'
+import { toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { usageFromSlice } from '../domain/colors'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
@@ -51,7 +53,6 @@ watch(bOpen, (bIsOpen) => {
   oDraft.value.colors ??= []
   sError.value = ''
   bConfirm.value = false
-  bAttach.value = false
 })
 
 /* ── Parts and figures ──────────────────────────────────────────────── */
@@ -127,42 +128,12 @@ const addPart = async () => {
   bPartDialog.value = true
 }
 
-/* Existing prints that can join: same model link first */
-const bAttach = ref(false)
-const sAttachId = ref<string | null>(null)
-const aAttachItems = computed(() => {
-  const sLink = oDraft.value.modelUrl?.split('#')[0]
-  return (oDataStore.oData?.prints ?? [])
-    .filter((oPrint) => !oPrint.projectId)
-    .map((oPrint) => ({ oPrint, bSameModel: !!sLink && oPrint.modelUrl?.split('#')[0] === sLink }))
-    .sort((oLeft, oRight) => Number(oRight.bSameModel) - Number(oLeft.bSameModel) || oRight.oPrint.date.localeCompare(oLeft.oPrint.date))
-    .map(({ oPrint, bSameModel }) => ({
-      value: oPrint.id,
-      title: oPrint.title,
-      sSubtitle: `${formatShortDate(oPrint.date)}, ${oPrint.status}${bSameModel ? ', mismo enlace de modelo' : ''}`,
-      oPrint,
-    }))
-})
-
-/** "Soporte mando · bases" becomes part "Bases" of "Soporte mando". */
-function partTitle(sTitle: string, sPieceName: string): string {
-  const sPrefix = sPieceName.trim().toLocaleLowerCase('es')
-  const sLower = sTitle.toLocaleLowerCase('es')
-  if (sPrefix && sLower.startsWith(sPrefix)) {
-    const sRest = sTitle.slice(sPrefix.length).replace(/^[\s·:\-–—]+/, '').trim()
-    if (sRest) return sRest.charAt(0).toUpperCase() + sRest.slice(1)
-  }
-  return sTitle
-}
-
-const attach = async (sPrintId: string | null) => {
-  if (!sPrintId) return
-  const oProject = await persist()
-  const oPrint = oDataStore.oData?.prints.find((oCandidate) => oCandidate.id === sPrintId)
-  if (!oProject || !oPrint) return
-  await oDataStore.upsert('prints', touch({ ...oPrint, projectId: oProject.id, title: partTitle(oPrint.title, oProject.name) }))
-  sAttachId.value = null
-  bAttach.value = false
+/* Prints already registered that join this piece */
+const bGroup = ref(false)
+const oGroupTarget = ref<Project | null>(null)
+const addExisting = async () => {
+  oGroupTarget.value = await persist()
+  if (oGroupTarget.value) bGroup.value = true
 }
 
 /** Back to an independent print; the title keeps the piece name so it still makes sense alone. */
@@ -189,6 +160,10 @@ const onModelInput = (oEvent: Event) => {
 async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
   if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
   oDraft.value.sourceFile = oFile.sFileName
+  // Keep what the .3mf says about each plate: time and grams per filament
+  const mPlates = new Map((oDraft.value.plates ?? []).map((oPlate) => [oPlate.index, oPlate]))
+  for (const oPlate of aPlates) mPlates.set(oPlate.index, toPlate(oPlate))
+  oDraft.value.plates = [...mPlates.values()].sort((oLeft, oRight) => oLeft.index - oRight.index)
   const oProject = await persist()
   if (!oProject) return
   bImporting.value = true
@@ -203,7 +178,8 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
           status: 'Pendiente',
           units: 1,
           minutes: oPlate.iPredictedMinutes ?? 0,
-          usage: [],
+          // Spools proposed from the sliced colours; stock is only taken once the part starts
+          usage: usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? []),
           projectId: oProject.id,
           plateIndex: oPlate.index,
           modelUrl: oProject.modelUrl,
@@ -262,7 +238,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 <v-icon :icon="mdiPuzzleOutline" size="20" color="primary" />Partes
                 <span v-if="aParts.length" class="text-body-2 text-medium-emphasis font-weight-regular">{{ sProgress }}</span>
                 <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
-                  <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="bAttach = !bAttach">Añadir existente</v-btn>
+                  <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="addExisting">Añadir ya hechas</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">Partes desde .3mf</v-btn>
                   <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="addPart">Añadir parte</v-btn>
                 </div>
@@ -273,31 +249,14 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   <v-list density="compact">
                     <v-list-item :prepend-icon="mdiPlus" title="Parte nueva" @click="addPart" />
                     <v-list-item :prepend-icon="mdiCubeOutline" title="Partes desde .3mf" @click="oModelInput?.click()" />
-                    <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresión existente" @click="bAttach = true" />
+                    <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresiones ya hechas" @click="addExisting" />
                   </v-list>
                 </v-menu>
               </div>
               <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
 
-              <v-autocomplete
-                v-if="bAttach"
-                v-model="sAttachId"
-                :items="aAttachItems"
-                label="Impresión existente"
-                placeholder="Buscar por nombre"
-                class="mb-3"
-                autofocus
-                @update:model-value="attach"
-              >
-                <template #item="{ props: oItemProps, item }">
-                  <v-list-item v-bind="oItemProps" :subtitle="item.sSubtitle">
-                    <template #prepend><PrintThumb :o-print="item.oPrint" :i-size="32" class="mr-3" /></template>
-                  </v-list-item>
-                </template>
-              </v-autocomplete>
-
               <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
-                <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" />
+                <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
                 <div class="part__body">
                   <div class="part__title">
                     <span v-if="oSelected.plateIndex" class="part__plate">{{ oSelected.plateIndex }}</span>{{ oSelected.title }}
@@ -319,7 +278,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 </v-menu>
               </div>
               <div v-if="aParts.length === 0" class="empty-parts text-body-2 text-medium-emphasis">
-                Sin partes. «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir existente» agrupa impresiones ya registradas.
+                Sin partes. «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir ya hechas» agrupa impresiones ya registradas.
               </div>
             </section>
 
@@ -405,6 +364,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
     </v-card>
 
     <PrintDialog v-model="bPartDialog" :o-print="oPart" :o-defaults="oPartDefaults" />
+    <GroupPrintsDialog v-model="bGroup" :o-project="oGroupTarget" />
     <PlatePickerDialog v-model="bPicker" b-multiple :o-initial-file="oPickedFile" :a-taken-plates="aTakenPlates" @picked="addPlates" />
   </v-dialog>
 </template>

@@ -2,11 +2,15 @@
    plate renders are decompressed: the meshes (most of the file) are skipped. */
 
 import { unzip, type UnzipFileInfo } from 'fflate'
+import type { Plate } from '../domain/types'
 
 export interface ThreeMfFilament {
+  slot: number
+  materialCode?: string
   type: string
   colorHex: string
   grams: number
+  meters?: number
 }
 
 export interface ThreeMfPlate {
@@ -127,9 +131,12 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
       if (fWeight > 0) oPlate.fWeightG = fWeight
       sPrinterModel ??= meta(oPlateXml, 'printer_model_id')
       oPlate.aFilaments = Array.from(oPlateXml.getElementsByTagName('filament')).map((oFilament) => ({
+        slot: Number(oFilament.getAttribute('id')) || 0,
+        materialCode: oFilament.getAttribute('tray_info_idx') ?? undefined,
         type: oFilament.getAttribute('type') ?? '',
-        colorHex: (oFilament.getAttribute('color') ?? '').slice(0, 7),
+        colorHex: (oFilament.getAttribute('color') ?? '').slice(0, 7).toUpperCase(),
         grams: Number(oFilament.getAttribute('used_g')) || 0,
+        meters: Number(oFilament.getAttribute('used_m')) || undefined,
       }))
       if (oPlate.objects.length === 0) {
         oPlate.objects = Array.from(oPlateXml.getElementsByTagName('object'))
@@ -154,3 +161,20 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
 /** "Placa 3 · Head Upper" */
 export const plateLabel = (oPlate: Pick<ThreeMfPlate, 'index' | 'name'>): string =>
   oPlate.name ? `Placa ${oPlate.index} · ${oPlate.name}` : `Placa ${oPlate.index}`
+
+/** Prediction of a plate as stored with the piece. */
+export const toPlate = (oPlate: ThreeMfPlate): Plate => ({
+  index: oPlate.index,
+  name: oPlate.name,
+  ...(oPlate.iPredictedMinutes ? { predictedMinutes: oPlate.iPredictedMinutes } : {}),
+  ...(oPlate.fWeightG ? { predictedG: oPlate.fWeightG } : {}),
+  filaments: oPlate.aFilaments.map(({ slot, materialCode, type, colorHex, grams, meters }) => ({
+    slot,
+    type,
+    colorHex,
+    grams,
+    ...(materialCode ? { materialCode } : {}),
+    ...(meters ? { meters } : {}),
+  })),
+  objects: oPlate.objects,
+})

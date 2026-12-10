@@ -114,3 +114,75 @@ export function printColorOptions(aFilaments: Filament[], aUsedNames: string[]):
   }
   return [...mOptions.values()]
 }
+
+/* ── Matching sliced filaments with the user's spools ──────────────── */
+
+const hexToRgb = (sHex: string): [number, number, number] | null => {
+  const oMatch = /^#?([0-9a-f]{6})/i.exec(sHex.trim())
+  if (!oMatch) return null
+  const iValue = parseInt(oMatch[1], 16)
+  return [(iValue >> 16) & 255, (iValue >> 8) & 255, iValue & 255]
+}
+
+/** sRGB → CIE Lab (D65) */
+function toLab([iRed, iGreen, iBlue]: [number, number, number]): [number, number, number] {
+  const linear = (iValue: number) => {
+    const fValue = iValue / 255
+    return fValue <= 0.04045 ? fValue / 12.92 : ((fValue + 0.055) / 1.055) ** 2.4
+  }
+  const [fR, fG, fB] = [linear(iRed), linear(iGreen), linear(iBlue)]
+  const fX = (fR * 0.4124 + fG * 0.3576 + fB * 0.1805) / 0.95047
+  const fY = fR * 0.2126 + fG * 0.7152 + fB * 0.0722
+  const fZ = (fR * 0.0193 + fG * 0.1192 + fB * 0.9505) / 1.08883
+  const pivot = (fValue: number) => (fValue > 0.008856 ? Math.cbrt(fValue) : 7.787 * fValue + 16 / 116)
+  const [fPx, fPy, fPz] = [pivot(fX), pivot(fY), pivot(fZ)]
+  return [116 * fPy - 16, 500 * (fPx - fPy), 200 * (fPy - fPz)]
+}
+
+/** Visual difference between two colours (CIE76 ΔE: about 2 is barely visible, 40+ is another colour). */
+export function colorDistance(sLeft: string, sRight: string): number {
+  const aLeft = hexToRgb(sLeft)
+  const aRight = hexToRgb(sRight)
+  if (!aLeft || !aRight) return 100
+  const [fL1, fA1, fB1] = toLab(aLeft)
+  const [fL2, fA2, fB2] = toLab(aRight)
+  return Math.hypot(fL1 - fL2, fA1 - fA2, fB1 - fB2)
+}
+
+const LOADED = new Set(['A1', 'A2', 'A3', 'A4', 'Auxiliar'])
+
+/**
+ * Spool most likely used for a sliced filament: same base material (PLA, PETG…),
+ * closest colour; loaded and opened spools are preferred over stored or unopened ones.
+ */
+export function bestSpool(oSliced: { type: string; colorHex: string }, aFilaments: Filament[]): Filament | undefined {
+  const sBase = oSliced.type.toUpperCase().split(/[\s-]/)[0]
+  const aUsable = aFilaments.filter((oFilament) => oFilament.status !== 'Agotado')
+  const aSameMaterial = aUsable.filter((oFilament) => oFilament.material.toUpperCase().startsWith(sBase))
+  const aCandidates = aSameMaterial.length ? aSameMaterial : aUsable
+  let oBest: Filament | undefined
+  let fBestScore = Number.POSITIVE_INFINITY
+  for (const oFilament of aCandidates) {
+    const fScore =
+      colorDistance(oSliced.colorHex, oFilament.colorHex ?? '') +
+      (oFilament.amsSlot && LOADED.has(oFilament.amsSlot) ? 0 : 10) +
+      (oFilament.status === 'Sin abrir' ? 8 : 0) +
+      (oFilament.status === 'Húmedo' ? 20 : 0)
+    if (fScore < fBestScore) {
+      fBestScore = fScore
+      oBest = oFilament
+    }
+  }
+  return oBest
+}
+
+/** Grams per spool for a sliced plate (two slots on the same spool are added up). */
+export function usageFromSlice(aSliced: { type: string; colorHex: string; grams: number }[], aFilaments: Filament[]): { filamentId: string; grams: number }[] {
+  const mGrams = new Map<string, number>()
+  for (const oSliced of aSliced) {
+    if (!(oSliced.grams > 0)) continue
+    const oSpool = bestSpool(oSliced, aFilaments)
+    if (oSpool) mGrams.set(oSpool.id, Math.round(((mGrams.get(oSpool.id) ?? 0) + oSliced.grams) * 100) / 100)
+  }
+  return [...mGrams].map(([filamentId, grams]) => ({ filamentId, grams }))
+}

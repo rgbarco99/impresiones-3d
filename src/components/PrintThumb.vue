@@ -2,12 +2,19 @@
 /* Picture of a print: its photo when there is one; otherwise a small piece on the
    build plate, drawn in layers with the colours of the spools used. */
 import { mdiPrinter3dNozzleOutline } from '@mdi/js'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useLookups } from '../composables/useLookups'
-import { usePhotoSrc } from '../lib/photos'
+import { hidePreview, openLightbox, showPreview } from '../composables/useLightbox'
+import { sizedPhotoUrl, usePhotoSrc } from '../lib/photos'
 import type { Print } from '../domain/types'
 
-const oProps = withDefaults(defineProps<{ oPrint: Pick<Print, 'photo' | 'usage' | 'title'>; iSize?: number; iHeight?: number; bRounded?: boolean }>(), {
+const oProps = withDefaults(defineProps<{
+    oPrint: Pick<Print, 'photo' | 'usage' | 'title'>
+    iSize?: number
+    iHeight?: number
+    bRounded?: boolean
+    bZoom?: boolean // bigger preview on hover, full photo on click
+  }>(), {
   iSize: 40,
   bRounded: true,
 })
@@ -21,14 +28,20 @@ watch(
 const sSrc = usePhotoSrc(() => oProps.oPrint.photo?.trim())
 
 /** MakerWorld's CDN resizes on request: ask for a small version for list thumbnails. */
-const sImage = computed(() => {
-  const sPhoto = sSrc.value
-  if (!sPhoto || bBroken.value) return ''
-  if (/bblmw\.com\//.test(sPhoto) && !sPhoto.includes('?')) {
-    return `${sPhoto}?x-oss-process=image/resize,w_${Math.min(800, oProps.iSize * 3)}/format,webp`
-  }
-  return sPhoto
-})
+const sImage = computed(() => (!sSrc.value || bBroken.value ? '' : sizedPhotoUrl(sSrc.value, oProps.iSize * 3)))
+const bCanZoom = computed(() => oProps.bZoom && !!sImage.value)
+
+/** With a photo, a click shows it full size instead of reaching the row behind. */
+const onClick = (oEvent: MouseEvent) => {
+  if (!bCanZoom.value) return
+  oEvent.stopPropagation()
+  hidePreview()
+  openLightbox(oProps.oPrint.photo ?? '', oProps.oPrint.title)
+}
+const onEnter = (oEvent: MouseEvent) => {
+  if (bCanZoom.value) showPreview(oProps.oPrint.photo ?? '', oProps.oPrint.title, (oEvent.currentTarget as HTMLElement).getBoundingClientRect())
+}
+onBeforeUnmount(() => bCanZoom.value && hidePreview())
 
 const aColors = computed(() =>
   oProps.oPrint.usage
@@ -47,9 +60,12 @@ const sBands = computed(() => {
 <template>
   <div
     class="thumb"
-    :class="{ 'thumb--round': bRounded, 'thumb--large': iSize >= 120 }"
+    :class="{ 'thumb--round': bRounded, 'thumb--large': iSize >= 120, 'thumb--zoom': bCanZoom }"
     :style="{ width: `${iSize}px`, height: `${sImage ? iSize : (iHeight ?? iSize)}px` }"
-    :title="oPrint.title"
+    :title="bCanZoom ? undefined : oPrint.title"
+    @click="onClick"
+    @mouseenter="onEnter"
+    @mouseleave="hidePreview"
   >
     <img v-if="sImage" :src="sImage" :alt="oPrint.title" loading="lazy" referrerpolicy="no-referrer" @error="bBroken = true" />
     <template v-else-if="sBands">
@@ -112,9 +128,17 @@ const sBands = computed(() => {
   font-size: 0.8125rem;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
 }
+.thumb--zoom {
+  cursor: zoom-in;
+}
+.thumb--zoom:hover {
+  outline: 2px solid rgba(var(--v-theme-primary), 0.7);
+  outline-offset: 1px;
+}
 .thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 </style>
+
