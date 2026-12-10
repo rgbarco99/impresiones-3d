@@ -1,0 +1,45 @@
+/* Hash history: GitHub Pages has no server rewrites, so /#/ruta survives reloads. */
+
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+import { SECTIONS } from './sections'
+import { useAuthStore } from './stores/auth'
+
+// Lazy views: each section downloads only when first opened
+const HomeView = () => import('./views/HomeView.vue')
+const LoginView = () => import('./views/LoginView.vue')
+const PlaceholderView = () => import('./views/PlaceholderView.vue')
+const SettingsView = () => import('./views/SettingsView.vue')
+
+const mImplemented: Record<string, RouteRecordRaw['component']> = {
+  home: HomeView,
+  settings: SettingsView,
+}
+
+const aRoutes: RouteRecordRaw[] = [
+  { path: '/login', name: 'login', component: LoginView, meta: { bPublic: true } },
+  ...SECTIONS.map(
+    (oSection): RouteRecordRaw => ({
+      path: oSection.path,
+      name: oSection.name,
+      component: mImplemented[oSection.name] ?? PlaceholderView,
+      props: mImplemented[oSection.name] ? false : { sSectionName: oSection.name },
+      meta: { sTitle: oSection.title },
+    }),
+  ),
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+const oRouter = createRouter({ history: createWebHashHistory(), routes: aRoutes })
+
+oRouter.beforeEach(async (oTo) => {
+  const oAuth = useAuthStore()
+  if (!oAuth.bConfigLoaded) {
+    await oAuth.loadConfig()
+    await oAuth.restore()
+  }
+  if (oTo.meta.bPublic) return oAuth.bLoggedIn && oTo.name === 'login' ? { name: 'home' } : true
+  if (!oAuth.bLoggedIn) return { name: 'login', query: { redirect: oTo.fullPath } }
+  return true
+})
+
+export default oRouter

@@ -1,0 +1,238 @@
+/* Relational data model. Relations are stored as ids; anything derivable
+   (remaining grams, costs, printer hours...) is computed, never stored.
+   Persisted field names are plain English (no Hungarian prefixes) so the
+   JSON files stay readable in GitHub. */
+
+export type IsoDate = string // YYYY-MM-DD
+export type IsoDateTime = string // full ISO timestamp
+
+export interface BaseRecord {
+  id: string
+  createdAt: IsoDateTime
+  updatedAt: IsoDateTime
+}
+
+/* ── Filaments (one record per spool) ─────────────────────────────── */
+
+export type FilamentStatus = 'Sin abrir' | 'En uso' | 'Agotado' | 'Húmedo'
+export type AmsSlot = 'A1' | 'A2' | 'A3' | 'A4' | 'Auxiliar' | 'Guardado'
+
+export interface Filament extends BaseRecord {
+  name: string
+  brand: string
+  material: string // PLA Basic, PLA Matte, PLA Silk+, PETG HF...
+  color: string
+  colorHex?: string
+  status: FilamentStatus
+  amsSlot?: AmsSlot
+  nominalWeightG: number
+  price: number
+  purchaseDate?: IsoDate
+  usedBeforeG: number // grams spent before consumption tracking started
+  kFactor?: number
+  flowRatio?: number // empty = slicer default
+  calibrationDate?: IsoDate
+  notify: boolean // only flagged spools raise low-stock alerts
+  alertThresholdG?: number
+  notes?: string
+}
+
+/** Scale reading: from this date on, remaining = measured - tare - later consumptions. */
+export interface StockAdjustment extends BaseRecord {
+  filamentId: string
+  date: IsoDate
+  measuredG: number
+  tareG: number
+  notes?: string
+}
+
+/* ── Prints (one record per printed plate) ────────────────────────── */
+
+export type PrintStatus = 'OK' | 'Fallida' | 'Cancelada' | 'En curso' | 'Pendiente'
+
+export type FailureCause =
+  | 'Despegue de la placa'
+  | 'Base de apoyo insuficiente'
+  | 'Interferencia entre piezas'
+  | 'Voladizo sin soporte'
+  | 'Perfil equivocado'
+  | 'Atasco'
+  | 'Cancelada a mano'
+  | 'Alabeo de la pieza (desprendimiento)'
+  | 'Otra'
+
+/** Child row of a print: grams taken from one spool. */
+export interface FilamentUsage {
+  filamentId: string
+  grams: number
+}
+
+/** Rates captured when a print is closed, so later setting changes do not rewrite history. */
+export interface FrozenRates {
+  eurPerKwh: number
+  startupKwh: number
+  runningKw: number
+  amortEurPerHour: number
+  amortScenarioId: string
+}
+
+export interface Print extends BaseRecord {
+  icon?: string
+  title: string
+  date: IsoDate
+  status: PrintStatus
+  units: number
+  minutes: number // total slicer time
+  completedPct?: number // for failed/cancelled prints
+  modelG?: number // model + support
+  purgeG?: number // flushed + prime tower
+  usage: FilamentUsage[]
+  failureCause?: FailureCause
+  modelUrl?: string
+  colors?: string[]
+  notes?: string
+  projectId?: string
+  plateIndex?: number
+  rates?: FrozenRates
+}
+
+/* ── Projects (multi-plate .3mf) ──────────────────────────────────── */
+
+export type PlateStatus = 'Pendiente' | 'Impresa' | 'Fallida'
+
+export interface PlateFilament {
+  slot: number // filament index in the project
+  materialCode?: string // Bambu tray_info_idx, e.g. GFA00
+  type: string
+  colorHex: string
+  grams: number
+  meters: number
+  filamentId?: string // matched spool
+}
+
+export interface Plate {
+  index: number
+  name: string
+  thumbnail?: string // path in the data repo
+  predictedMinutes: number
+  predictedG: number
+  filaments: PlateFilament[]
+  objects: string[]
+  status: PlateStatus
+  printIds: string[]
+}
+
+export interface Project extends BaseRecord {
+  name: string
+  sourceFile: string
+  slicerVersion?: string
+  slicedForPrinter?: string
+  units: number // complete figures this project produces
+  modelUrl?: string
+  designer?: string
+  license?: string
+  commercialUse?: boolean
+  plates: Plate[]
+  notes?: string
+}
+
+/* ── Maintenance ──────────────────────────────────────────────────── */
+
+export interface MaintenanceLog {
+  date: IsoDate
+  printerHours: number
+  cost?: number
+  notes?: string
+}
+
+export interface MaintenanceTask extends BaseRecord {
+  task: string
+  description?: string
+  howTo?: string
+  material?: string
+  frequencyLabel?: string
+  everyDays?: number
+  everyHours?: number
+  log: MaintenanceLog[]
+}
+
+/* ── Shopping list ────────────────────────────────────────────────── */
+
+export interface ShoppingItem extends BaseRecord {
+  item: string
+  block?: string
+  min?: number
+  max?: number
+  actualCost?: number
+  bought: boolean
+  purchaseDate?: IsoDate
+  purpose?: string
+  notes?: string
+  isPrinterSpare: boolean // adds to the amortization base
+}
+
+/* ── Gallery ──────────────────────────────────────────────────────── */
+
+export interface GalleryEntry extends BaseRecord {
+  title: string
+  description?: string
+  printId?: string
+  projectId?: string
+  photos: string[]
+  designer?: string
+  creditUrl?: string
+  license?: string
+  commercialUse?: boolean
+  showPrintTime: boolean
+  published: boolean
+}
+
+/* ── Settings (single object) ─────────────────────────────────────── */
+
+export interface ElectricityRate {
+  from: IsoDate
+  eurPerKwh: number
+  note?: string
+}
+
+export interface PowerProfile {
+  from: IsoDate
+  startupKwh: number
+  runningKw: number
+  note?: string
+}
+
+export interface AmortScenario {
+  id: string
+  name: string
+  lifeHours: number
+  note?: string
+}
+
+export interface Settings {
+  schemaVersion: number
+  electricity: ElectricityRate[]
+  power: PowerProfile[]
+  amortization: {
+    printerValue: number
+    scenarios: AmortScenario[]
+    activeScenarioId: string
+  }
+}
+
+/* ── Whole data set ───────────────────────────────────────────────── */
+
+export interface DataSet {
+  settings: Settings
+  filaments: Filament[]
+  stock: StockAdjustment[]
+  prints: Print[]
+  projects: Project[]
+  maintenance: MaintenanceTask[]
+  shopping: ShoppingItem[]
+  gallery: GalleryEntry[]
+}
+
+export type CollectionKey = keyof DataSet
+export type ListCollectionKey = Exclude<CollectionKey, 'settings'>
+export type RecordOf<K extends ListCollectionKey> = DataSet[K][number]

@@ -1,0 +1,304 @@
+<script setup lang="ts">
+import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiTimerSand } from '@mdi/js'
+import { computed, ref, watch } from 'vue'
+import { amortizationBase, effectiveAt, eurPerHour, todayIso } from '../domain/calc'
+import type { Settings } from '../domain/types'
+import { daysUntil, formatDate, formatEur } from '../lib/format'
+import { useAuthStore } from '../stores/auth'
+import { useDataStore } from '../stores/data'
+
+const oAuth = useAuthStore()
+const oDataStore = useDataStore()
+
+/* Editing happens on a draft copy; "Guardar" queues one settings operation. */
+const oDraft = ref<Settings | null>(null)
+const clone = (oSettings: Settings): Settings => JSON.parse(JSON.stringify(oSettings)) as Settings
+const sStored = computed(() => (oDataStore.oData ? JSON.stringify(oDataStore.oData.settings) : ''))
+const bDirty = computed(() => oDraft.value !== null && JSON.stringify(oDraft.value) !== sStored.value)
+
+watch(
+  () => oDataStore.oData?.settings,
+  (oSettings) => {
+    // Refresh from the store unless the user is in the middle of editing
+    if (oSettings && !bDirty.value) oDraft.value = clone(oSettings)
+  },
+  { immediate: true },
+)
+
+const discard = () => {
+  if (oDataStore.oData) oDraft.value = clone(oDataStore.oData.settings)
+}
+
+/* ── Derived values shown next to the inputs ───────────────────────── */
+const oCurrentRate = computed(() => (oDraft.value ? effectiveAt(oDraft.value.electricity) : undefined))
+const oCurrentPower = computed(() => (oDraft.value ? effectiveAt(oDraft.value.power) : undefined))
+const fBase = computed(() =>
+  oDraft.value && oDataStore.oData ? amortizationBase({ settings: oDraft.value, shopping: oDataStore.oData.shopping }) : 0,
+)
+const fSpares = computed(() => fBase.value - (oDraft.value?.amortization.printerValue ?? 0))
+
+/* ── Validation ────────────────────────────────────────────────────── */
+const aErrors = computed<string[]>(() => {
+  const oSettings = oDraft.value
+  if (!oSettings) return []
+  const aResult: string[] = []
+  const isNumber = (fValue: unknown, bAllowZero = true) =>
+    typeof fValue === 'number' && Number.isFinite(fValue) && (bAllowZero ? fValue >= 0 : fValue > 0)
+  const hasDuplicates = (aDates: string[]) => new Set(aDates).size !== aDates.length
+
+  if (oSettings.electricity.length === 0) aResult.push('Añade al menos una tarifa de luz.')
+  if (oSettings.electricity.some((oRate) => !oRate.from || !isNumber(oRate.eurPerKwh, false)))
+    aResult.push('Cada tarifa de luz necesita fecha y un precio mayor que 0.')
+  if (hasDuplicates(oSettings.electricity.map((oRate) => oRate.from))) aResult.push('Hay dos tarifas de luz con la misma fecha.')
+
+  if (oSettings.power.length === 0) aResult.push('Añade al menos un perfil de consumo.')
+  if (oSettings.power.some((oPower) => !oPower.from || !isNumber(oPower.startupKwh) || !isNumber(oPower.runningKw, false)))
+    aResult.push('Cada perfil de consumo necesita fecha, kWh de arranque y kW en régimen.')
+  if (hasDuplicates(oSettings.power.map((oPower) => oPower.from))) aResult.push('Hay dos perfiles de consumo con la misma fecha.')
+
+  if (!isNumber(oSettings.amortization.printerValue, false)) aResult.push('El valor de la impresora debe ser mayor que 0.')
+  if (oSettings.amortization.scenarios.some((oScenario) => !oScenario.name || !isNumber(oScenario.lifeHours, false)))
+    aResult.push('Cada escenario necesita nombre y horas de vida mayores que 0.')
+  if (!oSettings.amortization.scenarios.some((oScenario) => oScenario.id === oSettings.amortization.activeScenarioId))
+    aResult.push('Elige un escenario de amortización activo.')
+  return aResult
+})
+
+const bSaving = ref(false)
+const bSavedToast = ref(false)
+const save = async () => {
+  if (!oDraft.value || aErrors.value.length > 0) return
+  bSaving.value = true
+  try {
+    const oToSave = clone(oDraft.value)
+    // Keep histories sorted by date for readable files
+    oToSave.electricity.sort((oLeft, oRight) => oLeft.from.localeCompare(oRight.from))
+    oToSave.power.sort((oLeft, oRight) => oLeft.from.localeCompare(oRight.from))
+    await oDataStore.saveSettings(oToSave)
+    oDraft.value = clone(oToSave)
+    bSavedToast.value = true
+  } finally {
+    bSaving.value = false
+  }
+}
+
+/* ── Row helpers ───────────────────────────────────────────────────── */
+const addRate = () => oDraft.value?.electricity.push({ from: todayIso(), eurPerKwh: oCurrentRate.value?.eurPerKwh ?? 0 })
+const addPower = () =>
+  oDraft.value?.power.push({
+    from: todayIso(),
+    startupKwh: oCurrentPower.value?.startupKwh ?? 0,
+    runningKw: oCurrentPower.value?.runningKw ?? 0,
+  })
+const addScenario = () => oDraft.value?.amortization.scenarios.push({ id: crypto.randomUUID(), name: '', lifeHours: 2000 })
+const removeAt = <T,>(aList: T[], iIndex: number) => aList.splice(iIndex, 1)
+
+/* ── Access: rotate token / change password ────────────────────────── */
+const bTokenDialog = ref(false)
+const sNewToken = ref('')
+const sNewTokenExpires = ref('')
+const bPasswordDialog = ref(false)
+const sOldPassword = ref('')
+const sNewPassword = ref('')
+const sNewPasswordRepeat = ref('')
+const bAccessBusy = ref(false)
+const sAccessError = ref('')
+const sAccessDone = ref('')
+
+const iTokenDays = computed(() => (oAuth.dTokenExpires ? daysUntil(oAuth.dTokenExpires) : null))
+
+const runAccessAction = async (fnAction: () => Promise<void>, sDoneText: string) => {
+  bAccessBusy.value = true
+  sAccessError.value = ''
+  try {
+    await fnAction()
+    sAccessDone.value = sDoneText
+    bTokenDialog.value = false
+    bPasswordDialog.value = false
+  } catch (oError) {
+    sAccessError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bAccessBusy.value = false
+  }
+}
+
+const replaceToken = () => {
+  const sToken = sNewToken.value.trim()
+  if (!/^(ghp_|github_pat_)/.test(sToken)) return void (sAccessError.value = 'El token debe empezar por github_pat_ o ghp_.')
+  void runAccessAction(() => oAuth.replaceToken(sToken, sNewTokenExpires.value || undefined), 'Token cambiado.')
+}
+
+const changePassword = () => {
+  if (sNewPassword.value.length < 12) return void (sAccessError.value = 'Usa al menos 12 caracteres.')
+  if (sNewPassword.value !== sNewPasswordRepeat.value) return void (sAccessError.value = 'Las contraseñas no coinciden.')
+  void runAccessAction(() => oAuth.changePassword(sOldPassword.value, sNewPassword.value), 'Contraseña cambiada.')
+}
+</script>
+
+<template>
+  <div v-if="oDraft">
+    <!-- Electricity -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiFlash" title="Luz" subtitle="Cada impresión usa la tarifa vigente en su fecha" />
+      <v-card-text>
+        <v-row v-for="(oRate, iIndex) in oDraft.electricity" :key="iIndex" dense align="center" class="mb-1">
+          <v-col cols="6" sm="3"><v-text-field v-model="oRate.from" type="date" label="Desde" /></v-col>
+          <v-col cols="6" sm="3"><v-text-field v-model.number="oRate.eurPerKwh" type="number" step="0.001" min="0" label="€/kWh" /></v-col>
+          <v-col cols="10" sm="5"><v-text-field v-model="oRate.note" label="Nota" /></v-col>
+          <v-col cols="2" sm="1" class="text-right">
+            <v-btn :icon="mdiDelete" variant="text" size="small" aria-label="Quitar tarifa" @click="removeAt(oDraft.electricity, iIndex)" />
+          </v-col>
+        </v-row>
+        <div class="d-flex align-center flex-wrap ga-2 mt-2">
+          <v-btn :prepend-icon="mdiPlus" variant="tonal" size="small" @click="addRate">Nueva tarifa</v-btn>
+          <span v-if="oCurrentRate" class="text-caption text-medium-emphasis">
+            Vigente hoy: {{ formatEur(oCurrentRate.eurPerKwh) }}/kWh desde {{ formatDate(oCurrentRate.from) }}
+          </span>
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <!-- Printer power -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiPrinter3d" title="Consumo de la impresora" subtitle="Medido con el enchufe Tapo P110" />
+      <v-card-text>
+        <v-row v-for="(oPower, iIndex) in oDraft.power" :key="iIndex" dense align="center" class="mb-1">
+          <v-col cols="12" sm="3"><v-text-field v-model="oPower.from" type="date" label="Desde" /></v-col>
+          <v-col cols="6" sm="2"><v-text-field v-model.number="oPower.startupKwh" type="number" step="0.001" min="0" label="kWh arranque" /></v-col>
+          <v-col cols="6" sm="2"><v-text-field v-model.number="oPower.runningKw" type="number" step="0.001" min="0" label="kW régimen" /></v-col>
+          <v-col cols="10" sm="4"><v-text-field v-model="oPower.note" label="Nota" /></v-col>
+          <v-col cols="2" sm="1" class="text-right">
+            <v-btn :icon="mdiDelete" variant="text" size="small" aria-label="Quitar perfil" @click="removeAt(oDraft.power, iIndex)" />
+          </v-col>
+        </v-row>
+        <v-btn :prepend-icon="mdiPlus" variant="tonal" size="small" class="mt-2" @click="addPower">Nuevo perfil</v-btn>
+      </v-card-text>
+    </v-card>
+
+    <!-- Amortization -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiTimerSand" title="Amortización" subtitle="El escenario activo fija el €/h de las impresiones nuevas" />
+      <v-card-text>
+        <v-row dense align="center" class="mb-2">
+          <v-col cols="12" sm="4">
+            <v-text-field v-model.number="oDraft.amortization.printerValue" type="number" min="0" step="1" label="Valor de la impresora (€)" hint="Sin filamentos" persistent-hint />
+          </v-col>
+          <v-col cols="12" sm="8" class="text-body-2 text-medium-emphasis">
+            Base a amortizar: <strong class="text-high-emphasis">{{ formatEur(fBase) }}</strong>
+            <span v-if="fSpares > 0"> (incluye {{ formatEur(fSpares) }} de recambios)</span>
+          </v-col>
+        </v-row>
+        <v-row v-for="(oScenario, iIndex) in oDraft.amortization.scenarios" :key="oScenario.id" dense align="center" class="mb-1">
+          <v-col cols="2" sm="1">
+            <v-btn
+              :icon="oScenario.id === oDraft.amortization.activeScenarioId ? mdiStar : mdiStarOutline"
+              :color="oScenario.id === oDraft.amortization.activeScenarioId ? 'secondary' : undefined"
+              variant="text"
+              size="small"
+              :aria-label="`Usar ${oScenario.name || 'este escenario'}`"
+              @click="oDraft.amortization.activeScenarioId = oScenario.id"
+            />
+          </v-col>
+          <v-col cols="10" sm="3"><v-text-field v-model="oScenario.name" label="Escenario" /></v-col>
+          <v-col cols="6" sm="2"><v-text-field v-model.number="oScenario.lifeHours" type="number" min="1" step="100" label="Horas de vida" /></v-col>
+          <v-col cols="6" sm="2" class="text-tabular">
+            <div class="text-caption text-medium-emphasis">€/h</div>
+            <div>{{ formatEur(eurPerHour(fBase, oScenario.lifeHours)) }}</div>
+          </v-col>
+          <v-col cols="10" sm="3"><v-text-field v-model="oScenario.note" label="Nota" /></v-col>
+          <v-col cols="2" sm="1" class="text-right">
+            <v-btn
+              :icon="mdiDelete"
+              variant="text"
+              size="small"
+              aria-label="Quitar escenario"
+              :disabled="oScenario.id === oDraft.amortization.activeScenarioId"
+              @click="removeAt(oDraft.amortization.scenarios, iIndex)"
+            />
+          </v-col>
+        </v-row>
+        <v-btn :prepend-icon="mdiPlus" variant="tonal" size="small" class="mt-2" @click="addScenario">Nuevo escenario</v-btn>
+      </v-card-text>
+    </v-card>
+
+    <!-- Access -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiLock" title="Acceso" subtitle="Token de GitHub cifrado con tu contraseña" />
+      <v-card-text>
+        <div class="text-body-2 mb-3">
+          <template v-if="oAuth.dTokenExpires">
+            El token caduca el <strong>{{ formatDate(oAuth.dTokenExpires) }}</strong>
+            <span v-if="iTokenDays !== null"> ({{ iTokenDays >= 0 ? `faltan ${iTokenDays} días` : 'caducado' }})</span>.
+          </template>
+          <template v-else>No sé cuándo caduca el token. Indícalo al cambiarlo y te avisaré 30 días antes.</template>
+        </div>
+        <div class="d-flex flex-wrap ga-2">
+          <v-btn :prepend-icon="mdiKey" variant="tonal" @click="(bTokenDialog = true), (sAccessError = '')">Cambiar token</v-btn>
+          <v-btn :prepend-icon="mdiLock" variant="tonal" @click="(bPasswordDialog = true), (sAccessError = '')">Cambiar contraseña</v-btn>
+        </div>
+        <v-alert v-if="sAccessDone" type="success" variant="tonal" density="compact" class="mt-3" closable @click:close="sAccessDone = ''">
+          {{ sAccessDone }} Los demás dispositivos lo verán en cuanto se publique (1 minuto aprox.).
+        </v-alert>
+      </v-card-text>
+    </v-card>
+
+    <!-- Sticky save bar -->
+    <v-slide-y-reverse-transition>
+      <v-sheet v-if="bDirty" border rounded="lg" elevation="4" class="save-bar pa-3 d-flex align-center flex-wrap ga-2">
+        <div class="flex-grow-1 text-body-2" style="min-width: 200px">
+          <div v-if="aErrors.length === 0">Tienes cambios sin guardar.</div>
+          <div v-for="sError in aErrors" v-else :key="sError" class="text-error">{{ sError }}</div>
+        </div>
+        <div class="d-flex ga-2 ml-auto">
+          <v-btn variant="text" @click="discard">Descartar</v-btn>
+          <v-btn color="primary" :loading="bSaving" :disabled="aErrors.length > 0" @click="save">Guardar</v-btn>
+        </div>
+      </v-sheet>
+    </v-slide-y-reverse-transition>
+
+    <v-snackbar v-model="bSavedToast" timeout="2500" color="success">Guardado. Se sube a GitHub en segundo plano.</v-snackbar>
+
+    <!-- Dialogs -->
+    <v-dialog v-model="bTokenDialog" max-width="460">
+      <v-card title="Cambiar token de GitHub">
+        <v-card-text>
+          <p class="text-body-2 mb-4">Debe tener acceso a los dos repositorios con permiso <em>Contents: read and write</em>.</p>
+          <v-text-field v-model="sNewToken" label="Token nuevo" placeholder="github_pat_…" autocomplete="off" class="mb-3" />
+          <v-text-field v-model="sNewTokenExpires" type="date" label="Caducidad (opcional)" />
+          <v-alert v-if="sAccessError" type="error" variant="tonal" density="compact" class="mt-3">{{ sAccessError }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="bTokenDialog = false">Cancelar</v-btn>
+          <v-btn color="primary" :loading="bAccessBusy" @click="replaceToken">Cambiar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="bPasswordDialog" max-width="460">
+      <v-card title="Cambiar contraseña">
+        <v-card-text>
+          <v-text-field v-model="sOldPassword" type="password" label="Contraseña actual" autocomplete="current-password" class="mb-3" />
+          <v-text-field v-model="sNewPassword" type="password" label="Nueva (mín. 12)" autocomplete="new-password" class="mb-3" />
+          <v-text-field v-model="sNewPasswordRepeat" type="password" label="Repite la nueva" autocomplete="new-password" />
+          <v-alert v-if="sAccessError" type="error" variant="tonal" density="compact" class="mt-3">{{ sAccessError }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="bPasswordDialog = false">Cancelar</v-btn>
+          <v-btn color="primary" :loading="bAccessBusy" @click="changePassword">Cambiar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </div>
+  <v-skeleton-loader v-else type="article, article" />
+</template>
+
+<style scoped>
+.save-bar {
+  position: sticky;
+  /* Stay above the mobile bottom navigation (Vuetify exposes its height) */
+  bottom: calc(var(--v-layout-bottom, 0px) + 12px);
+  z-index: 5;
+}
+</style>

@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest'
+import { COLLECTION_FILES, defaultSettings } from '../domain/defaults'
+import type { Op } from '../domain/ops'
+import type { Filament } from '../domain/types'
+import { ConflictError, type FileWrite } from './github'
+import { SyncEngine, type RepoApi, type Snapshot, type SyncCache } from './sync'
+
+/* In-memory GitHub: a linear history of commits, refusing non fast-forward updates. */
+class FakeRepo implements RepoApi {
+  aCommits: { sha: string; mFiles: Record<string, string> }[] = [{ sha: 'c0', mFiles: { 'README.md': '# data' } }]
+  iReads = 0
+
+  get head() {
+    return this.aCommits[this.aCommits.length - 1]
+  }
+
+  async getHead() {
+    return this.head.sha
+  }
+
+  async readFiles(sCommitSha: string, aPaths: string[]) {
+    this.iReads++
+    const oCommit = this.aCommits.find((oCandidate) => oCandidate.sha === sCommitSha)
+    if (!oCommit) throw new Error('unknown commit')
+    return Object.fromEntries(aPaths.map((sPath) => [sPath, oCommit.mFiles[sPath] ?? null]))
+  }
+
+  async commit(sParentSha: string, aFiles: FileWrite[]) {
+    if (sParentSha !== this.head.sha) throw new ConflictError()
+    const mFiles = { ...this.head.mFiles }
+    for (const oFile of aFiles) mFiles[oFile.path] = oFile.content
+    const sSha = `c${this.aCommits.length}`
+    this.aCommits.push({ sha: sSha, mFiles })
+    return sSha
+  }
+}
+
+class MemoryCache implements SyncCache {
+  oSnapshot: Snapshot | null = null
+  aQueue: Op[] = []
+  async loadSnapshot() {
+    return this.oSnapshot
+  }
+  async saveSnapshot(oSnapshot: Snapshot) {
+    this.oSnapshot = structuredClone(oSnapshot)
+  }
+  async loadQueue() {
+    return this.aQueue
+  }
+  async saveQueue(aOps: Op[]) {
+    this.aQueue = structuredClone(aOps)
+  }
+}
+
+const makeFilament = (sId: string, sName: string): Filament => ({
+  id: sId,
+  createdAt: '2026-12-10T00:00:00Z',
+  updatedAt: '2026-12-10T00:00:00Z',
+  name: sName,
+  brand: 'Bambu Lab',
+  material: 'PLA Basic',
+  color: 'Negro',
+  status: 'En uso',
+  nominalWeightG: 1000,
+  price: 19.99,
+  usedBeforeG: 0,
+  notify: false,
+})
+
+describe('SyncEngine', () => {
+  it('starts from defaults on an empty repo and writes one commit per push', async () => {
+    const oRepo = new FakeRepo()
+    const oEngine = new SyncEngine(oRepo, new MemoryCache())
+    await oEngine.pull()
+    expect(oEngine.view?.settings).toEqual(defaultSettings())
+
+    await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('f1', 'Negro') })
+    const oSettings = { ...defaultSettings(), amortization: { ...defaultSettings().amortization, printerValue: 900 } }
+    await oEngine.enqueue({ kind: 'settings', settings: oSettings })
+    expect(oEngine.pendingCount).toBe(2)
+
+    await oEngine.push()
+    expect(oEngine.pendingCount).toBe(0)
+    expect(oRepo.aCommits).toHaveLength(2)
+    const mWritten = oRepo.head.mFiles
+    expect(JSON.parse(mWritten[COLLECTION_FILES.filaments]).items).toHaveLength(1)
+    expect(JSON.parse(mWritten[COLLECTION_FILES.settings]).amortization.printerValue).toBe(900)
+    // Untouched collections are not written
+    expect(mWritten[COLLECTION_FILES.prints]).toBeUndefined()
+  })
+
+  it('does not download anything when the head has not moved', async () => {
+    const oRepo = new FakeRepo()
+    const oEngine = new SyncEngine(oRepo, new MemoryCache())
+    await oEngine.pull()
+    const bChanged = await oEngine.pull()
+    expect(bChanged).toBe(false)
+    expect(oRepo.iReads).toBe(1)
+  })
+
+  it('replays its queue on top of another device’s commit instead of overwriting it', async () => {
+    const oRepo = new FakeRepo()
+    const oPc = new SyncEngine(oRepo, new MemoryCache())
+    const oPhone = new SyncEngine(oRepo, new MemoryCache())
+    await oPc.pull()
+    await oPhone.pull()
+
+    await oPc.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('pc', 'Rojo') })
+    await oPc.push()
+
+    // Phone still believes the old head: its first commit is rejected, then retried
+    await oPhone.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('phone', 'Azul') })
+    await oPhone.push()
+
+    const aIds = JSON.parse(oRepo.head.mFiles[COLLECTION_FILES.filaments]).items.map((oItem: Filament) => oItem.id)
+    expect(aIds.sort()).toEqual(['pc', 'phone'])
+    expect(oPhone.view?.filaments).toHaveLength(2)
+  })
+
+  it('keeps pending operations across restarts (offline use)', async () => {
+    const oRepo = new FakeRepo()
+    const oCache = new MemoryCache()
+    const oFirst = new SyncEngine(oRepo, oCache)
+    await oFirst.pull()
+    await oFirst.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('f1', 'Blanco') })
+
+    const oReopened = new SyncEngine(oRepo, oCache)
+    await oReopened.restore()
+    expect(oReopened.pendingCount).toBe(1)
+    expect(oReopened.view?.filaments[0]?.name).toBe('Blanco')
+    await oReopened.push()
+    expect(oReopened.pendingCount).toBe(0)
+  })
+
+  it('applies deletes and updates by id', async () => {
+    const oRepo = new FakeRepo()
+    const oEngine = new SyncEngine(oRepo, new MemoryCache())
+    await oEngine.pull()
+    await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('a', 'A') })
+    await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('b', 'B') })
+    await oEngine.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('a', 'A2') })
+    await oEngine.enqueue({ kind: 'delete', collection: 'filaments', id: 'b' })
+    expect(oEngine.view?.filaments.map((oFilament) => oFilament.name)).toEqual(['A2'])
+  })
+})
