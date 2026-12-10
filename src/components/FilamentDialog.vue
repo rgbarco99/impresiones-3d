@@ -1,12 +1,23 @@
 <script setup lang="ts">
-import { mdiBellOutline, mdiContentCopy, mdiDelete, mdiScaleBalance } from '@mdi/js'
+import {
+  mdiBellOutline,
+  mdiCartOutline,
+  mdiClose,
+  mdiContentCopy,
+  mdiDelete,
+  mdiNoteTextOutline,
+  mdiScaleBalance,
+  mdiTagOutline,
+  mdiTune,
+} from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
+import SpoolRing from './SpoolRing.vue'
 import { useLookups } from '../composables/useLookups'
 import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, todayIso } from '../domain/calc'
-import { AMS_SLOTS, BRANDS, FILAMENT_STATUSES, MATERIALS } from '../domain/options'
+import { AMS_SLOTS, BRANDS, FILAMENT_STATUS_COLOR, FILAMENT_STATUSES, MATERIALS } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
-import type { Filament, StockAdjustment } from '../domain/types'
+import type { Filament, FilamentStatus, StockAdjustment } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
@@ -15,7 +26,7 @@ const oProps = defineProps<{ oFilament: Filament | null }>()
 
 const oDataStore = useDataStore()
 const { mStock } = useLookups()
-const { smAndDown } = useDisplay()
+const { smAndDown, xs } = useDisplay()
 
 type FilamentDraft = Omit<Filament, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<Filament, 'id' | 'createdAt' | 'updatedAt'>>
 
@@ -53,6 +64,11 @@ const aWeighings = computed(() =>
     .filter((oAdjustment) => oAdjustment.filamentId === oDraft.value.id)
     .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date)),
 )
+const fPricePerKg = computed(() => (oDraft.value.nominalWeightG > 0 ? (Number(oDraft.value.price) / oDraft.value.nominalWeightG) * 1000 : 0))
+const fRemainingValue = computed(() =>
+  oStock.value && oDraft.value.nominalWeightG > 0 ? (oStock.value.fRemainingG * Number(oDraft.value.price)) / oDraft.value.nominalWeightG : 0,
+)
+const statusColor = (sStatus: FilamentStatus) => FILAMENT_STATUS_COLOR[sStatus]
 const bHasSpare = computed(() =>
   oDraft.value.id && oDataStore.oData ? hasSpare(oDraft.value as Filament, oDataStore.oData.filaments) : false,
 )
@@ -137,116 +153,223 @@ const addWeighing = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="760" :fullscreen="smAndDown" scrollable>
-    <v-card :title="bNew ? 'Nueva bobina' : oDraft.name || 'Bobina'">
-      <v-card-text>
-        <v-row dense>
-          <v-col cols="12" sm="8"><v-text-field v-model="oDraft.name" label="Nombre" /></v-col>
-          <v-col cols="12" sm="4"><v-combobox v-model="oDraft.brand" :items="BRANDS" label="Marca" /></v-col>
-          <v-col cols="12" sm="4"><v-combobox v-model="oDraft.material" :items="MATERIALS" label="Material" /></v-col>
-          <v-col cols="9" sm="5"><v-text-field v-model="oDraft.color" label="Color" /></v-col>
-          <v-col cols="3" sm="3">
-            <v-text-field v-model="oDraft.colorHex" type="color" label="Muestra" />
-          </v-col>
-          <v-col cols="6" sm="4"><v-select v-model="oDraft.status" :items="FILAMENT_STATUSES" label="Estado" /></v-col>
-          <v-col cols="6" sm="4"><v-select v-model="oDraft.amsSlot" :items="AMS_SLOTS" label="Ranura AMS" clearable /></v-col>
-          <v-col cols="12" sm="4"><v-text-field v-model="oDraft.purchaseDate" type="date" label="Fecha de compra" /></v-col>
-          <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.nominalWeightG" type="number" min="0" label="Peso nominal (g)" /></v-col>
-          <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.price" type="number" min="0" step="0.01" label="Precio (€)" /></v-col>
-          <v-col cols="12" sm="4">
-            <v-text-field v-model.number="oDraft.usedBeforeG" type="number" min="0" label="Gastado antes (g)" hint="Consumo previo no registrado" persistent-hint />
-          </v-col>
-        </v-row>
-
-        <div class="text-subtitle-2 mt-5 mb-2">Calibración</div>
-        <v-row dense>
-          <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.kFactor" type="number" step="0.001" label="Factor K" /></v-col>
-          <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.flowRatio" type="number" step="0.001" label="Ratio de flujo" hint="Vacío = por defecto" persistent-hint /></v-col>
-          <v-col cols="12" sm="4"><v-text-field v-model="oDraft.calibrationDate" type="date" label="Fecha de calibración" /></v-col>
-        </v-row>
-
-        <div class="text-subtitle-2 mt-5 mb-1">Aviso de poco filamento</div>
-        <v-row dense align="center">
-          <v-col cols="12" sm="6">
-            <v-switch v-model="oDraft.notify" color="primary" :prepend-icon="mdiBellOutline" label="Notificar" hide-details inset />
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field
-              v-model.number="oDraft.alertThresholdG"
-              type="number"
-              min="0"
-              :disabled="!oDraft.notify"
-              label="Umbral (g)"
-              :placeholder="String(DEFAULT_ALERT_THRESHOLD_G)"
-              hint="Solo avisa si no hay bobina de recambio sin abrir"
-              persistent-hint
-            />
-          </v-col>
-        </v-row>
-
-        <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow class="mt-4" />
-
-        <!-- Stock (existing spools only) -->
-        <template v-if="oStock">
-          <v-divider class="my-5" />
-          <div class="d-flex align-center flex-wrap ga-2 mb-2">
-            <div class="text-subtitle-2">Stock</div>
-            <v-chip size="small" variant="tonal" :color="bHasSpare ? 'success' : undefined">
-              {{ bHasSpare ? 'Con recambio' : 'Sin recambio' }}
-            </v-chip>
-          </div>
-          <div class="text-body-2 mb-1 text-tabular">
-            Restante: <strong>{{ formatNumber(Math.round(oStock.fRemainingG)) }} g</strong>
-            ({{ Math.round(oStock.fRemainingPct * 100) }} %) · consumido {{ formatNumber(Math.round(oStock.fConsumedG)) }} g
-            en {{ oStock.iPrintCount }} impresiones
-            <template v-if="oStock.oLastWeighing"> desde el pesaje del {{ formatDate(oStock.oLastWeighing.date) }}</template>.
-            Valor restante: {{ formatEur(oDraft.nominalWeightG > 0 ? (oStock.fRemainingG * oDraft.price) / oDraft.nominalWeightG : 0) }}.
-          </div>
-          <v-alert v-if="oStock.bEstimated" type="info" variant="tonal" density="compact" class="my-2">
-            Parte del consumo procede de repartos estimados (impresiones migradas con varias bobinas). Un pesaje lo corrige.
-          </v-alert>
-
-          <v-row dense align="center" class="mt-2">
-            <v-col cols="12" sm="4"><v-text-field v-model="oWeighing.date" type="date" label="Fecha del pesaje" /></v-col>
-            <v-col cols="6" sm="3"><v-text-field v-model.number="oWeighing.measuredG" type="number" min="0" label="Peso medido (g)" /></v-col>
-            <v-col cols="6" sm="3"><v-text-field v-model.number="oWeighing.tareG" type="number" min="0" label="Tara (g)" hint="Bobina vacía" persistent-hint /></v-col>
-            <v-col cols="12" sm="2">
-              <v-btn :prepend-icon="mdiScaleBalance" variant="tonal" block :disabled="oWeighing.measuredG === null" @click="addWeighing">Pesaje</v-btn>
-            </v-col>
-          </v-row>
-          <v-list v-if="aWeighings.length" density="compact" class="mt-1">
-            <v-list-item
-              v-for="oAdjustment in aWeighings"
-              :key="oAdjustment.id"
-              :title="`${formatNumber(oAdjustment.measuredG - oAdjustment.tareG)} g netos`"
-              :subtitle="`${formatDate(oAdjustment.date)} · medido ${formatNumber(oAdjustment.measuredG)} g, tara ${formatNumber(oAdjustment.tareG)} g`"
-            >
-              <template #append>
-                <v-btn :icon="mdiDelete" size="small" variant="text" aria-label="Eliminar pesaje" @click="oDataStore.remove('stock', oAdjustment.id)" />
-              </template>
+  <v-dialog v-model="bOpen" max-width="1180" :fullscreen="smAndDown" scrollable>
+    <v-card class="editor">
+      <!-- Header: spool, name and status -->
+      <div class="editor__head">
+        <SpoolRing :s-color="oDraft.colorHex" :f-ratio="oStock?.fRemainingPct ?? 1" :i-size="52" />
+        <div class="editor__name">
+          <div class="text-caption text-medium-emphasis">{{ bNew ? 'Nueva bobina' : `${oDraft.material}, ${oDraft.brand}` }}</div>
+          <input v-model="oDraft.name" class="editor__title" placeholder="Nombre de la bobina" aria-label="Nombre de la bobina" />
+        </div>
+        <v-select
+          v-model="oDraft.status"
+          :items="FILAMENT_STATUSES"
+          label="Estado"
+          density="compact"
+          class="editor__status"
+          :base-color="statusColor(oDraft.status)"
+          :color="statusColor(oDraft.status)"
+        >
+          <template #selection="{ item }"><span class="status-dot mr-2" :class="`bg-${statusColor(item)}`" />{{ item }}</template>
+          <template #item="{ props: oItemProps, item }">
+            <v-list-item v-bind="oItemProps">
+              <template #prepend><span class="status-dot mr-3" :class="`bg-${statusColor(item)}`" /></template>
             </v-list-item>
-          </v-list>
-        </template>
+          </template>
+        </v-select>
+        <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
+      </div>
+      <v-divider />
 
-        <v-alert v-if="sError" type="error" variant="tonal" density="compact" class="mt-4">{{ sError }}</v-alert>
+      <v-card-text class="pa-0">
+        <div class="editor__grid">
+          <div class="editor__main">
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiTagOutline" size="20" color="primary" />Producto</div>
+              <v-row dense>
+                <v-col cols="12" sm="3"><v-combobox v-model="oDraft.brand" :items="BRANDS" label="Marca" /></v-col>
+                <v-col cols="12" sm="4"><v-combobox v-model="oDraft.material" :items="MATERIALS" label="Material" /></v-col>
+                <v-col cols="8" sm="3"><v-text-field v-model="oDraft.color" label="Color" /></v-col>
+                <v-col cols="4" sm="2"><v-text-field v-model="oDraft.colorHex" type="color" label="Muestra" class="color-input" /></v-col>
+              </v-row>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiCartOutline" size="20" color="primary" />Compra</div>
+              <v-row dense>
+                <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.nominalWeightG" type="number" min="0" label="Peso nominal (g)" /></v-col>
+                <v-col cols="6" sm="3">
+                  <v-text-field
+                    v-model.number="oDraft.price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    label="Precio (€)"
+                    :hint="`${formatEur(fPricePerKg)}/kg`"
+                    persistent-hint
+                  />
+                </v-col>
+                <v-col cols="6" sm="3"><v-text-field v-model="oDraft.purchaseDate" type="date" label="Fecha de compra" /></v-col>
+                <v-col cols="6" sm="3">
+                  <v-text-field v-model.number="oDraft.usedBeforeG" type="number" min="0" label="Gastado antes (g)" hint="Consumo sin registrar" persistent-hint />
+                </v-col>
+              </v-row>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiBellOutline" size="20" color="primary" />Impresora y aviso</div>
+              <v-row dense align="center">
+                <v-col cols="12" sm="4"><v-select v-model="oDraft.amsSlot" :items="AMS_SLOTS" label="Ranura AMS" clearable /></v-col>
+                <v-col cols="5" sm="3">
+                  <v-switch v-model="oDraft.notify" color="primary" label="Notificar" hide-details inset />
+                </v-col>
+                <v-col cols="7" sm="5">
+                  <v-text-field
+                    v-model.number="oDraft.alertThresholdG"
+                    type="number"
+                    min="0"
+                    :disabled="!oDraft.notify"
+                    label="Avisar por debajo de (g)"
+                    :placeholder="String(DEFAULT_ALERT_THRESHOLD_G)"
+                  />
+                </v-col>
+              </v-row>
+              <div class="text-caption text-medium-emphasis mt-2">El aviso solo aparece si no queda otra bobina igual sin abrir.</div>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiTune" size="20" color="primary" />Calibración</div>
+              <v-row dense>
+                <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.kFactor" type="number" step="0.001" label="Factor K" /></v-col>
+                <v-col cols="6" sm="4">
+                  <v-text-field v-model.number="oDraft.flowRatio" type="number" step="0.001" label="Ratio de flujo" hint="Vacío = por defecto" persistent-hint />
+                </v-col>
+                <v-col cols="12" sm="4"><v-text-field v-model="oDraft.calibrationDate" type="date" label="Fecha de calibración" /></v-col>
+              </v-row>
+            </section>
+
+            <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiNoteTextOutline" size="20" color="primary" />Notas</div>
+              <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow />
+            </section>
+            <v-alert v-if="sError" type="error" variant="tonal" density="compact">{{ sError }}</v-alert>
+          </div>
+
+          <!-- Side panel: what is left and the scale -->
+          <aside class="editor__side">
+            <div class="editor__sticky">
+              <div class="stock-dial">
+                <SpoolRing :s-color="oDraft.colorHex" :f-ratio="oStock?.fRemainingPct ?? 1" :i-size="xs ? 150 : 184" :b-hub="false" />
+                <div class="stock-dial__text text-tabular">
+                  <div class="stock-dial__grams">{{ formatNumber(Math.round(oStock?.fRemainingG ?? Number(oDraft.nominalWeightG) ?? 0)) }} g</div>
+                  <div class="text-body-2 text-medium-emphasis">{{ Math.round((oStock?.fRemainingPct ?? 1) * 100) }} % restante</div>
+                </div>
+              </div>
+
+              <template v-if="oStock">
+                <div class="d-flex flex-wrap justify-center ga-1 mt-3">
+                  <v-chip size="small" variant="tonal" :color="bHasSpare ? 'info' : 'pending'">{{ bHasSpare ? 'Con recambio' : 'Sin recambio' }}</v-chip>
+                  <v-chip v-if="oStock.bEstimated" size="small" variant="outlined">Estimado</v-chip>
+                </div>
+                <div class="mt-4 text-tabular">
+                  <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Consumido</span><span>{{ formatNumber(Math.round(oStock.fConsumedG)) }} g</span></div>
+                  <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Impresiones</span><span>{{ oStock.iPrintCount }}</span></div>
+                  <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Valor restante</span><span>{{ formatEur(fRemainingValue) }}</span></div>
+                  <div v-if="oStock.oLastWeighing" class="cost__line">
+                    <span class="flex-grow-1 text-medium-emphasis">Último pesaje</span><span>{{ formatDate(oStock.oLastWeighing.date) }}</span>
+                  </div>
+                </div>
+                <div v-if="oStock.bEstimated" class="text-caption text-medium-emphasis mt-2">
+                  Parte del consumo viene de repartos estimados entre varias bobinas. Un pesaje lo corrige.
+                </div>
+
+                <div class="form-section mt-4">
+                  <div class="form-section__title"><v-icon :icon="mdiScaleBalance" size="20" color="primary" />Pesaje</div>
+                  <v-row dense>
+                    <v-col cols="12"><v-text-field v-model="oWeighing.date" type="date" label="Fecha del pesaje" density="compact" /></v-col>
+                    <v-col cols="6"><v-text-field v-model.number="oWeighing.measuredG" type="number" min="0" label="Medido (g)" density="compact" /></v-col>
+                    <v-col cols="6">
+                      <v-text-field v-model.number="oWeighing.tareG" type="number" min="0" label="Tara (g)" density="compact" hint="Bobina vacía" persistent-hint />
+                    </v-col>
+                  </v-row>
+                  <v-btn class="mt-3" :prepend-icon="mdiScaleBalance" color="primary" variant="tonal" block :disabled="oWeighing.measuredG === null" @click="addWeighing">
+                    Guardar pesaje
+                  </v-btn>
+                  <div v-for="oAdjustment in aWeighings" :key="oAdjustment.id" class="weighing">
+                    <div class="flex-grow-1">
+                      <div class="text-body-2 font-weight-medium">{{ formatNumber(oAdjustment.measuredG - oAdjustment.tareG) }} g netos</div>
+                      <div class="text-caption text-medium-emphasis">
+                        {{ formatDate(oAdjustment.date) }}, medido {{ formatNumber(oAdjustment.measuredG) }} g y tara {{ formatNumber(oAdjustment.tareG) }} g
+                      </div>
+                    </div>
+                    <v-btn :icon="mdiDelete" size="small" variant="text" aria-label="Eliminar pesaje" @click="oDataStore.remove('stock', oAdjustment.id)" />
+                  </div>
+                </div>
+              </template>
+              <div v-else class="text-body-2 text-medium-emphasis text-center mt-3">
+                {{ formatEur(fPricePerKg) }}/kg. El stock se calcula al guardar la bobina.
+              </div>
+            </div>
+          </aside>
+        </div>
       </v-card-text>
 
       <v-divider />
-      <v-card-actions class="flex-wrap ga-1">
+      <v-card-actions class="editor__actions ga-2">
         <template v-if="!bNew">
-          <v-btn v-if="!bConfirmDelete" :prepend-icon="mdiDelete" color="error" variant="text" :disabled="!bCanDelete" @click="bConfirmDelete = true">
-            Eliminar
-          </v-btn>
-          <v-btn v-else color="error" variant="tonal" @click="remove">Confirmar eliminación</v-btn>
-          <v-btn :prepend-icon="mdiContentCopy" variant="text" @click="duplicate">Duplicar</v-btn>
+          <template v-if="!bConfirmDelete">
+            <v-tooltip :disabled="bCanDelete" text="Usada en impresiones: puede marcarse como Agotado" location="top">
+              <template #activator="{ props: oTipProps }">
+                <span v-bind="oTipProps">
+                  <v-btn v-if="xs" :icon="mdiDelete" color="error" variant="text" aria-label="Eliminar" :disabled="!bCanDelete" @click="bConfirmDelete = true" />
+                  <v-btn v-else :prepend-icon="mdiDelete" color="error" variant="text" :disabled="!bCanDelete" @click="bConfirmDelete = true">Eliminar</v-btn>
+                </span>
+              </template>
+            </v-tooltip>
+          </template>
+          <v-btn v-else color="error" variant="flat" @click="remove">{{ xs ? 'Confirmar' : 'Confirmar eliminación' }}</v-btn>
+          <v-btn v-if="xs" :icon="mdiContentCopy" variant="text" aria-label="Duplicar" @click="duplicate" />
+          <v-btn v-else :prepend-icon="mdiContentCopy" variant="text" @click="duplicate">Duplicar</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
-        <v-btn color="primary" variant="flat" @click="save">Guardar</v-btn>
+        <v-btn color="primary" variant="flat" min-width="120" @click="save">Guardar</v-btn>
       </v-card-actions>
-      <div v-if="!bNew && !bCanDelete" class="text-caption text-medium-emphasis px-4 pb-3">
-        Bobina usada en impresiones: no se puede eliminar; puede marcarse como Agotado.
-      </div>
     </v-card>
   </v-dialog>
 </template>
+
+<style scoped>
+.stock-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.stock-dial__text {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+}
+.stock-dial__grams {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.weighing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 0;
+  margin-top: 10px;
+  border-top: 1px solid rgba(var(--v-border-color), 0.1);
+}
+.color-input :deep(input[type='color']) {
+  padding: 4px 0;
+  min-height: 0;
+  height: 32px;
+  cursor: pointer;
+}
+</style>

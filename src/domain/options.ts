@@ -22,15 +22,15 @@ export const FILAMENT_STATUS_COLOR: Record<FilamentStatus, string> = {
   'En uso': 'success',
   'Sin abrir': 'info',
   Húmedo: 'warning',
-  Agotado: 'grey',
+  Agotado: 'pending',
 }
 
 export const PRINT_STATUS_COLOR: Record<PrintStatus, string> = {
   OK: 'success',
   Fallida: 'error',
   Cancelada: 'warning',
-  'En curso': 'primary',
-  Pendiente: 'grey',
+  'En curso': 'info',
+  Pendiente: 'pending',
 }
 
 /** Order used to sort spools: what is in use first, exhausted last. */

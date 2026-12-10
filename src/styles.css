@@ -1,3 +1,9 @@
+:root {
+  /* Archivo: a sturdy grotesque with tabular figures, readable in dense tables */
+  --v-font-body: 'Archivo Variable', system-ui, sans-serif;
+  --v-font-heading: 'Archivo Variable', system-ui, sans-serif;
+}
+
 html {
   overflow-y: auto;
 }
@@ -27,4 +33,128 @@ html {
 .v-card-item .v-card-title {
   white-space: normal;
   line-height: 1.35;
+}
+
+/* Section blocks inside editors: tinted panels that group related fields */
+.form-section {
+  background: rgb(var(--v-theme-surface-light));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 12px;
+  padding: 16px;
+}
+.form-section__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.form-section--danger {
+  background: rgba(var(--v-theme-error), 0.08);
+  border-color: rgba(var(--v-theme-error), 0.35);
+}
+
+/* Status accent on list rows and cards */
+.status-edge {
+  box-shadow: inset 3px 0 0 rgb(var(--status-rgb, var(--v-theme-pending)));
+}
+
+/* Field hints wrap on word boundaries */
+.v-messages__message {
+  hyphens: none;
+}
+
+/* ── Record editors (print, spool): header, main column, side panel ─── */
+.editor__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 24px;
+}
+.editor__name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.editor__title {
+  width: 100%;
+  font: inherit;
+  font-size: 1.375rem;
+  font-weight: 600;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed transparent;
+  outline: none;
+  padding: 2px 0;
+}
+.editor__title:hover,
+.editor__title:focus {
+  border-bottom-color: rgba(var(--v-theme-primary), 0.6);
+}
+.editor__status {
+  flex: 0 0 180px;
+}
+.editor__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  min-height: 100%;
+}
+.editor__main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px;
+}
+.editor__side {
+  background: rgb(var(--v-theme-surface-light));
+  border-left: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  padding: 20px 24px;
+}
+.editor__sticky {
+  position: sticky;
+  top: 0;
+}
+.editor__actions {
+  padding: 12px 24px;
+}
+@media (max-width: 959px) {
+  .editor__head {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 16px;
+  }
+  .editor__close {
+    order: 2;
+  }
+  .editor__status {
+    flex: 1 1 100%;
+    order: 3;
+  }
+  .editor__actions {
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  }
+  .editor__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor__main,
+  .editor__side {
+    padding: 16px;
+  }
+  .editor__side {
+    border-left: none;
+    border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
+}
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.cost__line {
+  display: flex;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 0.875rem;
 }

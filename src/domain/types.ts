@@ -77,7 +77,8 @@ export interface FrozenRates {
 }
 
 export interface Print extends BaseRecord {
-  icon?: string
+  icon?: string // legacy, no longer edited
+  photo?: string // image URL (e.g. the MakerWorld cover) or, later, a path in the data repo
   title: string
   date: IsoDate
   status: PrintStatus

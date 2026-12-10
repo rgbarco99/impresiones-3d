@@ -52,7 +52,7 @@ watch(
 <template>
   <v-app>
     <template v-if="bShowShell">
-      <v-navigation-drawer v-model="bDrawer" :permanent="mdAndUp" :temporary="!mdAndUp">
+      <v-navigation-drawer v-model="bDrawer" :permanent="mdAndUp" :temporary="!mdAndUp" width="232">
         <v-list-item class="py-3" :prepend-icon="mdiPrinter3dNozzle" title="Impresiones 3D" subtitle="Bambu Lab X2D" />
         <v-divider />
         <v-list nav density="comfortable">
@@ -91,7 +91,7 @@ watch(
       </v-app-bar>
 
       <v-main>
-        <v-container class="py-5" max-width="1100">
+        <v-container class="py-5 px-4 px-md-6" fluid max-width="1560">
           <router-view />
         </v-container>
       </v-main>
