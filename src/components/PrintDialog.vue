@@ -20,7 +20,7 @@ import ColorTagsField from './ColorTagsField.vue'
 import PhotoField from './PhotoField.vue'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
-import { isClosed, printCosts, todayIso, withFrozenRates } from '../domain/calc'
+import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
@@ -140,6 +140,21 @@ const openModel = () => {
   const sUrl = oDraft.value.modelUrl?.trim()
   if (sUrl) window.open(sUrl, '_blank', 'noopener')
 }
+
+/* The same print under every amortization scenario: only the amortization part changes */
+const bCompare = ref(false)
+const aScenarioCosts = computed(() => {
+  const oData = oDataStore.oData
+  const oValues = oCosts.value
+  if (!oData || !oValues) return []
+  const fBase = amortizationBase(oData)
+  const sActive = resolveActiveScenario(oData)?.id
+  const iUnits = Math.max(1, Number(oDraft.value.units) || 1)
+  return [...oData.settings.amortization.scenarios.map((oScenario) => ({ ...oScenario, bActual: false })), actualScenario(oData)].map((oScenario) => {
+    const fTotal = oValues.fTotal - oValues.fAmortization + oValues.fHours * eurPerHour(fBase, oScenario.lifeHours)
+    return { sId: oScenario.id, sName: oScenario.bActual ? 'Actual' : oScenario.name, fTotal, fPerUnit: fTotal / iUnits, bActive: oScenario.id === sActive }
+  })
+})
 
 const recalculate = () => {
   delete oDraft.value.rates
@@ -401,6 +416,18 @@ const onPlate = (oPlate: ThreeMfPlate) => {
                 <v-divider class="my-3" />
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Horas de máquina</span><span>{{ formatNumber(Math.round(oCosts.fHours * 100) / 100) }} h</span></div>
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Filamento gastado</span><span>{{ formatNumber(Math.round(oCosts.fGrams * 100) / 100) }} g</span></div>
+
+                <v-btn size="small" variant="text" class="mt-2 px-0" @click="bCompare = !bCompare">
+                  {{ bCompare ? 'Ocultar escenarios' : 'Comparar escenarios de amortización' }}
+                </v-btn>
+                <div v-if="bCompare" class="mt-1">
+                  <div v-for="oScenario in aScenarioCosts" :key="oScenario.sId" class="cost__line" :class="{ 'text-primary font-weight-medium': oScenario.bActive }">
+                    <span class="flex-grow-1">{{ oScenario.sName }}</span>
+                    <span class="mr-3 text-medium-emphasis">{{ formatEur(oScenario.fPerUnit) }}/ud</span>
+                    <span>{{ formatEur(oScenario.fTotal) }}</span>
+                  </div>
+                  <div class="text-caption text-medium-emphasis mt-1">Solo cambia la amortización, con el valor a amortizar de hoy.</div>
+                </div>
 
                 <div class="text-caption text-medium-emphasis mt-3">
                   <template v-if="oCosts.bFrozen">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* Shopping list by block: what is left to buy (with its expected range), what was
    bought (with its real cost) and the printer spares that add to the amortization. */
-import { mdiMagnify, mdiNoteTextOutline, mdiPlus, mdiPrinter3dNozzleOutline } from '@mdi/js'
+import { mdiMagnify, mdiNoteTextOutline, mdiOpenInNew, mdiPlus, mdiPrinter3dNozzleOutline } from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useDisplay } from 'vuetify'
 import ShoppingDialog from '../components/ShoppingDialog.vue'
@@ -91,6 +91,16 @@ const openEditor = (oItem: ShoppingItem | null, oChanges?: Partial<ShoppingItem>
   bDialog.value = true
 }
 
+const openLink = (oItem: ShoppingItem) => oItem.link && window.open(oItem.link, '_blank', 'noopener')
+/** Shop name for the link button: "amazon.es" */
+const linkHost = (sUrl: string) => {
+  try {
+    return new URL(sUrl).hostname.replace(/^www\./, '')
+  } catch {
+    return 'Enlace'
+  }
+}
+
 /** Ticking an item: bought today. Without a real cost yet, the editor opens to type it. */
 const toggleBought = async (oItem: ShoppingItem) => {
   if (oItem.bought) {
@@ -166,6 +176,7 @@ const toggleBought = async (oItem: ShoppingItem) => {
         <div v-if="mdAndUp" class="shop-row shop-row--head">
           <span />
           <span>Artículo</span>
+          <span>Tienda</span>
           <span class="text-end">Previsto</span>
           <span class="text-end">Coste real</span>
           <span class="text-end">Fecha</span>
@@ -190,6 +201,17 @@ const toggleBought = async (oItem: ShoppingItem) => {
               <v-icon v-if="oItem.notes" :icon="mdiNoteTextOutline" size="16" class="ml-1 text-medium-emphasis" :title="oItem.notes" />
             </div>
             <div v-if="oItem.purpose" class="text-caption text-medium-emphasis">{{ oItem.purpose }}</div>
+            <v-btn
+              v-if="!mdAndUp && oItem.link"
+              size="x-small"
+              variant="tonal"
+              color="primary"
+              :append-icon="mdiOpenInNew"
+              class="mt-1"
+              @click.stop="openLink(oItem)"
+            >
+              {{ linkHost(oItem.link) }}
+            </v-btn>
             <div v-if="!mdAndUp" class="text-caption text-tabular mt-1">
               <span class="text-medium-emphasis">Previsto {{ range(oItem.min, oItem.max) }}</span>
               <template v-if="oItem.bought">
@@ -201,6 +223,20 @@ const toggleBought = async (oItem: ShoppingItem) => {
             </div>
           </div>
           <template v-if="mdAndUp">
+            <span @click.stop @keydown.enter.stop>
+              <v-btn
+                v-if="oItem.link"
+                size="small"
+                variant="tonal"
+                color="primary"
+                :append-icon="mdiOpenInNew"
+                class="shop-row__link"
+                :title="oItem.link"
+                @click="openLink(oItem)"
+              >
+                {{ linkHost(oItem.link) }}
+              </v-btn>
+            </span>
             <span class="text-end text-tabular text-medium-emphasis">{{ range(oItem.min, oItem.max) }}</span>
             <span class="text-end text-tabular">
               <template v-if="oItem.bought">
@@ -260,7 +296,7 @@ const toggleBought = async (oItem: ShoppingItem) => {
   cursor: pointer;
 }
 .shop-list--wide .shop-row {
-  grid-template-columns: 44px minmax(0, 1fr) 140px 120px 90px;
+  grid-template-columns: 44px minmax(0, 1fr) 170px 140px 120px 90px;
   gap: 16px;
 }
 .shop-row:first-child {
@@ -279,15 +315,28 @@ const toggleBought = async (oItem: ShoppingItem) => {
   padding-top: 10px;
   padding-bottom: 10px;
 }
-.shop-row--bought .shop-row__name {
+.shop-row--bought .shop-row__link {
+  max-width: 100%;
+  text-transform: none;
+}
+.shop-row__link :deep(.v-btn__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shop-row__name {
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+.shop-row__link {
+  max-width: 100%;
+  text-transform: none;
+}
+.shop-row__link :deep(.v-btn__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .shop-row__name {
   font-weight: 500;
   line-height: 1.35;
-}
-.figure--warn {
-  background: rgba(var(--v-theme-warning), 0.07);
 }
 @media (max-width: 599px) {
   .toolbar__search {

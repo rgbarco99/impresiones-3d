@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /* Editor of one shopping list item. Spares of the printer add their real cost
    to the value being amortized. */
-import { mdiCartOutline, mdiClose, mdiDelete, mdiNoteTextOutline, mdiPrinter3dNozzleOutline, mdiTagOutline } from '@mdi/js'
+import { mdiCartOutline, mdiClose, mdiDelete, mdiNoteTextOutline, mdiOpenInNew, mdiPrinter3dNozzleOutline, mdiTagOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { amortizationBase, todayIso } from '../domain/calc'
@@ -61,7 +61,8 @@ function sanitize(oItem: ItemDraft): ItemDraft {
     if (vValue === '' || vValue === null || vValue === undefined || Number.isNaN(Number(vValue))) delete oClean[sKey]
     else oClean[sKey] = Number(vValue)
   }
-  for (const sKey of ['block', 'purpose', 'notes', 'purchaseDate'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  for (const sKey of ['block', 'purpose', 'link', 'notes', 'purchaseDate'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  if (oClean.link) oClean.link = oClean.link.trim()
   return oClean
 }
 
@@ -71,6 +72,12 @@ const save = async () => {
   if (oClean.min !== undefined && oClean.max !== undefined && oClean.min > oClean.max) return void (sError.value = 'El mínimo previsto supera al máximo.')
   await oDataStore.upsert('shopping', oClean.id ? touch(oClean as ShoppingItem) : createRecord<ShoppingItem>(oClean))
   bOpen.value = false
+}
+
+/* A link button inside the field never navigates: the field takes the click */
+const openLink = () => {
+  const sUrl = oDraft.value.link?.trim()
+  if (sUrl) window.open(sUrl, '_blank', 'noopener')
 }
 
 const remove = async () => {
@@ -100,6 +107,13 @@ const remove = async () => {
           <v-row dense>
             <v-col cols="12" sm="5"><v-combobox v-model="oDraft.block" :items="aBlocks" label="Bloque" hint="Prioridad o grupo de la lista" persistent-hint /></v-col>
             <v-col cols="12" sm="7"><v-text-field v-model="oDraft.purpose" label="Para qué" /></v-col>
+            <v-col cols="12">
+              <v-text-field v-model="oDraft.link" label="Enlace del artículo" type="url" placeholder="https://" persistent-placeholder>
+                <template v-if="oDraft.link" #append-inner>
+                  <v-btn :icon="mdiOpenInNew" size="small" variant="text" aria-label="Abrir enlace" @mousedown.stop @click.stop="openLink" />
+                </template>
+              </v-text-field>
+            </v-col>
           </v-row>
         </section>
 

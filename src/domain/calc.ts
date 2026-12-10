@@ -25,7 +25,11 @@ export const CLOSED_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada']
 /** Statuses whose filament is already off the spool (an in-progress print is consuming it). */
 const STOCK_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada', 'En curso']
 
-export const todayIso = (): IsoDate => new Date().toISOString().slice(0, 10)
+/** Today in the device's time zone (a print at 00:30 in Madrid belongs to that day, not to the UTC one). */
+export const todayIso = (): IsoDate => {
+  const dNow = new Date()
+  return new Date(dNow.getTime() - dNow.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+}
 
 export const isClosed = (oPrint: Pick<Print, 'status'>): boolean => CLOSED_STATUSES.includes(oPrint.status)
 

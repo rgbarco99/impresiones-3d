@@ -13,6 +13,7 @@ const PrintsView = () => import('./views/PrintsView.vue')
 const FilamentsView = () => import('./views/FilamentsView.vue')
 const ProjectsView = () => import('./views/ProjectsView.vue')
 const ShoppingView = () => import('./views/ShoppingView.vue')
+const MaintenanceView = () => import('./views/MaintenanceView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
@@ -21,6 +22,7 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
   filaments: FilamentsView,
   projects: ProjectsView,
   shopping: ShoppingView,
+  maintenance: MaintenanceView,
 }
 
 const aRoutes: RouteRecordRaw[] = [

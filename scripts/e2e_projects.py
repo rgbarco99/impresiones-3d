@@ -82,18 +82,18 @@ with sync_playwright() as p:
     page.goto(BASE + '#/impresiones')
     page.get_by_role('button', name='Por partes').click()
     page.get_by_text('Agrupar impresiones ya hechas').click()
-    dialog(page).get_by_text('Gato de Schrödinger · placa negra').click()
-    dialog(page).get_by_text('Gato de Schrödinger · placa blanca').click()
+    dialog(page).locator('.pick').filter(has_text=re.compile(r'^Llavero Ghostface\s*\d')).first.click()
+    dialog(page).locator('.pick').filter(has_text='Llavero Ghostface (x4)').click()
     page.wait_for_timeout(300)
-    assert dialog(page).get_by_label('Nombre de la pieza').input_value() == 'Gato de Schrödinger'
+    assert dialog(page).get_by_label('Nombre de la pieza').input_value() == 'Llavero Ghostface'
     page.screenshot(path=f'{OUT}/32-agrupar.png')
     dialog(page).get_by_role('button', name='Agrupar 2').click()
     page.wait_for_timeout(2500)
-    gato = [x for x in data('projects') if x['name'] == 'Gato de Schrödinger']
-    parts = sorted(x['title'] for x in data('prints') if gato and x.get('projectId') == gato[0]['id'])
-    assert parts == ['Placa blanca', 'Placa negra'], parts
+    piece = [x for x in data('projects') if x['name'] == 'Llavero Ghostface']
+    parts = sorted(x['title'] for x in data('prints') if piece and x.get('projectId') == piece[0]['id'])
+    assert parts == ['Llavero Ghostface', 'Llavero Ghostface (x4)'], parts
     page.screenshot(path=f'{OUT}/33-agrupado.png')
-    print('group: "Gato de Schrödinger" proposed, 2 prints joined as Placa negra / Placa blanca')
+    print('group: "Llavero Ghostface" proposed, 2 prints joined')
 
     # 4. Proyectos: new piece from a .3mf with spools proposed from the slice
     page.goto(BASE + '#/proyectos')

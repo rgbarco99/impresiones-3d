@@ -185,6 +185,9 @@ html {
 .figure:first-child {
   border-left: none;
 }
+.figure--warn {
+  background: rgba(var(--v-theme-warning), 0.07);
+}
 .figure--alert {
   background: rgba(var(--v-theme-error), 0.07);
 }

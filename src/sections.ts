@@ -12,7 +12,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 1
+export const CURRENT_PHASE = 2
 
 export interface Section {
   path: string
@@ -63,7 +63,7 @@ export const SECTIONS: Section[] = [
     title: 'Mantenimiento',
     icon: mdiWrench,
     phase: 1,
-    ready: false,
+    ready: true,
     summary: 'Tareas por días o por horas de impresora, con historial y avisos al abrir la app.',
   },
   {

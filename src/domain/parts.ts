@@ -8,7 +8,8 @@ export function partTitle(sTitle: string, sPieceName: string): string {
   const sLower = sTitle.toLocaleLowerCase('es')
   if (sPrefix && sLower.startsWith(sPrefix)) {
     const sRest = sTitle.slice(sPrefix.length).replace(/^[\s·:\-–—|]+/, '').trim()
-    if (sRest) return sRest.charAt(0).toUpperCase() + sRest.slice(1)
+    // "Llavero (x4)" in piece "Llavero": a bare "(x4)" says nothing, keep the whole title
+    if (sRest && !/^\(.*\)$/.test(sRest)) return sRest.charAt(0).toUpperCase() + sRest.slice(1)
   }
   return sTitle
 }

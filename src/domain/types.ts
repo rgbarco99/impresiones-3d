@@ -172,6 +172,7 @@ export interface ShoppingItem extends BaseRecord {
   bought: boolean
   purchaseDate?: IsoDate
   purpose?: string
+  link?: string // shop page of the item
   notes?: string
   isPrinterSpare: boolean // adds to the amortization base
 }
@@ -223,6 +224,8 @@ export interface Settings {
     scenarios: AmortScenario[]
     activeScenarioId: string
   }
+  /** Hours to add to the registered ones so the total matches the printer's own counter. */
+  printerHoursOffset?: number
 }
 
 /* ── Whole data set ───────────────────────────────────────────────── */

@@ -13,6 +13,7 @@ describe('naming of prints in parts', () => {
   it('drops the piece name from the part title', () => {
     expect(partTitle('Gato de Schrödinger · placa negra', 'Gato de Schrödinger')).toBe('Placa negra')
     expect(partTitle('Pokéball 1:1', 'Gato')).toBe('Pokéball 1:1')
+    expect(partTitle('Llavero Ghostface (x4)', 'Llavero Ghostface')).toBe('Llavero Ghostface (x4)')
   })
 
   it('compares model links without profile or query', () => {

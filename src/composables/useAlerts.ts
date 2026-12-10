@@ -1,8 +1,8 @@
-/* In-app alerts, computed every time the app opens or data changes.
-   Phase 1b adds maintenance due dates. */
+/* In-app alerts, computed every time the app opens or data changes. */
 
 import { computed } from 'vue'
-import { lowStockFilaments } from '../domain/calc'
+import { lowStockFilaments, todayIso } from '../domain/calc'
+import { maintenanceStates } from '../domain/maintenance'
 import { daysUntil, formatDate, formatNumber } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
@@ -49,6 +49,28 @@ export function useAlerts() {
           title: `Poco filamento: ${oFilament.name}`,
           text: `${formatNumber(Math.round(oStock.fRemainingG))} g restantes (umbral ${formatNumber(fThresholdG)} g) y sin bobina de recambio.${oStock.bEstimated ? ' Cifra estimada: conviene pesarla.' : ''}`,
           to: '/filamentos',
+        })
+      }
+    }
+
+    if (oData) {
+      for (const oState of maintenanceStates(oData, todayIso())) {
+        if (oState.sLevel !== 'overdue' && oState.sLevel !== 'soon' && oState.sLevel !== 'never') continue
+        const aBits: string[] = []
+        if (oState.sLevel === 'never') aBits.push('Sin ningún registro todavía.')
+        if (oState.iDaysLeft !== undefined && oState.sDueDate) {
+          aBits.push(oState.iDaysLeft < 0 ? `Venció el ${formatDate(oState.sDueDate)}.` : oState.iDaysLeft === 0 ? 'Vence hoy.' : `Vence el ${formatDate(oState.sDueDate)}.`)
+        }
+        if (oState.fHoursLeft !== undefined) {
+          const fLeft = Math.round(oState.fHoursLeft * 10) / 10
+          aBits.push(fLeft <= 0 ? `Pasada por ${formatNumber(-fLeft)} h de impresión.` : `Quedan ${formatNumber(fLeft)} h de impresión.`)
+        }
+        aResult.push({
+          id: `maintenance-${oState.oTask.id}`,
+          level: oState.sLevel === 'overdue' ? 'error' : 'warning',
+          title: `${oState.sLevel === 'overdue' ? 'Mantenimiento vencido' : oState.sLevel === 'never' ? 'Mantenimiento sin registrar' : 'Mantenimiento próximo'}: ${oState.oTask.task}`,
+          text: aBits.join(' '),
+          to: '/mantenimiento',
         })
       }
     }
