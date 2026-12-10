@@ -43,7 +43,7 @@ const submitLogin = async () => {
 
 const submitSetup = async () => {
   sError.value = ''
-  if (sPassword.value.length < 12) return void (sError.value = 'Usa al menos 12 caracteres.')
+  if (sPassword.value.length < 12) return void (sError.value = 'Mínimo 12 caracteres.')
   if (sPassword.value !== sPasswordRepeat.value) return void (sError.value = 'Las contraseñas no coinciden.')
   const sToken = sNewToken.value.trim()
   if (!/^(ghp_|github_pat_)/.test(sToken)) return void (sError.value = 'El token debe empezar por github_pat_ o ghp_.')
@@ -65,7 +65,7 @@ const submitSetup = async () => {
       <v-card-item class="text-center pt-6">
         <v-icon :icon="mdiPrinter3dNozzle" size="40" color="primary" class="mb-2" />
         <v-card-title class="text-h5">Impresiones 3D</v-card-title>
-        <v-card-subtitle>{{ bSetupMode ? 'Configuración inicial' : 'Introduce tu contraseña' }}</v-card-subtitle>
+        <v-card-subtitle>{{ bSetupMode ? 'Configuración inicial' : 'Acceso con contraseña' }}</v-card-subtitle>
       </v-card-item>
 
       <v-card-text v-if="!oAuth.bConfigLoaded" class="text-center py-8">
@@ -94,15 +94,15 @@ const submitSetup = async () => {
       <!-- First-run setup -->
       <v-card-text v-else>
         <p class="text-body-2 mb-4">
-          No hay acceso configurado. Elige una contraseña para la app y pega un token de GitHub con acceso a
+          Acceso sin configurar. Se necesita una contraseña para la app y un token de GitHub con acceso a
           <code>{{ GITHUB_OWNER }}/{{ APP_REPO }}</code> y <code>{{ GITHUB_OWNER }}/{{ DATA_REPO }}</code>
-          (permiso <em>Contents: read and write</em>). El token se guarda cifrado con tu contraseña.
+          (permiso <em>Contents: read and write</em>). El token se guarda cifrado con la contraseña.
         </p>
         <v-form @submit.prevent="submitSetup">
           <v-text-field v-model="sPassword" label="Contraseña de la app (mín. 12)" type="password" autocomplete="new-password" class="mb-3" />
-          <v-text-field v-model="sPasswordRepeat" label="Repite la contraseña" type="password" autocomplete="new-password" class="mb-3" />
+          <v-text-field v-model="sPasswordRepeat" label="Repetir contraseña" type="password" autocomplete="new-password" class="mb-3" />
           <v-text-field v-model="sNewToken" label="Token de GitHub" placeholder="github_pat_…" :prepend-inner-icon="mdiGithub" autocomplete="off" class="mb-3" />
-          <v-text-field v-model="sTokenExpires" label="Caducidad del token (opcional)" type="date" hint="Para avisarte antes de que caduque" persistent-hint />
+          <v-text-field v-model="sTokenExpires" label="Caducidad del token (opcional)" type="date" hint="Permite un recordatorio 30 días antes de que caduque" persistent-hint />
           <v-alert v-if="sError" type="error" variant="tonal" density="compact" class="mt-4">{{ sError }}</v-alert>
           <v-btn type="submit" color="primary" block size="large" class="mt-5" :loading="bBusy">Configurar</v-btn>
         </v-form>

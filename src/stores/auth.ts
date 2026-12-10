@@ -149,7 +149,7 @@ export const useAuthStore = defineStore('auth', () => {
   /** Swaps the GitHub token keeping the password (e.g. when it is about to expire). */
   async function replaceToken(sNewToken: string, sTokenExpires?: string): Promise<void> {
     const sPassword = sessionStorage.getItem(SS_SESSION_PASSWORD)
-    if (!sPassword) throw new Error('La sesión ha caducado. Vuelve a entrar.')
+    if (!sPassword) throw new Error('Sesión caducada. Es necesario volver a entrar.')
     const oNewClient = new GitHubClient(sNewToken)
     await oNewClient.assertWriteAccess(DATA_REF)
     await oNewClient.assertWriteAccess(APP_REF)

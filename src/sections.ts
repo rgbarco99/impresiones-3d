@@ -50,7 +50,7 @@ export const SECTIONS: Section[] = [
     title: 'Proyectos',
     icon: mdiFolderMultiple,
     phase: 2,
-    summary: 'Importa un .3mf y marca las placas impresas; cada placa crea su impresión con los gramos de cada bobina.',
+    summary: 'Importación de .3mf y marcado de placas impresas; cada placa genera su impresión con los gramos de cada bobina.',
     mobileTab: true,
   },
   {
@@ -83,7 +83,7 @@ export const SECTIONS: Section[] = [
     title: 'Galería',
     icon: mdiImageMultiple,
     phase: 4,
-    summary: 'Tus impresiones con fotos y créditos, publicadas sin costes y listas para compartir.',
+    summary: 'Impresiones con fotos y créditos, publicadas sin costes y listas para compartir.',
   },
   {
     path: '/calculadora',

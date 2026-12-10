@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiTimerSand } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
-import { amortizationBase, effectiveAt, eurPerHour, todayIso } from '../domain/calc'
+import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
 import type { Settings } from '../domain/types'
-import { daysUntil, formatDate, formatEur } from '../lib/format'
+import { daysUntil, formatDate, formatEur, formatNumber } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
 
@@ -36,6 +36,8 @@ const fBase = computed(() =>
   oDraft.value && oDataStore.oData ? amortizationBase({ settings: oDraft.value, shopping: oDataStore.oData.shopping }) : 0,
 )
 const fSpares = computed(() => fBase.value - (oDraft.value?.amortization.printerValue ?? 0))
+const fRealHours = computed(() => (oDataStore.oData ? realPrinterHours(oDataStore.oData.prints) : 0))
+const bActualActive = computed(() => oDraft.value?.amortization.activeScenarioId === ACTUAL_SCENARIO_ID)
 
 /* ── Validation ────────────────────────────────────────────────────── */
 const aErrors = computed<string[]>(() => {
@@ -46,12 +48,12 @@ const aErrors = computed<string[]>(() => {
     typeof fValue === 'number' && Number.isFinite(fValue) && (bAllowZero ? fValue >= 0 : fValue > 0)
   const hasDuplicates = (aDates: string[]) => new Set(aDates).size !== aDates.length
 
-  if (oSettings.electricity.length === 0) aResult.push('Añade al menos una tarifa de luz.')
+  if (oSettings.electricity.length === 0) aResult.push('Falta al menos una tarifa de luz.')
   if (oSettings.electricity.some((oRate) => !oRate.from || !isNumber(oRate.eurPerKwh, false)))
     aResult.push('Cada tarifa de luz necesita fecha y un precio mayor que 0.')
   if (hasDuplicates(oSettings.electricity.map((oRate) => oRate.from))) aResult.push('Hay dos tarifas de luz con la misma fecha.')
 
-  if (oSettings.power.length === 0) aResult.push('Añade al menos un perfil de consumo.')
+  if (oSettings.power.length === 0) aResult.push('Falta al menos un perfil de consumo.')
   if (oSettings.power.some((oPower) => !oPower.from || !isNumber(oPower.startupKwh) || !isNumber(oPower.runningKw, false)))
     aResult.push('Cada perfil de consumo necesita fecha, kWh de arranque y kW en régimen.')
   if (hasDuplicates(oSettings.power.map((oPower) => oPower.from))) aResult.push('Hay dos perfiles de consumo con la misma fecha.')
@@ -59,8 +61,9 @@ const aErrors = computed<string[]>(() => {
   if (!isNumber(oSettings.amortization.printerValue, false)) aResult.push('El valor de la impresora debe ser mayor que 0.')
   if (oSettings.amortization.scenarios.some((oScenario) => !oScenario.name || !isNumber(oScenario.lifeHours, false)))
     aResult.push('Cada escenario necesita nombre y horas de vida mayores que 0.')
-  if (!oSettings.amortization.scenarios.some((oScenario) => oScenario.id === oSettings.amortization.activeScenarioId))
-    aResult.push('Elige un escenario de amortización activo.')
+  const sActiveId = oSettings.amortization.activeScenarioId
+  if (sActiveId !== ACTUAL_SCENARIO_ID && !oSettings.amortization.scenarios.some((oScenario) => oScenario.id === sActiveId))
+    aResult.push('Falta el escenario de amortización activo.')
   return aResult
 })
 
@@ -129,7 +132,7 @@ const replaceToken = () => {
 }
 
 const changePassword = () => {
-  if (sNewPassword.value.length < 12) return void (sAccessError.value = 'Usa al menos 12 caracteres.')
+  if (sNewPassword.value.length < 12) return void (sAccessError.value = 'Mínimo 12 caracteres.')
   if (sNewPassword.value !== sNewPasswordRepeat.value) return void (sAccessError.value = 'Las contraseñas no coinciden.')
   void runAccessAction(() => oAuth.changePassword(sOldPassword.value, sNewPassword.value), 'Contraseña cambiada.')
 }
@@ -188,6 +191,27 @@ const changePassword = () => {
             <span v-if="fSpares > 0"> (incluye {{ formatEur(fSpares) }} de recambios)</span>
           </v-col>
         </v-row>
+        <v-row dense align="center" class="mb-1">
+          <v-col cols="2" sm="1">
+            <v-btn
+              :icon="bActualActive ? mdiStar : mdiStarOutline"
+              :color="bActualActive ? 'secondary' : undefined"
+              variant="text"
+              size="small"
+              aria-label="Usar el escenario Actual"
+              @click="oDraft.amortization.activeScenarioId = ACTUAL_SCENARIO_ID"
+            />
+          </v-col>
+          <v-col cols="10" sm="3"><v-text-field model-value="Actual" label="Escenario" variant="filled" readonly /></v-col>
+          <v-col cols="6" sm="2"><v-text-field :model-value="formatNumber(fRealHours)" label="Horas reales" variant="filled" readonly /></v-col>
+          <v-col cols="6" sm="2" class="text-tabular">
+            <div class="text-caption text-medium-emphasis">€/h</div>
+            <div>{{ fRealHours > 0 ? formatEur(eurPerHour(fBase, fRealHours)) : '—' }}</div>
+          </v-col>
+          <v-col cols="12" sm="4" class="text-caption text-medium-emphasis">
+            Horas de todas las impresiones registradas (sin Pendiente ni En curso; las fallidas, hasta el % alcanzado).
+          </v-col>
+        </v-row>
         <v-row v-for="(oScenario, iIndex) in oDraft.amortization.scenarios" :key="oScenario.id" dense align="center" class="mb-1">
           <v-col cols="2" sm="1">
             <v-btn
@@ -223,21 +247,21 @@ const changePassword = () => {
 
     <!-- Access -->
     <v-card border flat class="mb-4">
-      <v-card-item :prepend-icon="mdiLock" title="Acceso" subtitle="Token de GitHub cifrado con tu contraseña" />
+      <v-card-item :prepend-icon="mdiLock" title="Acceso" subtitle="Token de GitHub cifrado con la contraseña de la app" />
       <v-card-text>
         <div class="text-body-2 mb-3">
           <template v-if="oAuth.dTokenExpires">
             El token caduca el <strong>{{ formatDate(oAuth.dTokenExpires) }}</strong>
             <span v-if="iTokenDays !== null"> ({{ iTokenDays >= 0 ? `faltan ${iTokenDays} días` : 'caducado' }})</span>.
           </template>
-          <template v-else>No sé cuándo caduca el token. Indícalo al cambiarlo y te avisaré 30 días antes.</template>
+          <template v-else>Token sin fecha de caducidad, indíquelo para obtener un recordatorio 30 días antes.</template>
         </div>
         <div class="d-flex flex-wrap ga-2">
           <v-btn :prepend-icon="mdiKey" variant="tonal" @click="(bTokenDialog = true), (sAccessError = '')">Cambiar token</v-btn>
           <v-btn :prepend-icon="mdiLock" variant="tonal" @click="(bPasswordDialog = true), (sAccessError = '')">Cambiar contraseña</v-btn>
         </div>
         <v-alert v-if="sAccessDone" type="success" variant="tonal" density="compact" class="mt-3" closable @click:close="sAccessDone = ''">
-          {{ sAccessDone }} Los demás dispositivos lo verán en cuanto se publique (1 minuto aprox.).
+          {{ sAccessDone }} Visible en el resto de dispositivos tras la publicación (1 minuto aprox.).
         </v-alert>
       </v-card-text>
     </v-card>
@@ -246,7 +270,7 @@ const changePassword = () => {
     <v-slide-y-reverse-transition>
       <v-sheet v-if="bDirty" border rounded="lg" elevation="4" class="save-bar pa-3 d-flex align-center flex-wrap ga-2">
         <div class="flex-grow-1 text-body-2" style="min-width: 200px">
-          <div v-if="aErrors.length === 0">Tienes cambios sin guardar.</div>
+          <div v-if="aErrors.length === 0">Cambios sin guardar.</div>
           <div v-for="sError in aErrors" v-else :key="sError" class="text-error">{{ sError }}</div>
         </div>
         <div class="d-flex ga-2 ml-auto">
@@ -256,7 +280,7 @@ const changePassword = () => {
       </v-sheet>
     </v-slide-y-reverse-transition>
 
-    <v-snackbar v-model="bSavedToast" timeout="2500" color="success">Guardado. Se sube a GitHub en segundo plano.</v-snackbar>
+    <v-snackbar v-model="bSavedToast" timeout="2500" color="success">Guardado. Subida a GitHub en segundo plano.</v-snackbar>
 
     <!-- Dialogs -->
     <v-dialog v-model="bTokenDialog" max-width="460">
@@ -280,7 +304,7 @@ const changePassword = () => {
         <v-card-text>
           <v-text-field v-model="sOldPassword" type="password" label="Contraseña actual" autocomplete="current-password" class="mb-3" />
           <v-text-field v-model="sNewPassword" type="password" label="Nueva (mín. 12)" autocomplete="new-password" class="mb-3" />
-          <v-text-field v-model="sNewPasswordRepeat" type="password" label="Repite la nueva" autocomplete="new-password" />
+          <v-text-field v-model="sNewPasswordRepeat" type="password" label="Repetir la nueva" autocomplete="new-password" />
           <v-alert v-if="sAccessError" type="error" variant="tonal" density="compact" class="mt-3">{{ sAccessError }}</v-alert>
         </v-card-text>
         <v-card-actions>

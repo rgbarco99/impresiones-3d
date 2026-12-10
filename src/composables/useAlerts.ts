@@ -33,7 +33,7 @@ export function useAlerts() {
           id: 'token-expiry',
           level: iDays <= 7 ? 'error' : 'warning',
           title: iDays < 0 ? 'El token de GitHub ha caducado' : `El token de GitHub caduca en ${iDays} días`,
-          text: `Fecha: ${formatDate(dExpires)}. Genera uno nuevo y cámbialo en Ajustes → Acceso.`,
+          text: `Fecha: ${formatDate(dExpires)}. Sustitución en Ajustes → Acceso.`,
           to: '/ajustes',
         })
       }
@@ -48,7 +48,7 @@ export function useAlerts() {
         id: 'pending',
         level: 'info',
         title: `${oDataStore.iPending} cambios sin subir`,
-        text: 'Se subirán solos en cuanto haya conexión.',
+        text: 'Se subirán automáticamente al recuperar la conexión.',
       })
     }
 

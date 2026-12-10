@@ -11,7 +11,7 @@ const oSection = computed(() => SECTIONS.find((oCandidate) => oCandidate.name ==
     v-if="oSection"
     :icon="oSection.icon"
     :headline="oSection.title"
-    :title="`Llega en la fase ${oSection.phase}`"
+    :title="`Disponible en la fase ${oSection.phase}`"
     :text="oSection.summary"
   />
 </template>

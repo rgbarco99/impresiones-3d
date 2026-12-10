@@ -2,7 +2,7 @@
 import { mdiBellOutline, mdiCheckCircleOutline } from '@mdi/js'
 import { computed } from 'vue'
 import { useAlerts } from '../composables/useAlerts'
-import { activeScenario, amortizationBase, effectiveAt, eurPerHour } from '../domain/calc'
+import { amortizationBase, effectiveAt, eurPerHour, resolveActiveScenario } from '../domain/calc'
 import { formatEur, formatNumber } from '../lib/format'
 import { CURRENT_PHASE } from '../sections'
 import { useDataStore } from '../stores/data'
@@ -13,11 +13,16 @@ const { aAlerts } = useAlerts()
 const oSummary = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return null
-  const oScenario = activeScenario(oData.settings)
+  const oScenario = resolveActiveScenario(oData)
+  const sScenario = !oScenario
+    ? '—'
+    : oScenario.bActual
+      ? `Actual (${formatNumber(oScenario.lifeHours)} h reales)`
+      : oScenario.name
   return {
     oRate: effectiveAt(oData.settings.electricity),
     oPower: effectiveAt(oData.settings.power),
-    sScenario: oScenario?.name ?? '—',
+    sScenario,
     fEurPerHour: oScenario ? eurPerHour(amortizationBase(oData), oScenario.lifeHours) : 0,
   }
 })
@@ -40,7 +45,7 @@ const aPhases = [
         <v-card-text>
           <div v-if="aAlerts.length === 0" class="d-flex align-center text-medium-emphasis">
             <v-icon :icon="mdiCheckCircleOutline" color="success" class="mr-2" />
-            Todo en orden.
+            Sin avisos.
           </div>
           <v-alert
             v-for="oAlert in aAlerts"
@@ -53,13 +58,13 @@ const aPhases = [
             class="mb-2"
           />
           <div class="text-caption text-medium-emphasis mt-3">
-            Los avisos de mantenimiento y de bobinas con «Notificar» llegan en la fase 1.
+            Avisos de mantenimiento y de bobinas con «Notificar»: disponibles en la fase 1.
           </div>
         </v-card-text>
       </v-card>
 
       <v-card v-if="oSummary" border flat class="mt-4">
-        <v-card-item title="Parámetros vigentes" subtitle="Cargados desde tu repositorio de datos" />
+        <v-card-item title="Parámetros vigentes" subtitle="Repositorio de datos" />
         <v-card-text>
           <v-row dense class="text-tabular">
             <v-col cols="6" sm="3">
@@ -77,7 +82,7 @@ const aPhases = [
             </v-col>
             <v-col cols="6" sm="3">
               <div class="text-caption text-medium-emphasis">Amortización</div>
-              <div class="text-h6">{{ formatEur(oSummary.fEurPerHour) }}</div>
+              <div class="text-h6">{{ oSummary.fEurPerHour > 0 ? formatEur(oSummary.fEurPerHour) : '—' }}</div>
               <div class="text-caption">por hora · {{ oSummary.sScenario }}</div>
             </v-col>
           </v-row>

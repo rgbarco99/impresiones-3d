@@ -74,12 +74,12 @@ export class GitHubClient {
     const oResponse = await this.request(GitHubClient.base(oRef))
     if (oResponse.status === 401) throw new GitHubError('El token no es válido o ha sido revocado.', 401)
     if (oResponse.status === 404) {
-      throw new GitHubError(`No encuentro el repositorio ${oRef.repo} o el token no tiene acceso a él.`, 404)
+      throw new GitHubError(`Repositorio ${oRef.repo} no encontrado o sin acceso con este token.`, 404)
     }
     if (!oResponse.ok) throw await toError(oResponse)
     const oRepo = (await oResponse.json()) as { permissions?: { push?: boolean } }
     if (!oRepo.permissions?.push) {
-      throw new GitHubError(`El token no puede escribir en ${oRef.repo} (necesita Contents: read and write).`, 403)
+      throw new GitHubError(`El token no tiene permiso de escritura en ${oRef.repo} (se necesita Contents: read and write).`, 403)
     }
   }
 
@@ -87,7 +87,7 @@ export class GitHubClient {
   async getHead(oRef: RepoRef): Promise<string> {
     const oResponse = await this.request(`${GitHubClient.base(oRef)}/git/ref/heads/${oRef.branch}`)
     if (oResponse.status === 409) {
-      throw new GitHubError(`El repositorio ${oRef.repo} está vacío. Créalo con un README para que tenga un primer commit.`, 409)
+      throw new GitHubError(`El repositorio ${oRef.repo} está vacío: necesita un primer commit (por ejemplo, un README).`, 409)
     }
     if (!oResponse.ok) throw await toError(oResponse)
     const oRefJson = (await oResponse.json()) as { object: { sha: string } }

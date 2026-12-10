@@ -44,7 +44,7 @@ export const useDataStore = defineStore('data', () => {
     sStatus.value = 'error'
     sError.value = oError instanceof Error ? oError.message : String(oError)
     if (oError instanceof GitHubError && oError.iStatus === 401) {
-      sError.value = 'El token de GitHub no es válido o ha caducado. Cámbialo en Ajustes → Acceso.'
+      sError.value = 'Token de GitHub no válido o caducado. Sustitución en Ajustes → Acceso.'
     }
   }
 

@@ -1,7 +1,13 @@
 /* Derived values. Phase 0 only needs the settings helpers; print and
    spool calculations are added in phase 1. */
 
-import type { DataSet, IsoDate, Settings } from './types'
+import type { AmortScenario, DataSet, IsoDate, Print, PrintStatus } from './types'
+
+/** Built-in scenario: real hours printed so far instead of an estimated lifetime. */
+export const ACTUAL_SCENARIO_ID = 'actual'
+
+/** Statuses that count as machine time (same rule as Notion: no Pending, no In progress). */
+const CLOSED_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada']
 
 export const todayIso = (): IsoDate => new Date().toISOString().slice(0, 10)
 
@@ -24,7 +30,31 @@ export function eurPerHour(fBase: number, iLifeHours: number): number {
   return iLifeHours > 0 ? fBase / iLifeHours : 0
 }
 
-export function activeScenario(oSettings: Settings) {
-  const oAmort = oSettings.amortization
-  return oAmort.scenarios.find((oScenario) => oScenario.id === oAmort.activeScenarioId) ?? oAmort.scenarios[0]
+/** Machine hours of one print; failed or cancelled prints count up to the % they reached. */
+export function effectiveHours(oPrint: Print): number {
+  const fShare = oPrint.status === 'OK' ? 1 : (oPrint.completedPct ?? 100) / 100
+  return (oPrint.minutes / 60) * fShare
+}
+
+/** Hours actually printed, from every closed print registered. */
+export function realPrinterHours(aPrints: Print[]): number {
+  return aPrints
+    .filter((oPrint) => CLOSED_STATUSES.includes(oPrint.status))
+    .reduce((fSum, oPrint) => fSum + effectiveHours(oPrint), 0)
+}
+
+export interface ResolvedScenario extends AmortScenario {
+  bActual: boolean
+}
+
+export function actualScenario(oData: Pick<DataSet, 'prints'>): ResolvedScenario {
+  return { id: ACTUAL_SCENARIO_ID, name: 'Actual', lifeHours: realPrinterHours(oData.prints), bActual: true }
+}
+
+/** Active scenario, including the built-in "Actual" one (life hours = real hours). */
+export function resolveActiveScenario(oData: Pick<DataSet, 'settings' | 'prints'>): ResolvedScenario | undefined {
+  const oAmort = oData.settings.amortization
+  if (oAmort.activeScenarioId === ACTUAL_SCENARIO_ID) return actualScenario(oData)
+  const oScenario = oAmort.scenarios.find((oCandidate) => oCandidate.id === oAmort.activeScenarioId) ?? oAmort.scenarios[0]
+  return oScenario ? { ...oScenario, bActual: false } : undefined
 }
