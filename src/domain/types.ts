@@ -108,6 +108,11 @@ export interface PlateFilament {
   colorHex: string
   grams: number // includes flushing and prime tower
   meters?: number
+  // Split read from the G-code of a sliced file (.gcode.3mf); they add up to grams
+  modelG?: number
+  supportG?: number
+  flushG?: number
+  towerG?: number
 }
 
 /** What the .3mf says about a plate; the part printed from it is a Print with the same plateIndex. */
@@ -116,6 +121,8 @@ export interface Plate {
   name: string
   predictedMinutes?: number
   predictedG?: number
+  modelG?: number // model + support, from the G-code
+  purgeG?: number // flushed + prime tower, from the G-code
   filaments: PlateFilament[]
   objects: string[]
 }

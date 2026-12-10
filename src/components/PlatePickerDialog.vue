@@ -4,7 +4,7 @@
 import { mdiCheckCircle, mdiClose, mdiCubeOutline, mdiFileUploadOutline } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
-import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { analyzePlates, OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { formatNumber } from '../lib/format'
 
 const bOpen = defineModel<boolean>({ required: true })
@@ -73,21 +73,44 @@ const onDrop = (oEvent: DragEvent) => {
   if (oSource) void load(oSource)
 }
 
-const toggle = (oPlate: ThreeMfPlate) => {
-  if (!oFile.value) return
-  if (!oProps.bMultiple) {
-    emit('picked', [oPlate], oFile.value)
-    bOpen.value = false
-    return
+/* Sliced files: the G-code of the chosen plates is read before handing them over */
+const bAnalyzing = ref(false)
+const fAnalyzed = ref(0)
+const sAnalyzing = ref('')
+const bSliced = computed(() => !!oFile.value?.aPlates.some((oPlate) => oPlate.bGcode))
+
+async function hand(aPlates: ThreeMfPlate[]) {
+  const oSource = oFile.value
+  if (!oSource) return
+  if (aPlates.some((oPlate) => oPlate.bGcode && !oPlate.oBreakdown)) {
+    bAnalyzing.value = true
+    fAnalyzed.value = 0
+    try {
+      await analyzePlates(oSource, aPlates, (iDone, iTotal, fShare) => {
+        fAnalyzed.value = ((iDone + fShare) / iTotal) * 100
+        sAnalyzing.value = iTotal === 1 ? 'Leyendo el G-code de la placa' : `Leyendo el G-code: placa ${iDone + 1} de ${iTotal}`
+      })
+    } catch (oError) {
+      // The split is a bonus: the plates still go through with the sliced totals
+      console.warn('G-code analysis failed', oError)
+    } finally {
+      bAnalyzing.value = false
+    }
   }
+  emit('picked', aPlates, oSource)
+  bOpen.value = false
+}
+
+const toggle = (oPlate: ThreeMfPlate) => {
+  if (!oFile.value || bAnalyzing.value) return
+  if (!oProps.bMultiple) return void hand([oPlate])
   aSelected.value = aSelected.value.includes(oPlate.index)
     ? aSelected.value.filter((iIndex) => iIndex !== oPlate.index)
     : [...aSelected.value, oPlate.index]
 }
 const confirm = () => {
   if (!oFile.value) return
-  emit('picked', oFile.value.aPlates.filter((oPlate) => aSelected.value.includes(oPlate.index)), oFile.value)
-  bOpen.value = false
+  void hand(oFile.value.aPlates.filter((oPlate) => aSelected.value.includes(oPlate.index)))
 }
 
 const sDuration = (iMinutes: number) => `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min`
@@ -138,12 +161,17 @@ const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imag
         </div>
 
         <v-progress-linear v-if="bLoading" indeterminate color="primary" class="mt-4" />
+        <div v-if="bAnalyzing" class="mt-4">
+          <div class="text-body-2 mb-1">{{ sAnalyzing }}</div>
+          <v-progress-linear :model-value="fAnalyzed" color="primary" height="6" rounded />
+        </div>
         <v-alert v-if="sError" type="error" variant="tonal" density="compact" class="mt-4">{{ sError }}</v-alert>
 
         <template v-if="oFile && !bLoading">
           <div class="text-body-2 text-medium-emphasis mt-4 mb-3">
             {{ oFile.aPlates.length === 1 ? '1 placa' : `${oFile.aPlates.length} placas` }}.
             {{ bMultiple ? 'Cada placa marcada se añade como parte pendiente, con su imagen y su tiempo previsto.' : 'La placa elegida pasa a ser la imagen.' }}
+            <template v-if="bSliced">Fichero laminado: del G-code se separan modelo, soporte, expulsado y torre.</template>
             <template v-if="oFile.sPrinterModel && oFile.sPrinterModel !== OWN_PRINTER_MODEL">
               Laminado para la {{ printerName(oFile.sPrinterModel) }}: el tiempo previsto puede no coincidir con la X2D.
             </template>
@@ -176,7 +204,7 @@ const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imag
           <span class="text-body-2 text-medium-emphasis">{{ aSelected.length }} seleccionadas</span>
           <v-spacer />
           <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
-          <v-btn color="primary" variant="flat" :disabled="aSelected.length === 0" @click="confirm">
+          <v-btn color="primary" variant="flat" :disabled="aSelected.length === 0" :loading="bAnalyzing" @click="confirm">
             {{ aSelected.length === 1 ? 'Añadir 1 parte' : `Añadir ${aSelected.length} partes` }}
           </v-btn>
         </v-card-actions>

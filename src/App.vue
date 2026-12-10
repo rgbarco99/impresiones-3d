@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import PhotoLightbox from './components/PhotoLightbox.vue'
+import QuickActionsHost from './components/QuickActionsHost.vue'
 import ThumbPreview from './components/ThumbPreview.vue'
 import SyncIndicator from './components/SyncIndicator.vue'
 import { THEME_STORAGE_KEY } from './plugins/vuetify'
@@ -97,6 +98,8 @@ watch(
           <router-view />
         </v-container>
       </v-main>
+
+      <QuickActionsHost />
 
       <v-bottom-navigation v-if="!mdAndUp" grow>
         <v-btn v-for="oTab in aMobileTabs" :key="oTab.path" :to="oTab.path" :exact="oTab.path === '/'">

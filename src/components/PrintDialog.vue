@@ -24,7 +24,7 @@ import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, res
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
-import type { ThreeMfPlate } from '../lib/threemf'
+import { plateSplit, type ThreeMfPlate } from '../lib/threemf'
 import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -226,6 +226,9 @@ const onPlate = (oPlate: ThreeMfPlate) => {
   if (oDraft.value.usage.length === 0 && oPlate.aFilaments.length) {
     oDraft.value.usage = usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? [])
   }
+  // Sliced file: model + support and flushed + tower from its G-code
+  const oSplit = plateSplit(oPlate)
+  if (oSplit && !Number(oDraft.value.modelG) && !Number(oDraft.value.purgeG)) Object.assign(oDraft.value, oSplit)
 }
 </script>
 

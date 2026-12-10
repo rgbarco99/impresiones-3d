@@ -21,7 +21,7 @@ import PrintThumb from '../components/PrintThumb.vue'
 import ProjectDialog from '../components/ProjectDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { isClosed, projectSummary, todayIso } from '../domain/calc'
-import { usageFromSlice } from '../domain/colors'
+import { finishPatch, plateOf, proposedUsage } from '../domain/finish'
 import { PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus, Project } from '../domain/types'
@@ -90,24 +90,13 @@ const openPart = (oPart: Print, oChanges?: Partial<Print>) => {
 
 /* ── Plate actions ──────────────────────────────────────────────────── */
 
-/** Spools for a plate: the ones already set, otherwise the ones proposed by the .3mf. */
-function proposedUsage(oProject: Project, oPart: Print) {
-  if (oPart.usage.length) return oPart.usage
-  const oPlate = oProject.plates?.find((oCandidate) => oCandidate.index === oPart.plateIndex)
-  return oPlate ? usageFromSlice(oPlate.filaments, oDataStore.oData?.filaments ?? []) : []
-}
-
 const start = async (oProject: Project, oPart: Print) => {
-  await oDataStore.upsert('prints', touch({ ...oPart, status: 'En curso', date: todayIso(), usage: proposedUsage(oProject, oPart) }))
+  await oDataStore.upsert('prints', touch({ ...oPart, status: 'En curso', date: todayIso(), usage: proposedUsage(oPart, plateOf(oPart, [oProject]), oDataStore.oData?.filaments ?? []) }))
 }
 
-/** Opens the editor with the result proposed: date of today, spools from the .3mf. */
+/** Opens the editor with the result proposed: date of today, spools and split from the .3mf. */
 const finish = (oProject: Project, oPart: Print, sStatus: PrintStatus) =>
-  openPart(oPart, {
-    status: sStatus,
-    date: oPart.status === 'Pendiente' || oPart.status === 'En curso' ? todayIso() : oPart.date,
-    usage: proposedUsage(oProject, oPart),
-  })
+  openPart(oPart, finishPatch(oPart, [oProject], oDataStore.oData?.filaments ?? [], sStatus, todayIso()))
 
 /** New pending attempt of a failed plate: same plate, picture and spools. */
 const retry = async (oPart: Print) => {

@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import { mdiBellOutline, mdiCheckCircleOutline, mdiScaleBalance } from '@mdi/js'
+import {
+  mdiAlertOctagonOutline,
+  mdiBellOutline,
+  mdiCheck,
+  mdiCheckCircleOutline,
+  mdiCubeOutline,
+  mdiPlus,
+  mdiPrinter3dNozzle,
+  mdiScaleBalance,
+  mdiTrayArrowDown,
+} from '@mdi/js'
 import { computed } from 'vue'
+import { useDisplay } from 'vuetify'
+import PrintThumb from '../components/PrintThumb.vue'
 import { useAlerts } from '../composables/useAlerts'
+import { finishPrint, runQuick } from '../composables/useQuickActions'
 import { amortizationSummary } from '../domain/amortization'
 import { amortizationBase, effectiveAt, eurPerHour, resolveActiveScenario, todayIso } from '../domain/calc'
-import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
+import { formatDate, formatEur, formatNumber, formatRate, formatShortDate } from '../lib/format'
 import { CURRENT_PHASE } from '../sections'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
 const { aAlerts } = useAlerts()
+const { xs } = useDisplay()
 
 const oSummary = computed(() => {
   const oData = oDataStore.oData
@@ -28,14 +42,27 @@ const oSummary = computed(() => {
   }
 })
 
+/* What is on the printer now, and what is waiting in pieces printed by parts */
+const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.status === 'En curso').sort((oLeft, oRight) => oLeft.date.localeCompare(oRight.date)))
+const iPendingParts = computed(() => (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.status === 'Pendiente' && oPrint.projectId).length)
+const projectName = (sId?: string) => (sId ? oDataStore.oData?.projects.find((oProject) => oProject.id === sId)?.name : undefined)
+const sRunningMeta = (oPrint: { date: string; minutes: number; projectId?: string }) => {
+  const iMinutes = Math.round(oPrint.minutes)
+  const aBits = [`desde el ${formatShortDate(oPrint.date)}`]
+  if (iMinutes > 0) aBits.push(`${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min laminadas`)
+  const sProject = projectName(oPrint.projectId)
+  if (sProject) aBits.unshift(`Parte de «${sProject}»`)
+  return aBits.join(', ')
+}
+
 const oAmortization = computed(() => (oDataStore.oData ? amortizationSummary(oDataStore.oData, todayIso()) : null))
 const sYear = (sDate: string | null) => (sDate ? formatDate(sDate) : 'sin ritmo reciente')
 
 const aPhases = [
   { iPhase: 0, sTitle: 'Cimientos', sText: 'Acceso con contraseña, sincronización con GitHub, PWA y Ajustes.' },
   { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Impresiones, filamentos, compras, mantenimiento, amortización, cálculos y migración.' },
-  { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Hecho por adelantado en Proyectos: placas, imágenes y bobinas propuestas. Falta: reimportar tras volver a laminar y el desglose de purga.' },
-  { iPhase: 3, sTitle: 'Estadísticas', sText: 'Todas las métricas y botones rápidos en el móvil.' },
+  { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Placas, imágenes, bobinas propuestas, desglose de purga desde el G-code y reimportación tras volver a laminar.' },
+  { iPhase: 3, sTitle: 'Estadísticas', sText: 'Costes, horas, fallos, consumo, purga, stock y amortización; botones rápidos.' },
   { iPhase: 4, sTitle: 'Galería', sText: 'Publicación sin costes y compartir.' },
   { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta y presupuestos.' },
 ]
@@ -44,6 +71,33 @@ const aPhases = [
 <template>
   <v-row>
     <v-col cols="12" md="7">
+      <v-card border flat class="mb-4">
+        <v-card-item :prepend-icon="mdiPrinter3dNozzle" title="En la impresora" :subtitle="aRunning.length ? undefined : 'Ninguna impresión en curso'" />
+        <v-card-text class="pt-0">
+          <div v-for="oPrint in aRunning" :key="oPrint.id" class="running">
+            <PrintThumb :o-print="oPrint" :i-size="48" b-zoom />
+            <div class="running__body">
+              <div class="font-weight-bold">{{ oPrint.title }}</div>
+              <div class="text-caption text-medium-emphasis text-tabular">{{ sRunningMeta(oPrint) }}</div>
+            </div>
+            <div class="running__actions">
+              <v-btn size="small" variant="tonal" color="success" :prepend-icon="mdiCheck" @click="finishPrint(oPrint, 'OK')">Hecha</v-btn>
+              <v-btn size="small" variant="tonal" color="error" :prepend-icon="mdiAlertOctagonOutline" @click="finishPrint(oPrint, 'Fallida')">Fallida</v-btn>
+            </div>
+          </div>
+          <div v-if="iPendingParts" class="text-body-2 text-medium-emphasis mb-3">
+            {{ iPendingParts === 1 ? '1 placa pendiente' : `${iPendingParts} placas pendientes` }} en
+            <router-link to="/proyectos" class="text-primary">Proyectos</router-link>.
+          </div>
+          <div class="quick">
+            <v-btn variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="runQuick('newPrint')">Nueva impresión</v-btn>
+            <v-btn variant="tonal" :prepend-icon="mdiCubeOutline" @click="runQuick('fromSliced')">{{ xs ? 'Desde .3mf' : 'Desde un .3mf laminado' }}</v-btn>
+            <v-btn variant="tonal" :prepend-icon="mdiScaleBalance" @click="runQuick('weigh')">Pesar bobina</v-btn>
+            <v-btn variant="tonal" :prepend-icon="mdiTrayArrowDown" @click="runQuick('loadSpool')">{{ xs ? 'Cargar AMS' : 'Cargar en el AMS' }}</v-btn>
+          </div>
+        </v-card-text>
+      </v-card>
+
       <v-card border flat>
         <v-card-item :prepend-icon="mdiBellOutline" title="Avisos" />
         <v-card-text>
@@ -156,6 +210,38 @@ const aPhases = [
 </template>
 
 <style scoped>
+.running {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  margin-bottom: 12px;
+}
+.running__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.running__actions {
+  display: flex;
+  gap: 8px;
+}
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 599px) {
+  .running {
+    flex-wrap: wrap;
+  }
+  .running__actions {
+    margin-left: 60px;
+  }
+  .quick .v-btn {
+    flex: 1 1 calc(50% - 4px);
+  }
+}
 .outlook {
   display: flex;
   align-items: center;

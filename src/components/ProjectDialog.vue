@@ -7,6 +7,7 @@ import {
   mdiClose,
   mdiDelete,
   mdiDotsVertical,
+  mdiFileSyncOutline,
   mdiLinkVariantPlus,
   mdiNoteTextOutline,
   mdiOpenInNew,
@@ -22,6 +23,7 @@ import PhotoField from './PhotoField.vue'
 import PlatePickerDialog from './PlatePickerDialog.vue'
 import PrintDialog from './PrintDialog.vue'
 import PrintThumb from './PrintThumb.vue'
+import ReimportDialog from './ReimportDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { projectSummary, todayIso } from '../domain/calc'
 import { PRINT_STATUS_COLOR } from '../domain/options'
@@ -29,7 +31,8 @@ import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
-import { toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { plateSplit, printerName, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { sourceKey } from '../domain/reimport'
 import { usageFromSlice } from '../domain/colors'
 import { useDataStore } from '../stores/data'
 
@@ -53,6 +56,7 @@ watch(bOpen, (bIsOpen) => {
   oDraft.value.colors ??= []
   sError.value = ''
   bConfirm.value = false
+  oSameFile.value = null
 })
 
 /* ── Parts and figures ──────────────────────────────────────────────── */
@@ -149,10 +153,55 @@ const oPickedFile = ref<File | null>(null)
 const bImporting = ref(false)
 const aTakenPlates = computed(() => aParts.value.map((oCandidate) => oCandidate.plateIndex).filter((iIndex): iIndex is number => !!iIndex))
 
+/* ── Same file again: re-import instead of adding the plates twice ──── */
+const bReimport = ref(false)
+const oReimportFile = ref<File | null>(null)
+const oReimportInput = ref<HTMLInputElement | null>(null)
+const oSameFile = ref<{ oProject: Project; oFile: File } | null>(null)
+const bCanReimport = computed(() => !!oDraft.value.id && !!(oDraft.value.plates?.length || oDraft.value.sourceFile))
+const oStoredProject = computed(() => oDataStore.oData?.projects.find((oProject) => oProject.id === oDraft.value.id) ?? null)
+
+const openReimport = (oFile: File | null) => {
+  oReimportFile.value = oFile
+  bReimport.value = true
+}
+const onReimportInput = (oEvent: Event) => {
+  const oFile = (oEvent.target as HTMLInputElement).files?.[0]
+  ;(oEvent.target as HTMLInputElement).value = ''
+  if (oFile) openReimport(oFile)
+}
+/** Switches the editor to the piece imported from the same file and compares. */
+const updateSameFile = () => {
+  const oMatch = oSameFile.value
+  if (!oMatch) return
+  oDraft.value = cloneRecord(oMatch.oProject)
+  oDraft.value.colors ??= []
+  oSameFile.value = null
+  openReimport(oMatch.oFile)
+}
+const addAsNew = () => {
+  const oMatch = oSameFile.value
+  oSameFile.value = null
+  if (!oMatch) return
+  oPickedFile.value = oMatch.oFile
+  bPicker.value = true
+}
+/* The editor reflects what the re-import stored */
+const onReimported = () => {
+  const oStored = oStoredProject.value
+  if (oStored) oDraft.value = { ...oDraft.value, plates: oStored.plates, sourceFile: oStored.sourceFile, slicerVersion: oStored.slicerVersion, slicedForPrinter: oStored.slicedForPrinter, updatedAt: oStored.updatedAt }
+}
+
 const onModelInput = (oEvent: Event) => {
   const oFile = (oEvent.target as HTMLInputElement).files?.[0]
   ;(oEvent.target as HTMLInputElement).value = ''
   if (!oFile) return
+  const sKey = sourceKey(oFile.name)
+  // This piece came from the same file: compare plate by plate
+  if (bCanReimport.value && oDraft.value.plates?.length && sourceKey(oDraft.value.sourceFile) === sKey) return openReimport(oFile)
+  // Another piece came from it: offer to update that one
+  const oOther = (oDataStore.oData?.projects ?? []).find((oProject) => oProject.id !== oDraft.value.id && oProject.plates?.length && sourceKey(oProject.sourceFile) === sKey)
+  if (oOther && !oDraft.value.id) return void (oSameFile.value = { oProject: oOther, oFile })
   oPickedFile.value = oFile
   bPicker.value = true
 }
@@ -160,6 +209,8 @@ const onModelInput = (oEvent: Event) => {
 async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
   if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
   oDraft.value.sourceFile = oFile.sFileName
+  if (oFile.sSlicerVersion) oDraft.value.slicerVersion = oFile.sSlicerVersion
+  if (oFile.sPrinterModel) oDraft.value.slicedForPrinter = printerName(oFile.sPrinterModel)
   // Keep what the .3mf says about each plate: time and grams per filament
   const mPlates = new Map((oDraft.value.plates ?? []).map((oPlate) => [oPlate.index, oPlate]))
   for (const oPlate of aPlates) mPlates.set(oPlate.index, toPlate(oPlate))
@@ -180,6 +231,7 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
           minutes: oPlate.iPredictedMinutes ?? 0,
           // Spools proposed from the sliced colours; stock is only taken once the part starts
           usage: usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? []),
+          ...(plateSplit(oPlate) ?? {}),
           projectId: oProject.id,
           plateIndex: oPlate.index,
           modelUrl: oProject.modelUrl,
@@ -240,6 +292,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
                   <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="addExisting">Añadir ya hechas</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">Partes desde .3mf</v-btn>
+                  <v-btn v-if="bCanReimport" size="small" variant="text" :prepend-icon="mdiFileSyncOutline" @click="oReimportInput?.click()">Actualizar desde .3mf</v-btn>
                   <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="addPart">Añadir parte</v-btn>
                 </div>
                 <v-menu v-else location="bottom end">
@@ -249,11 +302,20 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   <v-list density="compact">
                     <v-list-item :prepend-icon="mdiPlus" title="Parte nueva" @click="addPart" />
                     <v-list-item :prepend-icon="mdiCubeOutline" title="Partes desde .3mf" @click="oModelInput?.click()" />
+                    <v-list-item v-if="bCanReimport" :prepend-icon="mdiFileSyncOutline" title="Actualizar desde .3mf" @click="oReimportInput?.click()" />
                     <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresiones ya hechas" @click="addExisting" />
                   </v-list>
                 </v-menu>
               </div>
               <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
+              <input ref="oReimportInput" type="file" accept=".3mf" hidden @change="onReimportInput" />
+              <v-alert v-if="oSameFile" type="info" variant="tonal" density="compact" class="mt-3">
+                «{{ oSameFile.oProject.name }}» ya se importó de este fichero. Actualizarla compara placa a placa y cambia solo lo pendiente.
+                <div class="d-flex flex-wrap ga-2 mt-2">
+                  <v-btn size="small" color="primary" variant="flat" @click="updateSameFile">Actualizar «{{ oSameFile.oProject.name }}»</v-btn>
+                  <v-btn size="small" variant="text" @click="addAsNew">Crear otra pieza</v-btn>
+                </div>
+              </v-alert>
 
               <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
                 <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
@@ -341,7 +403,9 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 <div v-if="oSummary.fLost > 0" class="cost__line text-error">
                   <span class="flex-grow-1">Perdido en intentos fallidos</span><span>{{ formatEur(oSummary.fLost) }}</span>
                 </div>
-                <div v-if="oDraft.sourceFile" class="text-caption text-medium-emphasis mt-3">Placas de {{ oDraft.sourceFile }}</div>
+                <div v-if="oDraft.sourceFile" class="text-caption text-medium-emphasis mt-3">
+                  Placas de {{ oDraft.sourceFile }}<template v-if="oDraft.slicedForPrinter">, laminado para la {{ oDraft.slicedForPrinter }}</template>
+                </div>
               </div>
             </div>
           </aside>
@@ -366,6 +430,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
     <PrintDialog v-model="bPartDialog" :o-print="oPart" :o-defaults="oPartDefaults" />
     <GroupPrintsDialog v-model="bGroup" :o-project="oGroupTarget" />
     <PlatePickerDialog v-model="bPicker" b-multiple :o-initial-file="oPickedFile" :a-taken-plates="aTakenPlates" @picked="addPlates" />
+    <ReimportDialog v-model="bReimport" :o-project="oStoredProject" :o-initial-file="oReimportFile" @done="onReimported" />
   </v-dialog>
 </template>
 

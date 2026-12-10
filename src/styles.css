@@ -224,3 +224,22 @@ html {
   }
 }
 
+
+/* Chart marks: cost components keep their hues (filament gold, electricity
+   blue, amortization violet) in steps validated for colour-blind separation
+   on each surface; stacked as electricity, filament, amortization so gold
+   sits between the two cool hues. */
+.v-theme--light {
+  --chart-filament: #9a6b12;
+  --chart-electricity: #2f6fc7;
+  --chart-amortization: #7651b8;
+  --chart-grid: #e7e8eb;
+  --chart-axis: #c2c5ca;
+}
+.v-theme--dark {
+  --chart-filament: #c9932e;
+  --chart-electricity: #4f95e8;
+  --chart-amortization: #a98ae0;
+  --chart-grid: #30353d;
+  --chart-axis: #4a505a;
+}

@@ -12,7 +12,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 2
+export const CURRENT_PHASE = 3
 
 export interface Section {
   path: string
@@ -81,7 +81,7 @@ export const SECTIONS: Section[] = [
     title: 'Estadísticas',
     icon: mdiChartBar,
     phase: 3,
-    ready: false,
+    ready: true,
     summary: 'Costes, horas, fallos por causa, purga, consumo por material y color, stock y amortización.',
   },
   {

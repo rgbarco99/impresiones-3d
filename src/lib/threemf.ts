@@ -3,6 +3,7 @@
 
 import { unzip, type UnzipFileInfo } from 'fflate'
 import type { Plate } from '../domain/types'
+import { analyzeGcode, type GcodeBreakdown } from './gcode'
 
 export interface ThreeMfFilament {
   slot: number
@@ -11,6 +12,11 @@ export interface ThreeMfFilament {
   colorHex: string
   grams: number
   meters?: number
+  // From the G-code (sliced files, after analyzePlates)
+  modelG?: number
+  supportG?: number
+  flushG?: number
+  towerG?: number
 }
 
 export interface ThreeMfPlate {
@@ -21,9 +27,12 @@ export interface ThreeMfPlate {
   iPredictedMinutes?: number // only in sliced files
   fWeightG?: number
   aFilaments: ThreeMfFilament[]
+  bGcode: boolean // Metadata/plate_N.gcode is in the file (.gcode.3mf)
+  oBreakdown?: GcodeBreakdown // filled by analyzePlates()
 }
 
 export interface ThreeMfFile {
+  oSource: File
   sFileName: string
   sPrinterModel?: string
   sSlicerVersion?: string
@@ -53,12 +62,16 @@ export const OWN_PRINTER_MODEL = 'N6' // Bambu Lab X2D
 export const printerName = (sModelId: string): string => PRINTER_MODELS[sModelId] ?? sModelId
 
 const WANTED = /^Metadata\/(model_settings\.config|slice_info\.config|plate_\d+\.png)$/
+const GCODE = /^Metadata\/plate_(\d+)\.gcode$/
 
-function unzipMetadata(aBytes: Uint8Array): Promise<Record<string, Uint8Array>> {
+/** Decompresses the entries the filter accepts; aSeen collects every entry name. */
+function unzipSome(aBytes: Uint8Array, fnWanted: (sName: string) => boolean, aSeen?: string[]): Promise<Record<string, Uint8Array>> {
   return new Promise((fnResolve, fnReject) => {
-    unzip(aBytes, { filter: (oFile: UnzipFileInfo) => WANTED.test(oFile.name) }, (oError, mFiles) =>
-      oError ? fnReject(oError) : fnResolve(mFiles),
-    )
+    const filter = (oFile: UnzipFileInfo) => {
+      aSeen?.push(oFile.name)
+      return fnWanted(oFile.name)
+    }
+    unzip(aBytes, { filter }, (oError, mFiles) => (oError ? fnReject(oError) : fnResolve(mFiles)))
   })
 }
 
@@ -76,8 +89,9 @@ function meta(oElement: Element, sKey: string): string | undefined {
 
 export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
   let mFiles: Record<string, Uint8Array>
+  const aNames: string[] = []
   try {
-    mFiles = await unzipMetadata(new Uint8Array(await oFile.arrayBuffer()))
+    mFiles = await unzipSome(new Uint8Array(await oFile.arrayBuffer()), (sName) => WANTED.test(sName), aNames)
   } catch {
     throw new Error('El fichero no es un .3mf válido.')
   }
@@ -86,11 +100,12 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
   const plateAt = (iIndex: number): ThreeMfPlate => {
     let oPlate = mPlates.get(iIndex)
     if (!oPlate) {
-      oPlate = { index: iIndex, name: '', objects: [], aFilaments: [] }
+      oPlate = { index: iIndex, name: '', objects: [], aFilaments: [], bGcode: false }
       mPlates.set(iIndex, oPlate)
     }
     return oPlate
   }
+  const aGcodePlates = aNames.map((sName) => GCODE.exec(sName)?.[1]).filter((sIndex): sIndex is string => !!sIndex).map(Number)
 
   // Plate names and the objects on each plate
   const oSettings = parseXml(mFiles['Metadata/model_settings.config'])
@@ -153,9 +168,49 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
     if (oMatch) plateAt(Number(oMatch[1])).oImage = new Blob([aBytes as BlobPart], { type: 'image/png' })
   }
 
-  const aPlates = [...mPlates.values()].filter((oPlate) => oPlate.oImage || oPlate.objects.length > 0).sort((oLeft, oRight) => oLeft.index - oRight.index)
+  for (const iIndex of aGcodePlates) plateAt(iIndex).bGcode = true
+
+  const aPlates = [...mPlates.values()]
+    .filter((oPlate) => oPlate.oImage || oPlate.objects.length > 0 || oPlate.bGcode)
+    .sort((oLeft, oRight) => oLeft.index - oRight.index)
   if (aPlates.length === 0) throw new Error('El .3mf no contiene placas con imagen. Guardarlo desde Bambu Studio las incluye.')
-  return { sFileName: oFile.name, sPrinterModel, sSlicerVersion, aPlates }
+  return { oSource: oFile, sFileName: oFile.name, sPrinterModel, sSlicerVersion, aPlates }
+}
+
+/**
+ * Reads the G-code of the given plates (sliced files only) and fills
+ * oBreakdown, plus the per-filament groups. One plate is decompressed at a
+ * time so memory stays at the size of the largest G-code.
+ */
+export async function analyzePlates(
+  oFile: ThreeMfFile,
+  aPlates: ThreeMfPlate[],
+  fnProgress?: (iDone: number, iTotal: number, fShare: number) => void,
+): Promise<void> {
+  const aPending = aPlates.filter((oPlate) => oPlate.bGcode && !oPlate.oBreakdown)
+  if (aPending.length === 0) return
+  const aBytes = new Uint8Array(await oFile.oSource.arrayBuffer())
+  for (const [iDone, oPlate] of aPending.entries()) {
+    const sPath = `Metadata/plate_${oPlate.index}.gcode`
+    const aGcode = (await unzipSome(aBytes, (sName) => sName === sPath))[sPath]
+    if (!aGcode) continue
+    oPlate.oBreakdown = await analyzeGcode(aGcode, oPlate.aFilaments, (fShare) => fnProgress?.(iDone, aPending.length, fShare))
+    const mBySlot = new Map(oPlate.oBreakdown.aFilaments.map((oFilament) => [oFilament.slot, oFilament]))
+    for (const oFilament of oPlate.aFilaments) {
+      const oSplit = mBySlot.get(oFilament.slot)
+      if (oSplit) Object.assign(oFilament, { modelG: oSplit.modelG, supportG: oSplit.supportG, flushG: oSplit.flushG, towerG: oSplit.towerG })
+    }
+  }
+}
+
+/** Model + support and flushed + prime tower of an analysed plate, as the print fields take them. */
+export function plateSplit(oPlate: Pick<ThreeMfPlate, 'oBreakdown'>): { modelG: number; purgeG: number } | null {
+  const oBreakdown = oPlate.oBreakdown
+  if (!oBreakdown) return null
+  return {
+    modelG: Math.round((oBreakdown.fModelG + oBreakdown.fSupportG) * 100) / 100,
+    purgeG: Math.round((oBreakdown.fFlushG + oBreakdown.fTowerG) * 100) / 100,
+  }
 }
 
 /** "Placa 3 · Head Upper" */
@@ -168,13 +223,15 @@ export const toPlate = (oPlate: ThreeMfPlate): Plate => ({
   name: oPlate.name,
   ...(oPlate.iPredictedMinutes ? { predictedMinutes: oPlate.iPredictedMinutes } : {}),
   ...(oPlate.fWeightG ? { predictedG: oPlate.fWeightG } : {}),
-  filaments: oPlate.aFilaments.map(({ slot, materialCode, type, colorHex, grams, meters }) => ({
+  ...(plateSplit(oPlate) ?? {}),
+  filaments: oPlate.aFilaments.map(({ slot, materialCode, type, colorHex, grams, meters, modelG, supportG, flushG, towerG }) => ({
     slot,
     type,
     colorHex,
     grams,
     ...(materialCode ? { materialCode } : {}),
     ...(meters ? { meters } : {}),
+    ...(modelG !== undefined ? { modelG, supportG, flushG, towerG } : {}),
   })),
   objects: oPlate.objects,
 })
