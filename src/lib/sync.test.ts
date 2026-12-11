@@ -134,6 +134,58 @@ describe('SyncEngine', () => {
     expect(oReopened.pendingCount).toBe(0)
   })
 
+  it('reads everything again when the cache was saved by an older version of the app', async () => {
+    const oRepo = new FakeRepo()
+    const oCache = new MemoryCache()
+    const oFirst = new SyncEngine(oRepo, oCache)
+    await oFirst.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('f1', 'Negro') })
+    await oFirst.push()
+    // Another device adds a sale; then this cache loses the collections it did not know
+    oRepo.aCommits.push({
+      sha: 'c9',
+      mFiles: { ...oRepo.head.mFiles, [COLLECTION_FILES.sales]: JSON.stringify({ schemaVersion: 1, items: [{ id: 's1' }] }) },
+    })
+    await oFirst.pull()
+    const oOld = structuredClone(oCache.oSnapshot!)
+    delete (oOld.data as Partial<typeof oOld.data>).sales
+    delete (oOld.data as Partial<typeof oOld.data>).orders
+    oCache.oSnapshot = oOld
+
+    const oEngine = new SyncEngine(oRepo, oCache)
+    await oEngine.restore()
+    expect(oEngine.view?.sales).toEqual([]) // no crash before the pull
+    expect(oEngine.view?.orders).toEqual([])
+    const iReads = oRepo.iReads
+    expect(await oEngine.pull()).toBe(true) // same head, read again anyway
+    expect(oRepo.iReads).toBe(iReads + 1)
+    expect(oEngine.view?.sales.map((oSale) => oSale.id)).toEqual(['s1'])
+    expect(oCache.oSnapshot?.data.orders).toEqual([])
+    expect(await oEngine.pull()).toBe(false) // complete now: back to the cheap check
+  })
+
+  it('never pushes over files an older cache did not read', async () => {
+    const oRepo = new FakeRepo()
+    const oCache = new MemoryCache()
+    const oFirst = new SyncEngine(oRepo, oCache)
+    await oFirst.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('f1', 'Negro') })
+    await oFirst.push()
+    oRepo.aCommits.push({
+      sha: 'c9',
+      mFiles: { ...oRepo.head.mFiles, [COLLECTION_FILES.sales]: JSON.stringify({ schemaVersion: 1, items: [{ id: 's1' }] }) },
+    })
+    await oFirst.pull()
+    const oOld = structuredClone(oCache.oSnapshot!)
+    delete (oOld.data as Partial<typeof oOld.data>).sales
+    oCache.oSnapshot = oOld
+
+    const oEngine = new SyncEngine(oRepo, oCache)
+    await oEngine.restore()
+    await oEngine.enqueue({ kind: 'upsert', collection: 'sales', record: { id: 's2' } as never })
+    await oEngine.push()
+    const oFile = JSON.parse(oRepo.head.mFiles[COLLECTION_FILES.sales]) as { items: { id: string }[] }
+    expect(oFile.items.map((oSale) => oSale.id)).toEqual(['s1', 's2'])
+  })
+
   it('applies deletes and updates by id', async () => {
     const oRepo = new FakeRepo()
     const oEngine = new SyncEngine(oRepo, new MemoryCache())

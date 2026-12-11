@@ -11,7 +11,7 @@
            new base, replay the queue again and retry. Nothing is overwritten
            blindly and offline edits simply wait in the queue. */
 
-import { COLLECTION_FILES, parseDataSet, serializeCollection } from '../domain/defaults'
+import { COLLECTION_FILES, defaultSettings, emptyDataSet, parseDataSet, serializeCollection } from '../domain/defaults'
 import { applyOps, describeOps, touchedCollections, type Op } from '../domain/ops'
 import type { CollectionKey, DataSet } from '../domain/types'
 import { ConflictError, type FileWrite } from './github'
@@ -44,6 +44,9 @@ export class SyncEngine {
   private oCache: SyncCache
   private oBase: Snapshot | null = null
   private aQueue: Op[] = []
+  /* The cached base was saved by an older version of the app that did not know
+     every collection: it must be read again even if the head has not moved. */
+  private bIncomplete = false
 
   constructor(oApi: RepoApi, oCache: SyncCache) {
     this.oApi = oApi
@@ -68,7 +71,10 @@ export class SyncEngine {
 
   /** Loads cached base + pending queue so the UI works before (or without) network. */
   async restore(): Promise<void> {
-    this.oBase = await this.oCache.loadSnapshot()
+    const oSnapshot = await this.oCache.loadSnapshot()
+    this.bIncomplete = !!oSnapshot && missingCollections(oSnapshot.data).length > 0
+    // Until the new pull arrives the UI gets empty lists instead of undefined ones
+    this.oBase = oSnapshot && { ...oSnapshot, data: completeDataSet(oSnapshot.data) }
     this.aQueue = await this.oCache.loadQueue()
   }
 
@@ -94,12 +100,13 @@ export class SyncEngine {
 
   private async pullUnlocked(): Promise<boolean> {
     const sHead = await this.oApi.getHead()
-    if (this.oBase && this.oBase.headSha === sHead) return false
+    if (this.oBase && this.oBase.headSha === sHead && !this.bIncomplete) return false
     const aKeys = Object.keys(COLLECTION_FILES) as CollectionKey[]
     const mByPath = await this.oApi.readFiles(sHead, aKeys.map((sKey) => COLLECTION_FILES[sKey]))
     const mByKey: Partial<Record<CollectionKey, string | null>> = {}
     for (const sKey of aKeys) mByKey[sKey] = mByPath[COLLECTION_FILES[sKey]] ?? null
     this.oBase = { headSha: sHead, data: parseDataSet(mByKey), loadedAt: new Date().toISOString() }
+    this.bIncomplete = false
     await this.oCache.saveSnapshot(this.oBase)
     return true
   }
@@ -111,7 +118,8 @@ export class SyncEngine {
 
   private async pushUnlocked(): Promise<string | null> {
     if (this.aQueue.length === 0) return null
-    if (!this.oBase) await this.pullUnlocked()
+    // An incomplete base would write its empty lists over files it never read
+    if (!this.oBase || this.bIncomplete) await this.pullUnlocked()
 
     for (let iAttempt = 1; iAttempt <= MAX_PUSH_ATTEMPTS; iAttempt++) {
       const oBase = this.oBase as Snapshot
@@ -139,4 +147,14 @@ export class SyncEngine {
     }
     return null
   }
+}
+
+/** Collections of the current app that a cached data set does not have. */
+export function missingCollections(oData: Partial<DataSet>): CollectionKey[] {
+  return (Object.keys(COLLECTION_FILES) as CollectionKey[]).filter((sKey) => oData[sKey] === undefined)
+}
+
+/** Fills what an older cached data set lacks with the defaults of today. */
+function completeDataSet(oData: Partial<DataSet>): DataSet {
+  return { ...emptyDataSet(), ...oData, settings: { ...defaultSettings(), ...oData.settings } }
 }
