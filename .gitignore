@@ -25,3 +25,6 @@ dist-ssr
 
 # Order inbox build output (the bundled worker/buzon.js is committed)
 worker/dist
+
+# OCR engine copied from node_modules by scripts/copy-ocr.mjs
+public/ocr

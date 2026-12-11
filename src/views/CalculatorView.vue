@@ -5,14 +5,15 @@
    hands-on time, the printer, a margin and any commission; the breakdown of
    the chosen tier shows where every euro comes from. A result can be saved as
    a quote with its cost frozen. */
-import { mdiAlertOutline, mdiCalendarBlankOutline, mdiContentSaveOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
+import { mdiAlertOutline, mdiCalendarBlankOutline, mdiChevronDown, mdiContentSaveOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import PricingRulesDialog from '../components/PricingRulesDialog.vue'
 import PrintThumb from '../components/PrintThumb.vue'
 import QuoteDialog from '../components/QuoteDialog.vue'
 import { useLookups } from '../composables/useLookups'
+import { usePublish } from '../composables/usePublish'
 import { sell } from '../composables/useQuickActions'
 import { projectSummary, todayIso } from '../domain/calc'
 import { repeatedUnits } from '../domain/finish'
@@ -35,6 +36,7 @@ import {
   type CircleKey,
   type CostBasis,
 } from '../domain/pricing'
+import { QUOTE_SHOP_TEXT, quoteShopState, quotesToPublish, type QuoteShopState } from '../domain/quoteShop'
 import { createRecord } from '../domain/records'
 import type { Print, Quote, QuoteSource } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
@@ -43,7 +45,7 @@ import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
-const { xs, smAndDown } = useDisplay()
+const { xs, smAndDown, mdAndUp } = useDisplay()
 const oRoute = useRoute()
 const sToday = todayIso()
 const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
@@ -398,7 +400,63 @@ const openToastQuote = () => {
 /* Selling a quote opens the sale dialog with it */
 const sellQuote = (oQuote: Quote) => sell({ quoteId: oQuote.id })
 
-/* ── Saved quotes ───────────────────────────────────────────────────── */
+/* ── Two views: the calculator and the saved quotes (?vista=presupuestos) ── */
+const oRouter = useRouter()
+type CalcView = 'calc' | 'quotes'
+const sView = computed<CalcView>({
+  get: () => (oRoute.query.vista === 'presupuestos' ? 'quotes' : 'calc'),
+  set: (sValue) => void oRouter.replace({ query: { ...oRoute.query, vista: sValue === 'quotes' ? 'presupuestos' : undefined } }),
+})
+
+/* The step-by-step breakdown stays folded unless it was left open */
+const BREAKDOWN_KEY = 'calculadora:desglose'
+const readBreakdown = () => {
+  try {
+    return localStorage.getItem(BREAKDOWN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const bBreakdown = ref(readBreakdown())
+watch(bBreakdown, (bOpen) => {
+  try {
+    localStorage.setItem(BREAKDOWN_KEY, bOpen ? '1' : '0')
+  } catch {
+    /* private mode: the choice lasts this visit */
+  }
+})
+
+/* ── Saved quotes and the shop ──────────────────────────────────────── */
+const { bPublishing, mEntryStatus, publishQuotes, withdrawQuote } = usePublish()
+const stateOf = (oQuote: Quote): QuoteShopState => quoteShopState(oQuote, oDataStore.oData?.gallery ?? [], mEntryStatus.value)
+const aToPublish = computed(() => quotesToPublish(aSaved.value.filter((oQuote) => stateOf(oQuote) !== 'published')))
+const sBusyQuote = ref('')
+async function runPublish(sQuoteId: string, fnTask: () => Promise<string>) {
+  sBusyQuote.value = sQuoteId
+  oToastQuote.value = null
+  try {
+    sToast.value = (await fnTask()) || sToast.value
+  } catch (oError) {
+    sToast.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    sBusyQuote.value = ''
+  }
+}
+const publishOne = (oQuote: Quote) => runPublish(oQuote.id, () => publishQuotes([oQuote]))
+const withdrawOne = (oQuote: Quote) => runPublish(oQuote.id, () => withdrawQuote(oQuote))
+const publishAll = () => runPublish('*', () => publishQuotes(aToPublish.value))
+const thumbOfQuote = (oQuote: Quote) => {
+  const oData = oDataStore.oData
+  const oProject = oQuote.projectId ? oData?.projects.find((oCandidate) => oCandidate.id === oQuote.projectId) : undefined
+  const oPrint = !oProject && oQuote.printId ? oData?.prints.find((oCandidate) => oCandidate.id === oQuote.printId) : undefined
+  const aParts = oProject ? (oData?.prints ?? []).filter((oPart) => oPart.projectId === oProject.id) : []
+  return {
+    photo: oProject ? (oProject.photo ?? aParts.find((oPart) => oPart.photo)?.photo) : oPrint?.photo,
+    usage: oProject ? aParts.flatMap((oPart) => oPart.usage) : (oPrint?.usage ?? []),
+    title: oQuote.title,
+  }
+}
+
 const aSaved = computed(() => [...(oDataStore.oData?.quotes ?? [])].sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt)))
 const tierSummary = (oQuote: Quote) =>
   tierPrices(oQuote, oRules.value)
@@ -409,21 +467,33 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
 
 <template>
   <div v-if="oDataStore.oData" @dragover.prevent="bDragging = true" @dragleave.self="bDragging = false" @drop.prevent="onDrop">
-    <div class="d-flex flex-wrap align-center ga-3 mb-4">
-      <v-btn-toggle v-model="sTab" mandatory density="comfortable" variant="outlined" divided color="primary">
-        <v-btn value="print" :prepend-icon="xs ? undefined : mdiPrinter3dNozzleOutline">{{ xs ? 'Impresión' : 'Impresión o pieza' }}</v-btn>
-        <v-btn value="file" :prepend-icon="xs ? undefined : mdiCubeOutline">{{ xs ? '.3mf' : 'Fichero .3mf' }}</v-btn>
-        <v-btn value="manual" :prepend-icon="xs ? undefined : mdiPencilOutline">A mano</v-btn>
-      </v-btn-toggle>
+    <!-- Header: always in view, with the actions of the open view -->
+    <div class="calc-head">
+      <v-tabs v-model="sView" density="comfortable" color="primary" class="calc-head__tabs">
+        <v-tab value="calc">Calcular</v-tab>
+        <v-tab value="quotes">Presupuestos<span class="calc-head__count">{{ aSaved.length }}</span></v-tab>
+      </v-tabs>
       <v-spacer />
-      <div v-if="!xs" class="text-body-2 text-medium-emphasis">Tu hora a {{ formatEur(oRules.laborRate) }}</div>
-      <v-btn variant="text" :prepend-icon="mdiTune" @click="bRules = true">Reglas de precio</v-btn>
+      <template v-if="sView === 'calc'">
+        <div v-if="mdAndUp" class="text-body-2 text-medium-emphasis">Tu hora a {{ formatEur(oRules.laborRate) }}</div>
+        <v-btn v-if="xs" variant="text" :icon="mdiTune" aria-label="Reglas de precio" title="Reglas de precio" @click="bRules = true" />
+        <v-btn v-else variant="text" :prepend-icon="mdiTune" @click="bRules = true">Reglas de precio</v-btn>
+        <v-btn color="primary" variant="flat" :prepend-icon="mdiContentSaveOutline" :loading="bSaving" :disabled="!oBasis" @click="saveDraft">{{ xs ? 'Guardar' : 'Guardar presupuesto' }}</v-btn>
+      </template>
+      <v-btn v-else color="primary" variant="flat" :prepend-icon="mdiStorefrontOutline" :loading="sBusyQuote === '*'" :disabled="!aToPublish.length || bPublishing" @click="publishAll">
+        Publicar todo<template v-if="aToPublish.length">&nbsp;({{ aToPublish.length }})</template>
+      </v-btn>
     </div>
 
-    <v-row>
+    <v-row v-if="sView === 'calc'">
       <!-- What: the piece, the order and your time -->
       <v-col cols="12" lg="5">
         <v-card border flat class="pa-4">
+          <v-btn-toggle v-model="sTab" mandatory density="compact" variant="outlined" divided color="primary" class="source-toggle mb-4">
+            <v-btn value="print" :prepend-icon="xs ? undefined : mdiPrinter3dNozzleOutline">{{ xs ? 'Impresión' : 'Impresión o pieza' }}</v-btn>
+            <v-btn value="file" :prepend-icon="xs ? undefined : mdiCubeOutline">{{ xs ? '.3mf' : 'Fichero .3mf' }}</v-btn>
+            <v-btn value="manual" :prepend-icon="xs ? undefined : mdiPencilOutline">A mano</v-btn>
+          </v-btn-toggle>
           <template v-if="sTab === 'print'">
             <v-autocomplete v-model="sItemId" :items="aItems" label="Impresión correcta o pieza por partes" clearable auto-select-first hide-details>
               <template #item="{ props: oItemProps, item }">
@@ -540,11 +610,10 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
                   min="1"
                   :label="sTab === 'print' ? 'Unidades del pedido' : 'Piezas que salen'"
                   :hint="sTab === 'print' ? 'La preparación se reparte entre ellas' : 'El coste del fichero se reparte entre ellas'"
-                  persistent-hint
                 />
               </v-col>
               <v-col cols="6">
-                <v-text-field v-model.number="fHandMinutes" type="number" min="0" step="1" label="Trabajo extra en esta pieza" suffix="min/ud" hint="Montaje, pegado, lijado, pintura…" persistent-hint />
+                <v-text-field v-model.number="fHandMinutes" type="number" min="0" step="1" label="Trabajo extra en esta pieza" suffix="min/ud" hint="Montaje, pegado, lijado, pintura…" />
               </v-col>
             </v-row>
             <div class="hands mt-3 text-tabular">
@@ -610,16 +679,37 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
                 </template>
               </div>
             </div>
-            <div class="text-caption text-medium-emphasis mt-2">
+            <div class="typed mt-4">
+              <v-text-field
+                :model-value="mTyped[oSelected.oCircle.key] ?? ''"
+                :placeholder="formatNumber(oSelected.fSuggested)"
+                :label="`Precio a mano · ${oSelected.oCircle.publicName}`"
+                suffix="€"
+                inputmode="decimal"
+                density="compact"
+                hide-details
+                class="typed__field"
+                @update:model-value="setTyped(oSelected.oCircle.key, $event)"
+              />
+              <button v-if="mTyped[oSelected.oCircle.key]" type="button" class="link" @click="clearTyped(oSelected.oCircle.key)">Volver a {{ formatEur(oSelected.fSuggested) }}</button>
+              <span v-if="oTypedPrices[oSelected.oCircle.key] !== undefined" class="text-caption" :class="oSelected.fProfit < fRuleProfit ? 'text-warning' : 'text-medium-emphasis'">
+                {{ sSigned(oSelected.fProfit - fRuleProfit) }} de beneficio frente a la regla
+              </span>
+            </div>
+            <div class="text-caption text-medium-emphasis mt-3">
               Beneficio = lo cobrado menos filamento, luz, amortización, fallos esperados, embalaje y comisión. «Tu hora» es ese beneficio entre tu tiempo de manos del pedido.
             </div>
           </v-card>
 
           <!-- Breakdown of the chosen tier -->
-          <v-card border flat class="pa-4 mt-4">
-            <div class="d-flex align-center flex-wrap ga-2">
-              <div class="text-subtitle-1 font-weight-bold">Cómo sale el precio · {{ tierLabel(oSelected.oCircle) }}</div>
-            </div>
+          <v-card border flat class="mt-4">
+            <button type="button" class="fold" :aria-expanded="bBreakdown" aria-controls="calc-breakdown" @click="bBreakdown = !bBreakdown">
+              <span class="text-subtitle-1 font-weight-bold">Cómo sale el precio · {{ tierLabel(oSelected.oCircle) }}</span>
+              <span class="fold__summary text-body-2 text-medium-emphasis text-tabular">Total del pedido {{ formatEur(oSelected.fTotal) }}</span>
+              <v-icon :icon="mdiChevronDown" class="fold__chevron" :class="{ 'fold__chevron--open': bBreakdown }" />
+            </button>
+            <v-expand-transition>
+            <div v-show="bBreakdown" id="calc-breakdown" class="px-4 pb-4">
             <div class="text-body-2 text-medium-emphasis mb-3">
               Precio = (costes repercutidos + tu tiempo + impresora) / (1 − margen − comisión), redondeado hacia arriba.
             </div>
@@ -637,24 +727,6 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
                 <span class="ladder__track" aria-hidden="true"><span class="ladder__bar ladder__bar--total" :style="{ left: 0, width: `${(oSelected.fSuggested / oLadder!.fTop) * 100}%` }" /></span>
                 <span class="ladder__value" role="cell">{{ formatEur(oSelected.fSuggested) }}</span>
               </div>
-            </div>
-
-            <div class="typed mt-3">
-              <v-text-field
-                :model-value="mTyped[oSelected.oCircle.key] ?? ''"
-                :placeholder="formatNumber(oSelected.fSuggested)"
-                label="Precio a mano"
-                suffix="€"
-                inputmode="decimal"
-                density="compact"
-                hide-details
-                class="typed__field"
-                @update:model-value="setTyped(oSelected.oCircle.key, $event)"
-              />
-              <button v-if="mTyped[oSelected.oCircle.key]" type="button" class="link" @click="clearTyped(oSelected.oCircle.key)">Volver a {{ formatEur(oSelected.fSuggested) }}</button>
-              <span v-if="oTypedPrices[oSelected.oCircle.key] !== undefined" class="text-caption" :class="oSelected.fProfit < fRuleProfit ? 'text-warning' : 'text-medium-emphasis'">
-                {{ sSigned(oSelected.fProfit - fRuleProfit) }} de beneficio frente a la regla
-              </span>
             </div>
 
             <!-- Once per order -->
@@ -705,10 +777,8 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
               </v-alert>
             </div>
 
-            <div class="d-flex flex-wrap align-center justify-end ga-3 mt-5">
-              <span class="text-caption text-medium-emphasis">Guarda el coste de hoy, tu tiempo y los precios escritos a mano.</span>
-              <v-btn color="primary" variant="flat" :prepend-icon="mdiContentSaveOutline" :loading="bSaving" @click="saveDraft">Guardar presupuesto</v-btn>
             </div>
+            </v-expand-transition>
           </v-card>
         </template>
         <v-card v-else border flat class="pa-8 text-center text-medium-emphasis">
@@ -717,19 +787,56 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
       </v-col>
     </v-row>
 
-    <!-- Saved quotes -->
-    <div class="d-flex flex-wrap align-center ga-2 mt-8 mb-3">
-      <div class="text-h6">Presupuestos</div>
-    </div>
-    <v-card v-if="aSaved.length" border flat>
-      <div v-for="oQuote in aSaved" :key="oQuote.id" class="saved" role="button" tabindex="0" @click="openQuote(oQuote)" @keydown.enter="openQuote(oQuote)">
-        <div class="saved__main">
-          <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
-          <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }} · {{ tierSummary(oQuote) }}</div>
-        </div>
+    <!-- Saved quotes: published ones stay, with their state -->
+    <template v-else>
+      <div class="quotes-legend text-caption text-medium-emphasis mb-2">
+        <span><span class="qdot bg-success" />Publicado en la tienda</span>
+        <span><span class="qdot qdot--off" />Sin publicar</span>
+        <span>Publicar pone la pieza a la venta con esos precios; una pieza se vende con un solo presupuesto.</span>
       </div>
-    </v-card>
-    <v-card v-else border flat class="pa-6 text-center text-medium-emphasis">Sin presupuestos guardados.</v-card>
+      <v-card v-if="aSaved.length" border flat>
+        <div v-for="oQuote in aSaved" :key="oQuote.id" class="saved" role="button" tabindex="0" @click="openQuote(oQuote)" @keydown.enter="openQuote(oQuote)">
+          <span
+            class="qdot"
+            :class="stateOf(oQuote) === 'published' ? 'bg-success' : 'qdot--off'"
+            role="img"
+            :aria-label="QUOTE_SHOP_TEXT[stateOf(oQuote)]"
+            :title="QUOTE_SHOP_TEXT[stateOf(oQuote)]"
+          />
+          <PrintThumb :o-print="thumbOfQuote(oQuote)" :i-size="44" />
+          <div class="saved__main">
+            <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
+            <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }} · {{ tierSummary(oQuote) }}</div>
+            <div v-if="stateOf(oQuote) === 'changed'" class="text-caption text-medium-emphasis">{{ QUOTE_SHOP_TEXT.changed }}</div>
+          </div>
+          <div class="saved__action" @click.stop @keydown.enter.stop>
+            <v-btn
+              v-if="stateOf(oQuote) === 'published'"
+              size="small"
+              variant="text"
+              :loading="sBusyQuote === oQuote.id"
+              :disabled="bPublishing"
+              @click="withdrawOne(oQuote)"
+            >
+              Retirar
+            </v-btn>
+            <v-btn
+              v-else
+              size="small"
+              variant="tonal"
+              color="primary"
+              :prepend-icon="mdiStorefrontOutline"
+              :loading="sBusyQuote === oQuote.id"
+              :disabled="bPublishing"
+              @click="publishOne(oQuote)"
+            >
+              Publicar
+            </v-btn>
+          </div>
+        </div>
+      </v-card>
+      <v-card v-else border flat class="pa-6 text-center text-medium-emphasis">Sin presupuestos guardados. «Guardar presupuesto» en Calcular los añade aquí.</v-card>
+    </template>
 
     <PricingRulesDialog v-model="bRules" :o-basis="oBasis" :f-hand-minutes="fExtra" :f-failure-rate="oFailures.fRate" :s-title="oPiece?.sTitle" />
     <QuoteDialog v-model="bQuote" :o-quote="oQuoteToEdit" @sell="sellQuote" />
@@ -1075,6 +1182,77 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
 }
 
 /* Saved quotes */
+.calc-head {
+  position: sticky;
+  top: var(--v-layout-top, 56px);
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: -8px 0 16px;
+  padding: 8px 0;
+  background: rgb(var(--v-theme-background));
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.calc-head__count {
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: rgba(var(--v-theme-on-surface), 0.1);
+}
+.source-toggle {
+  width: 100%;
+}
+.source-toggle .v-btn {
+  flex: 1 1 0;
+}
+.fold {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  text-align: left;
+  color: inherit;
+}
+.fold:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+.fold__summary {
+  margin-left: auto;
+}
+.fold__chevron {
+  transition: transform 0.2s;
+}
+.fold__chevron--open {
+  transform: rotate(180deg);
+}
+.quotes-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.qdot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+.qdot--off {
+  background: rgba(var(--v-theme-on-surface), 0.28);
+}
+.saved__action {
+  flex: none;
+}
 .saved {
   display: flex;
   align-items: center;

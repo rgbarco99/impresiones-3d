@@ -49,7 +49,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // The shop (tienda/: encrypted catalogue, photos and its share page) changes
         // without a new build: never precached, and tienda/ is a real page, not the app
-        globIgnores: ['galeria/**', 'tienda/**'],
+        globIgnores: ['galeria/**', 'tienda/**', 'ocr/**'], // OCR files (≈7 MB) load only when a screenshot is read
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/\/galeria\//, /\/tienda\//],
       },

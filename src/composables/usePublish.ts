@@ -5,9 +5,10 @@ import { useLookups } from './useLookups'
 import { todayIso } from '../domain/calc'
 import { galleryStatus, type GalleryStatus } from '../domain/gallery'
 import { failureRate, pricingOf } from '../domain/pricing'
-import { touch } from '../domain/records'
+import { cardForQuote, cardOfQuote } from '../domain/quoteShop'
+import { createRecord, touch } from '../domain/records'
 import { buildCatalogue, shopHash } from '../domain/shopCatalog'
-import type { GalleryEntry } from '../domain/types'
+import type { GalleryEntry, Quote } from '../domain/types'
 import { publishShop } from '../lib/shopPublish'
 import { useDataStore } from '../stores/data'
 
@@ -63,5 +64,23 @@ export function usePublish() {
     }
   }
 
-  return { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish, oCatalogue }
+  /** Puts the pieces of these quotes on sale at their prices and publishes the shop. */
+  async function publishQuotes(aQuotes: Quote[]): Promise<string> {
+    if (!oDataStore.oData || bPublishing.value) return ''
+    for (const oQuote of aQuotes) {
+      const oCard = cardForQuote(oQuote, oDataStore.oData)
+      await oDataStore.upsert('gallery', oCard.id ? touch(oCard as GalleryEntry) : createRecord<GalleryEntry>(oCard))
+    }
+    return publish()
+  }
+
+  /** Takes the piece of a quote out of the shop and publishes it. */
+  async function withdrawQuote(oQuote: Quote): Promise<string> {
+    if (!oDataStore.oData || bPublishing.value) return ''
+    const oCard = cardOfQuote(oQuote, oDataStore.oData.gallery)
+    if (oCard) await oDataStore.upsert('gallery', touch<GalleryEntry>({ ...oCard, published: false }))
+    return publish()
+  }
+
+  return { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish, publishQuotes, withdrawQuote, oCatalogue }
 }

@@ -75,8 +75,8 @@ const aPhases = [
   { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio con tu tiempo, la impresora, margen y comisión por tier; presupuestos.' },
   { iPhase: 6, sTitle: 'Ventas', sText: 'Ventas en segundos desde una impresión o pieza, margen real, encargos y cobros.' },
   { iPhase: 7, sTitle: 'Tienda privada', sText: 'Catálogo cifrado con invitación personal, carrito, códigos de descuento y pedidos a Ventas.' },
-  { iPhase: 8, sTitle: 'Automatización', sText: 'Impresiones que se cierran con un toque al terminar; filamento leído de una captura.' },
-  { iPhase: 9, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
+  { iPhase: 8, sTitle: 'Automatización', sText: 'Impresiones que se cierran con un toque al terminar; tiempo y gramos por bobina leídos de una captura de Bambu Studio o Bambu Handy.' },
+  { iPhase: 9, sTitle: 'Bambu Lab', sText: 'Sincronización automática con la nube de Bambu Lab: cada impresión mandada desde Handy o Bambu Studio entra sola, con su tiempo y gramos. Apuntada.' },
 ]
 </script>
 

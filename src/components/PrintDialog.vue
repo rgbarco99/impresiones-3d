@@ -13,6 +13,7 @@ import {
   mdiPlus,
   mdiRefresh,
   mdiAlbum,
+  mdiTextRecognition,
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -23,6 +24,10 @@ import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
 import { sell } from '../composables/useQuickActions'
 import { itemStock } from '../domain/sales'
+import { spoolsForShot, usageFromShot, type ShotSpool } from '../domain/shotUsage'
+import { formatMinutes } from '../domain/running'
+import { clipboardImage, readShot } from '../lib/ocr'
+import type { SliceShot } from '../lib/sliceShot'
 import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
@@ -67,6 +72,75 @@ watch(bOpen, (bIsOpen) => {
   oDraft.value.colors ??= []
   sError.value = ''
   bConfirmDelete.value = false
+  oShotResult.value = null
+  sShotError.value = ''
+})
+
+/* ── Reading a screenshot of the slice result (Bambu Studio or Bambu Handy) ── */
+const oShotInput = ref<HTMLInputElement | null>(null)
+const bReadingShot = ref(false)
+const oShotResult = ref<{ oShot: SliceShot; aMatches: ShotSpool[] } | null>(null)
+const sShotError = ref('')
+
+/** «Leer captura»: the image in the clipboard, otherwise a file to pick. */
+async function readShotFromClipboard() {
+  sShotError.value = ''
+  const oBlob = await clipboardImage()
+  if (oBlob) return applyShot(oBlob)
+  oShotInput.value?.click()
+}
+const onShotFile = (oEvent: Event) => {
+  const oFile = (oEvent.target as HTMLInputElement).files?.[0]
+  if (oFile) void applyShot(oFile)
+  ;(oEvent.target as HTMLInputElement).value = ''
+}
+
+/** Time, grams and spools from the screenshot go straight into the draft; saving stays a click away. */
+async function applyShot(oBlob: Blob) {
+  bReadingShot.value = true
+  sShotError.value = ''
+  oShotResult.value = null
+  try {
+    const oShot = await readShot(oBlob)
+    if (!oShot) {
+      sShotError.value = 'No se reconoce la captura: debe verse el panel «Resultado del corte» de Bambu Studio o «Detalles de impresión» de Bambu Handy.'
+      return
+    }
+    const aMatches = spoolsForShot(oShot.filaments, oDataStore.oData?.filaments ?? [])
+    const oDraftValue = oDraft.value
+    if (oShot.minutes) oDraftValue.minutes = oShot.minutes
+    if (oShot.kind === 'studio') {
+      oDraftValue.modelG = oShot.modelG
+      oDraftValue.purgeG = oShot.purgeG
+    } else {
+      // Handy gives one figure per filament: no split between model and purge
+      oDraftValue.modelG = Math.round(oShot.filaments.reduce((fSum, oFilament) => fSum + oFilament.grams, 0) * 100) / 100
+      oDraftValue.purgeG = 0
+      if (oShot.startedAt) {
+        oDraftValue.date = oShot.startedAt.slice(0, 10)
+        oDraftValue.startedAt = new Date(oShot.startedAt).toISOString()
+      }
+      if (oShot.status && (oDraftValue.status === 'En curso' || oDraftValue.status === 'Pendiente')) oDraftValue.status = oShot.status
+      if (oShot.title && !oDraftValue.title.trim()) oDraftValue.title = oShot.title
+    }
+    oDraftValue.usage = usageFromShot(aMatches)
+    oDraftValue.usageEstimated = false
+    oShotResult.value = { oShot, aMatches }
+  } catch (oError) {
+    sShotError.value = `No se ha podido leer la captura: ${oError instanceof Error ? oError.message : String(oError)}`
+  } finally {
+    bReadingShot.value = false
+  }
+}
+const sShotSummary = computed(() => {
+  const oShot = oShotResult.value?.oShot
+  if (!oShot) return ''
+  const sTime = oShot.minutes ? formatMinutes(oShot.minutes) : 'sin tiempo'
+  if (oShot.kind === 'studio')
+    return `Bambu Studio: ${sTime}; modelo + soporte ${formatNumber(oShot.modelG ?? 0)} g, expulsado + torre ${formatNumber(oShot.purgeG ?? 0)} g.`
+  const fGrams = oShot.filaments.reduce((fSum, oFilament) => fSum + oFilament.grams, 0)
+  const sWhen = oShot.startedAt ? ` del ${oShot.startedAt.slice(8, 10)}/${oShot.startedAt.slice(5, 7)} a las ${oShot.startedAt.slice(11, 16)}` : ''
+  return `Bambu Handy: impresión${sWhen}, ${sTime}, ${formatNumber(fGrams)} g${oShot.status ? ` (${oShot.status})` : ''}. Handy no separa la purga.`
 })
 
 const bFailed = computed(() => oDraft.value.status === 'Fallida' || oDraft.value.status === 'Cancelada')
@@ -328,7 +402,34 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
             </section>
 
             <section class="form-section">
-              <div class="form-section__title"><v-icon :icon="mdiLayersTripleOutline" size="20" color="primary" />Resultado del corte</div>
+              <div class="form-section__title flex-wrap">
+                <v-icon :icon="mdiLayersTripleOutline" size="20" color="primary" />Resultado del corte
+                <v-btn
+                  class="ms-auto"
+                  size="small"
+                  variant="tonal"
+                  color="primary"
+                  :prepend-icon="mdiTextRecognition"
+                  :loading="bReadingShot"
+                  title="Lee la captura copiada (o pide un archivo): «Resultado del corte» de Bambu Studio o «Detalles de impresión» de Bambu Handy"
+                  @click="readShotFromClipboard"
+                >
+                  Leer captura
+                </v-btn>
+              </div>
+              <input ref="oShotInput" type="file" accept="image/*" hidden @change="onShotFile" />
+              <div v-if="bReadingShot" class="text-caption text-medium-emphasis mb-2">Leyendo la captura. La primera vez se descarga el lector (unos 7 MB).</div>
+              <v-alert v-if="sShotError" type="warning" variant="tonal" density="compact" class="mb-3" closable @click:close="sShotError = ''">{{ sShotError }}</v-alert>
+              <v-alert v-if="oShotResult" type="success" variant="tonal" density="compact" class="mb-3 shot" closable @click:close="oShotResult = null">
+                <div>{{ sShotSummary }}</div>
+                <div v-for="(oMatch, iIndex) in oShotResult.aMatches" :key="iIndex" class="shot__row text-tabular">
+                  <span class="shot__swatch" :style="{ background: oMatch.oShot.colorHex ?? 'transparent' }" />
+                  {{ formatNumber(oMatch.oShot.grams) }} g{{ oMatch.oShot.slot ? ` en ${oMatch.oShot.slot}` : '' }} →
+                  <template v-if="oMatch.oSpool">{{ filamentLabel(oMatch.oSpool) }}{{ oMatch.sBy === 'color' ? ' (por color)' : '' }}</template>
+                  <template v-else>sin bobina: elegirla en «Bobinas usadas»</template>
+                </div>
+                <div v-for="sWarning in oShotResult.oShot.warnings" :key="sWarning" class="text-caption mt-1">{{ sWarning }}</div>
+              </v-alert>
               <v-row dense align="center">
                 <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.modelG" type="number" min="0" step="0.01" label="Modelo + soporte (g)" /></v-col>
                 <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.purgeG" type="number" min="0" step="0.01" label="Expulsado + torre (g)" /></v-col>
@@ -541,5 +642,18 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
 
 .min-w-0 {
   min-width: 0;
+}
+.shot__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.shot__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(var(--v-border-color), 0.4);
+  flex: none;
 }
 </style>
