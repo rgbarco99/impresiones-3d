@@ -16,9 +16,11 @@ import { useDisplay } from 'vuetify'
 import PrintThumb from '../components/PrintThumb.vue'
 import { useAlerts } from '../composables/useAlerts'
 import { finishPrint, runQuick, sell } from '../composables/useQuickActions'
+import { useRunning } from '../composables/useRunning'
+import { formatMinutes, formatWhen, type RunningState } from '../domain/running'
 import { amortizationSummary } from '../domain/amortization'
 import { amortizationBase, effectiveAt, eurPerHour, resolveActiveScenario, todayIso } from '../domain/calc'
-import { formatDate, formatEur, formatNumber, formatRate, formatShortDate } from '../lib/format'
+import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { CURRENT_PHASE } from '../sections'
 import { useDataStore } from '../stores/data'
 
@@ -44,17 +46,22 @@ const oSummary = computed(() => {
 })
 
 /* What is on the printer now, and what is waiting in pieces printed by parts */
-const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.status === 'En curso').sort((oLeft, oRight) => oLeft.date.localeCompare(oRight.date)))
+const { dNow, aRunning, closeDone } = useRunning()
 const iPendingParts = computed(() => (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.status === 'Pendiente' && oPrint.projectId).length)
 const projectName = (sId?: string) => (sId ? oDataStore.oData?.projects.find((oProject) => oProject.id === sId)?.name : undefined)
-const sRunningMeta = (oPrint: { date: string; minutes: number; projectId?: string }) => {
-  const iMinutes = Math.round(oPrint.minutes)
-  const aBits = [`desde el ${formatShortDate(oPrint.date)}`]
-  if (iMinutes > 0) aBits.push(`${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min laminadas`)
+const sRunningMeta = (oPrint: { minutes: number; projectId?: string }, oState: RunningState) => {
+  const aBits = [`Empezó ${formatWhen(oState.dStart, dNow.value)}`]
+  if (oPrint.minutes > 0) aBits.push(`${formatMinutes(oPrint.minutes)} laminadas`)
   const sProject = projectName(oPrint.projectId)
   if (sProject) aBits.unshift(`Parte de «${sProject}»`)
   return aBits.join(', ')
 }
+const sRunningEnd = (oState: RunningState) =>
+  !oState.dEnd
+    ? ''
+    : oState.bOverdue
+      ? `Debería haber terminado ${formatWhen(oState.dEnd, dNow.value)}. ¿Salió bien?`
+      : `Quedan ${formatMinutes(oState.iLeftMinutes ?? 0)}; termina ${formatWhen(oState.dEnd, dNow.value)}.`
 
 const oAmortization = computed(() => (oDataStore.oData ? amortizationSummary(oDataStore.oData, todayIso()) : null))
 const sYear = (sDate: string | null) => (sDate ? formatDate(sDate) : 'sin ritmo reciente')
@@ -68,7 +75,7 @@ const aPhases = [
   { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio con tu tiempo, la impresora, margen y comisión por tier; presupuestos.' },
   { iPhase: 6, sTitle: 'Ventas', sText: 'Ventas en segundos desde una impresión o pieza, margen real, encargos y cobros.' },
   { iPhase: 7, sTitle: 'Tienda privada', sText: 'Catálogo cifrado con invitación personal, carrito, códigos de descuento y pedidos a Ventas.' },
-  { iPhase: 8, sTitle: 'Automatización', sText: 'Menos pasos y más datos propuestos solos. Por plantear.' },
+  { iPhase: 8, sTitle: 'Automatización', sText: 'Impresiones que se cierran con un toque al terminar; filamento leído de una captura.' },
   { iPhase: 9, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
 ]
 </script>
@@ -79,14 +86,28 @@ const aPhases = [
       <v-card border flat class="mb-4">
         <v-card-item :prepend-icon="mdiPrinter3dNozzle" title="En la impresora" :subtitle="aRunning.length ? undefined : 'Ninguna impresión en curso'" />
         <v-card-text class="pt-0">
-          <div v-for="oPrint in aRunning" :key="oPrint.id" class="running">
+          <div v-for="{ oPrint, oState } in aRunning" :key="oPrint.id" class="running" :class="{ 'running--due': oState.bOverdue }">
             <PrintThumb :o-print="oPrint" :i-size="48" b-zoom />
             <div class="running__body">
               <div class="font-weight-bold">{{ oPrint.title }}</div>
-              <div class="text-caption text-medium-emphasis text-tabular">{{ sRunningMeta(oPrint) }}</div>
+              <div class="text-caption text-medium-emphasis text-tabular">{{ sRunningMeta(oPrint, oState) }}</div>
+              <template v-if="oState.dEnd">
+                <v-progress-linear
+                  v-if="!oState.bOverdue"
+                  :model-value="(oState.fProgress ?? 0) * 100"
+                  color="info"
+                  bg-color="pending"
+                  bg-opacity="0.25"
+                  height="4"
+                  rounded
+                  class="running__progress mt-2"
+                  :aria-label="`Progreso estimado de ${oPrint.title}`"
+                />
+                <div class="text-caption text-tabular mt-1" :class="oState.bOverdue ? 'text-success font-weight-medium' : 'text-medium-emphasis'">{{ sRunningEnd(oState) }}</div>
+              </template>
             </div>
             <div class="running__actions">
-              <v-btn size="small" variant="tonal" color="success" :prepend-icon="mdiCheck" @click="finishPrint(oPrint, 'OK')">Hecha</v-btn>
+              <v-btn size="small" variant="tonal" color="success" :prepend-icon="mdiCheck" @click="closeDone(oPrint)">Hecha</v-btn>
               <v-btn size="small" variant="tonal" color="error" :prepend-icon="mdiAlertOctagonOutline" @click="finishPrint(oPrint, 'Fallida')">Fallida</v-btn>
             </div>
           </div>
@@ -227,6 +248,14 @@ const aPhases = [
 .running__body {
   flex: 1 1 auto;
   min-width: 0;
+}
+.running__progress {
+  max-width: 320px;
+}
+.running--due {
+  border-left: 3px solid rgb(var(--v-theme-success));
+  border-radius: 0;
+  padding-left: 10px;
 }
 .running__actions {
   display: flex;

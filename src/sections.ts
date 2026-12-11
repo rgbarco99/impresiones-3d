@@ -13,7 +13,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 7
+export const CURRENT_PHASE = 8
 
 export interface Section {
   path: string

@@ -4,7 +4,8 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { Op } from '../domain/ops'
-import type { DataSet, ListCollectionKey, RecordOf, Settings } from '../domain/types'
+import { stampStart } from '../domain/running'
+import type { DataSet, ListCollectionKey, Print, RecordOf, Settings } from '../domain/types'
 import { createIndexedDbCache } from '../lib/cache'
 import { GitHubError } from '../lib/github'
 import { takeUnsentPhoto } from '../lib/photos'
@@ -117,8 +118,13 @@ export const useDataStore = defineStore('data', () => {
     iPushTimer = setTimeout(() => void flush(), PUSH_DELAY_MS)
   }
 
-  /** Saves a record; images it points to (photo, photos[]) that are not uploaded yet go in the same commit. */
-  async function upsert<K extends ListCollectionKey>(sCollection: K, oRecord: RecordOf<K>): Promise<void> {
+  /** Saves a record (bRestore: put back an earlier version as it was); images it points to (photo, photos[]) that are not uploaded yet go in the same commit. */
+  async function upsert<K extends ListCollectionKey>(sCollection: K, oRecord: RecordOf<K>, oOptions: { bRestore?: boolean } = {}): Promise<void> {
+    // A print that goes to the printer gets its start time here, whatever screen saved it
+    if (sCollection === 'prints' && !oOptions.bRestore) {
+      const oPrevious = oData.value?.prints.find((oCandidate) => oCandidate.id === oRecord.id)
+      oRecord = stampStart(oPrevious, oRecord as Print, new Date().toISOString()) as RecordOf<K>
+    }
     const oWithPhotos = oRecord as { photo?: string; photos?: string[] }
     for (const sPhoto of [oWithPhotos.photo, ...(oWithPhotos.photos ?? [])]) {
       const sBase64 = takeUnsentPhoto(sPhoto)

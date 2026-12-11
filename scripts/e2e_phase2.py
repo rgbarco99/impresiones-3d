@@ -90,8 +90,9 @@ with sync_playwright() as p:
     page.locator('.running').filter(has_text='Ojos').wait_for()
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/73-inicio-en-impresora.png')
+    # Spools and grams known: «Hecha» closes in one tap (e2e_running.py covers undo and review)
     page.locator('.running').filter(has_text='Ojos').get_by_role('button', name='Hecha').click()
-    dialog(page).get_by_role('button', name='Guardar').click()
+    page.locator('.v-snackbar').filter(has_text='cerrada como correcta').wait_for()
     page.wait_for_timeout(2000)
     eyes = [x for x in data('prints') if x['id'] == eyes['id']][0]
     assert eyes['status'] == 'OK' and 'rates' in eyes, eyes

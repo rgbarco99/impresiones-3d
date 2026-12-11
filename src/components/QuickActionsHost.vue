@@ -11,6 +11,7 @@ import PrintDialog from './PrintDialog.vue'
 import SaleDialog from './SaleDialog.vue'
 import WeighDialog from './WeighDialog.vue'
 import { finishPrint, oQuick, runQuick, sell } from '../composables/useQuickActions'
+import { oClosedNotice, useRunning } from '../composables/useRunning'
 import { todayIso } from '../domain/calc'
 import { usageFromSlice } from '../domain/colors'
 import { finishPatch, repeatedUnits } from '../domain/finish'
@@ -90,7 +91,18 @@ async function onPlate(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
 
 /* Floating button: phones only; Inicio already shows the same actions */
 const bFab = computed(() => smAndDown.value && oRoute.name !== 'login' && oRoute.name !== 'home' && !!oDataStore.oData)
-const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oCandidate) => oCandidate.status === 'En curso'))
+const { aRunning, closeDone, undoClose } = useRunning()
+
+/** Opens the print closed in one tap, as saved, to review it. */
+const reviewClosed = () => {
+  const oClosed = oDataStore.oData?.prints.find((oCandidate) => oCandidate.id === oClosedNotice.sPrintId)
+  oClosedNotice.bShow = false
+  if (!oClosed) return
+  oPrint.value = oClosed
+  oDefaults.value = {}
+  oPatch.value = undefined
+  bPrint.value = true
+}
 </script>
 
 <template>
@@ -100,6 +112,13 @@ const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oCandid
   <LoadSpoolDialog v-model="bLoad" />
   <SaleDialog v-model="bSale" :o-sale="oQuick.oSale" :o-from="oQuick.oSellFrom" :i-request="oQuick.iRequest" />
   <v-snackbar v-model="bError" color="error" :timeout="5000">{{ sError }}</v-snackbar>
+  <v-snackbar v-model="oClosedNotice.bShow" :timeout="10000" color="surface-variant" multi-line>
+    {{ oClosedNotice.sText }}
+    <template #actions>
+      <v-btn variant="text" @click="reviewClosed">Revisar</v-btn>
+      <v-btn variant="text" color="primary" @click="undoClose">Deshacer</v-btn>
+    </template>
+  </v-snackbar>
 
   <v-menu v-if="bFab" location="top end" offset="8" :close-on-content-click="true">
     <template #activator="{ props: oMenuProps }">
@@ -108,9 +127,15 @@ const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oCandid
     <v-list density="comfortable" min-width="280" class="py-1">
       <template v-if="aRunning.length">
         <v-list-subheader>En la impresora</v-list-subheader>
-        <v-list-item v-for="oRunning in aRunning" :key="oRunning.id" :title="oRunning.title" :prepend-icon="mdiPrinter3dNozzle">
+        <v-list-item
+          v-for="{ oPrint: oRunning, oState } in aRunning"
+          :key="oRunning.id"
+          :title="oRunning.title"
+          :subtitle="oState.bOverdue ? 'Debería haber terminado' : undefined"
+          :prepend-icon="mdiPrinter3dNozzle"
+        >
           <template #append>
-            <v-btn :icon="mdiCheck" size="small" variant="tonal" color="success" class="mr-1" :aria-label="`Hecha: ${oRunning.title}`" @click="finishPrint(oRunning, 'OK')" />
+            <v-btn :icon="mdiCheck" size="small" variant="tonal" color="success" class="mr-1" :aria-label="`Hecha: ${oRunning.title}`" @click="closeDone(oRunning)" />
             <v-btn :icon="mdiAlertOctagonOutline" size="small" variant="tonal" color="error" :aria-label="`Fallida: ${oRunning.title}`" @click="finishPrint(oRunning, 'Fallida')" />
           </template>
         </v-list-item>

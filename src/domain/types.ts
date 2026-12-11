@@ -86,6 +86,7 @@ export interface Print extends BaseRecord {
   status: PrintStatus
   units: number
   minutes: number // total slicer time
+  startedAt?: string // ISO timestamp of when it went to the printer (status En curso)
   completedPct?: number // for failed/cancelled prints
   modelG?: number // model + support
   purgeG?: number // flushed + prime tower
