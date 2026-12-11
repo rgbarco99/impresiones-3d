@@ -16,6 +16,7 @@ const ShoppingView = () => import('./views/ShoppingView.vue')
 const MaintenanceView = () => import('./views/MaintenanceView.vue')
 const StatsView = () => import('./views/StatsView.vue')
 const GalleryView = () => import('./views/GalleryView.vue')
+const CalculatorView = () => import('./views/CalculatorView.vue')
 const PublicGalleryView = () => import('./views/PublicGalleryView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
@@ -28,6 +29,7 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
   maintenance: MaintenanceView,
   stats: StatsView,
   gallery: GalleryView,
+  calculator: CalculatorView,
 }
 
 const aRoutes: RouteRecordRaw[] = [

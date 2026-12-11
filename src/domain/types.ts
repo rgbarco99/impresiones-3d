@@ -1,3 +1,4 @@
+import type { CircleKey, CostBasis, PricingSettings } from './pricing'
 /* Relational data model. Relations are stored as ids; anything derivable
    (remaining grams, costs, printer hours...) is computed, never stored.
    Persisted field names are plain English (no Hungarian prefixes) so the
@@ -243,9 +244,38 @@ export interface Settings {
   }
   /** Hours to add to the registered ones so the total matches the printer's own counter. */
   printerHoursOffset?: number
+  /** Sale price rules per customer circle (Calculadora); defaults in domain/pricing.ts. */
+  pricing?: PricingSettings
 }
 
 /* ── Whole data set ───────────────────────────────────────────────── */
+
+/* ── Quotes (Calculadora) ─────────────────────────────────────────── */
+
+export type QuoteSource = 'print' | 'project' | 'file' | 'manual'
+export type QuoteStatus = 'Pendiente' | 'Aceptado' | 'Rechazado'
+
+/** Saved quote: the cost basis is frozen when it is made, so later prices or rates do not change it. */
+export interface Quote extends BaseRecord {
+  title: string
+  date: IsoDate
+  source: QuoteSource
+  printId?: string
+  projectId?: string
+  sourceFile?: string
+  plates?: { index: number; name: string; minutes: number; grams: number }[] // plates used from the file
+  manual?: { grams: number; pricePerKg: number; minutes: number; plates: number }
+  units: number
+  finishingHours: number // per unit
+  basis: CostBasis
+  failureRate: number
+  circle: CircleKey
+  suggestedPrice: number // per unit, from the circle rule when saved
+  price: number // per unit, as offered
+  customer?: string // free text until Ventas has customers
+  status: QuoteStatus
+  notes?: string
+}
 
 export interface DataSet {
   settings: Settings
@@ -256,6 +286,7 @@ export interface DataSet {
   maintenance: MaintenanceTask[]
   shopping: ShoppingItem[]
   gallery: GalleryEntry[]
+  quotes: Quote[]
 }
 
 export type CollectionKey = keyof DataSet

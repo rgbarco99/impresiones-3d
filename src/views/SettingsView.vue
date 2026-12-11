@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiTimerSand } from '@mdi/js'
+import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
 import type { Settings } from '../domain/types'
 import { daysUntil, formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
+import PricingRulesDialog from '../components/PricingRulesDialog.vue'
+import { pricingOf } from '../domain/pricing'
 
 const oAuth = useAuthStore()
 const oDataStore = useDataStore()
@@ -136,6 +138,10 @@ const changePassword = () => {
   if (sNewPassword.value !== sNewPasswordRepeat.value) return void (sAccessError.value = 'Las contraseñas no coinciden.')
   void runAccessAction(() => oAuth.changePassword(sOldPassword.value, sNewPassword.value), 'Contraseña cambiada.')
 }
+
+/* Sale price rules (Calculadora, Ventas) */
+const bPricing = ref(false)
+const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 </script>
 
 <template>
@@ -246,6 +252,20 @@ const changePassword = () => {
     </v-card>
 
     <!-- Access -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada círculo de cliente; lo usan la Calculadora y, más adelante, Ventas" />
+      <v-card-text>
+        <div v-for="oCircle in oPricing.circles" :key="oCircle.key" class="d-flex ga-3 py-1 text-body-2">
+          <span class="font-weight-medium" style="min-width: 150px">{{ oCircle.name }}</span>
+          <span class="text-medium-emphasis">
+            {{ ['Filamento', oCircle.electricity && 'luz', oCircle.amortization && 'amortización', oCircle.failures && 'fallos', oCircle.finishing && 'acabado', oCircle.packaging && 'embalaje'].filter(Boolean).join(', ') }}<template v-if="oCircle.marginPct">; margen {{ oCircle.marginPct }} %</template><template v-if="oCircle.commissionPct">; comisión {{ oCircle.commissionPct }} %</template><template v-if="oCircle.minPrice">; mínimo {{ oCircle.minPrice }} €</template>
+          </span>
+        </div>
+        <v-btn class="mt-3" variant="tonal" color="primary" @click="bPricing = true">Editar reglas de precio</v-btn>
+      </v-card-text>
+    </v-card>
+    <PricingRulesDialog v-model="bPricing" />
+
     <v-card border flat class="mb-4">
       <v-card-item :prepend-icon="mdiLock" title="Acceso" subtitle="Token de GitHub cifrado con la contraseña de la app" />
       <v-card-text>

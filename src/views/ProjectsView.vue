@@ -9,6 +9,7 @@ import {
   mdiLinkVariantPlus,
   mdiMagnify,
   mdiPencilOutline,
+  mdiCalculatorVariantOutline,
   mdiPlay,
   mdiPuzzleOutline,
   mdiReplay,
@@ -158,6 +159,14 @@ const sLostOf = (aParts: Print[]) =>
           <div class="text-caption text-medium-emphasis">{{ formatEur(oSummary.fPerUnit) }} por pieza<template v-if="oProject.units > 1"> ({{ oProject.units }})</template></div>
           <div v-if="sLostOf(oSummary.aParts) > 0" class="text-caption text-error">{{ formatEur(sLostOf(oSummary.aParts)) }} en fallos</div>
         </div>
+        <v-btn
+          v-if="oSummary.iDone > 0"
+          :icon="mdiCalculatorVariantOutline"
+          variant="text"
+          aria-label="Calcular precio de venta"
+          title="Calcular precio de venta"
+          @click="$router.push({ path: '/calculadora', query: { impresion: oProject.id } })"
+        />
         <v-btn :icon="mdiPencilOutline" variant="text" aria-label="Editar pieza" title="Editar pieza" @click="openProject(oProject)" />
       </div>
 

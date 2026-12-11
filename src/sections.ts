@@ -13,7 +13,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 4
+export const CURRENT_PHASE = 5
 
 export interface Section {
   path: string
@@ -100,7 +100,7 @@ export const SECTIONS: Section[] = [
     title: 'Calculadora',
     icon: mdiCalculator,
     phase: 5,
-    ready: false,
+    ready: true,
     summary: 'Precio de venta a partir del coste real, fallos, acabado, embalaje, margen y comisión.',
   },
   {

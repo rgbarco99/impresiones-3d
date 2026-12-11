@@ -14,6 +14,7 @@ import {
   mdiAlbum,
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import ColorSwatch from './ColorSwatch.vue'
 import ColorTagsField from './ColorTagsField.vue'
@@ -221,6 +222,13 @@ const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => 
 
 /** A plate picked from a .3mf: its image is already set; fill what is still empty. */
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
+
+const oRouter = useRouter()
+const goToPrice = () => {
+  const sId = oDraft.value.id
+  bOpen.value = false
+  if (sId) void oRouter.push({ path: '/calculadora', query: { impresion: sId } })
+}
 
 const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
   // Author and licence of the model, when the file has them
@@ -432,7 +440,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Horas de máquina</span><span>{{ formatNumber(Math.round(oCosts.fHours * 100) / 100) }} h</span></div>
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Filamento gastado</span><span>{{ formatNumber(Math.round(oCosts.fGrams * 100) / 100) }} g</span></div>
 
-                <v-btn size="small" variant="text" class="mt-2 px-0" @click="bCompare = !bCompare">
+                <v-btn v-if="oDraft.id && oDraft.status === 'OK' && !oDraft.projectId" size="small" variant="text" class="mt-2 px-0 d-block" @click="goToPrice">Calcular precio de venta</v-btn>
+                <v-btn size="small" variant="text" class="mt-1 px-0" @click="bCompare = !bCompare">
                   {{ bCompare ? 'Ocultar escenarios' : 'Comparar escenarios de amortización' }}
                 </v-btn>
                 <div v-if="bCompare" class="mt-1">
