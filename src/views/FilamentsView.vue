@@ -11,12 +11,13 @@ import { FILAMENT_STATUS_COLOR } from '../domain/options'
 import type { AmsSlot, Filament, FilamentStatus } from '../domain/types'
 import { formatEur, formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const { mStock } = useLookups()
 const { xs } = useDisplay()
 
-const sSearch = ref('')
+const sSearch = useSearchText()
 const bShowExhausted = ref(false)
 
 const aFilaments = computed(() => oDataStore.oData?.filaments ?? [])
@@ -50,7 +51,7 @@ const GROUPS: { sStatus: FilamentStatus; sTitle: string }[] = [
 ]
 
 const aGroups = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   return GROUPS.filter((oGroup) => bShowExhausted.value || oGroup.sStatus !== 'Agotado')
     .map((oGroup) => {
       const aRows = aFilaments.value

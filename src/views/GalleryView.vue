@@ -14,6 +14,7 @@ import { formatEur } from '../lib/format'
 import type { GalleryEntry } from '../domain/types'
 import { usePublish } from '../composables/usePublish'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const { mFilaments } = useLookups()
@@ -24,7 +25,7 @@ const { xs } = useDisplay()
 
 type Filter = 'all' | 'published' | 'draft'
 const sFilter = ref<Filter>('all')
-const sSearch = ref('')
+const sSearch = useSearchText()
 
 const aCards = computed(() => {
   const oData = oDataStore.oData
@@ -43,7 +44,7 @@ const aCards = computed(() => {
     .sort((oLeft, oRight) => oRight.oEntry.updatedAt.localeCompare(oLeft.oEntry.updatedAt))
 })
 const aVisible = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   return aCards.value.filter(({ oEntry, sStatus }) => {
     if (sQuery && !`${oEntry.title} ${oEntry.description ?? ''} ${oEntry.designer ?? ''}`.toLocaleLowerCase('es').includes(sQuery)) return false
     if (sFilter.value === 'published') return sStatus === 'published' || sStatus === 'changed'

@@ -13,6 +13,7 @@ import { PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import type { GalleryEntry, Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
@@ -31,7 +32,7 @@ const mGallery = computed(() => {
 })
 const openGallery = (oEntry: GalleryEntry) => void oRouter.push({ path: '/galeria', query: { ficha: oEntry.id } })
 
-const sSearch = ref('')
+const sSearch = useSearchText()
 const aStatusFilter = ref<PrintStatus[]>([...PRINT_STATUSES])
 const sMonth = ref<string | null>(null)
 
@@ -81,7 +82,7 @@ interface ProjectRow extends RowFigures {
 }
 type Row = PrintRow | ProjectRow
 
-const sQuery = computed(() => sSearch.value.trim().toLocaleLowerCase('es'))
+const sQuery = computed(() => searchQuery(sSearch.value))
 const matchesText = (sText: string) => !sQuery.value || sText.toLocaleLowerCase('es').includes(sQuery.value)
 const passes = (oPrint: Print) =>
   aStatusFilter.value.includes(oPrint.status) && (!sMonth.value || oPrint.date.startsWith(sMonth.value)) && matchesText(`${oPrint.title} ${oPrint.notes ?? ''}`)

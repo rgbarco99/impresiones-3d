@@ -10,13 +10,14 @@ import { touch } from '../domain/records'
 import type { ShoppingItem } from '../domain/types'
 import { formatEur, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const { mdAndUp } = useDisplay()
 
 type Filter = 'pending' | 'bought' | 'all'
 const sFilter = ref<Filter>('pending')
-const sSearch = ref('')
+const sSearch = useSearchText()
 
 const aItems = computed(() => oDataStore.oData?.shopping ?? [])
 const NO_BLOCK = 'Sin bloque'
@@ -55,7 +56,7 @@ const oSummary = computed(() => {
 
 /* ── Groups by block ────────────────────────────────────────────────── */
 const aGroups = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   const mGroups = new Map<string, ShoppingItem[]>()
   for (const oItem of aItems.value) {
     if (sFilter.value === 'pending' && oItem.bought) continue

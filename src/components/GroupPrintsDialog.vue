@@ -13,6 +13,7 @@ import { createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const bOpen = defineModel<boolean>({ required: true })
 const oProps = defineProps<{ oProject?: Project | null }>()
@@ -25,7 +26,7 @@ const { smAndDown } = useDisplay()
 const sName = ref('')
 const bNameTyped = ref(false)
 const iUnits = ref(1)
-const sSearch = ref('')
+const sSearch = useSearchText()
 const aSelected = ref<string[]>([])
 const sError = ref('')
 const bSaving = ref(false)
@@ -57,7 +58,7 @@ const onNameInput = () => (bNameTyped.value = true)
 
 /* Likely partners first: same model link or same name as what is already chosen */
 const aRows = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   const oModels = new Set([...aChosen.value.map((oPrint) => modelKey(oPrint.modelUrl)), modelKey(oProps.oProject?.modelUrl)].filter(Boolean))
   const sPiece = sName.value.trim().toLocaleLowerCase('es')
   return aFree.value

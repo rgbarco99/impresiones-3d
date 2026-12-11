@@ -31,6 +31,7 @@ import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
@@ -38,12 +39,12 @@ const { xs } = useDisplay()
 
 type Filter = 'open' | 'done' | 'all'
 const sFilter = ref<Filter>('open')
-const sSearch = ref('')
+const sSearch = useSearchText()
 
 const aCards = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return []
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   return oData.projects
     .map((oProject) => ({ oProject, oSummary: projectSummary(oProject, oData.prints, mCosts.value) }))
     .filter(({ oProject, oSummary }) => {

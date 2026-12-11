@@ -35,6 +35,7 @@ import { periodRange, type StatsPeriod } from '../domain/stats'
 import type { Customer, DiscountCode, Order, PaymentMethod, Sale } from '../domain/types'
 import { formatDate, formatDateTime, formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
+import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const oRoute = useRoute()
@@ -67,7 +68,7 @@ type Tab = 'sales' | 'orders' | 'customers' | 'codes'
 type Filter = 'pending' | 'done' | 'all'
 const sTab = ref<Tab>('sales')
 const sFilter = ref<Filter>('pending')
-const sSearch = ref('')
+const sSearch = useSearchText()
 const iNewOrders = computed(() => aOrders.value.filter((oOrder) => oOrder.status === 'Nuevo').length)
 watch(
   () => oRoute.query.filtro,
@@ -82,7 +83,7 @@ watch(
 
 /* ── Sales ──────────────────────────────────────────────────────────── */
 const aRows = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   return [...aSales.value]
     .filter((oSale) => {
       const bDone = isDone(oSale)
@@ -141,7 +142,7 @@ const saleOf = (oOrder: Order) => aSales.value.find((oSale) => oSale.id === oOrd
 
 /* ── Customers ──────────────────────────────────────────────────────── */
 const aCustomerRows = computed(() => {
-  const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
+  const sQuery = searchQuery(sSearch.value)
   return aCustomers.value
     .filter((oCustomer) => !sQuery || `${oCustomer.name} ${oCustomer.contact ?? ''}`.toLocaleLowerCase('es').includes(sQuery))
     .map((oCustomer) => ({ oCustomer, oFigures: customerFigures(aSales.value, oCustomer.id) }))
