@@ -19,7 +19,6 @@ const GalleryView = () => import('./views/GalleryView.vue')
 const CalculatorView = () => import('./views/CalculatorView.vue')
 const SalesView = () => import('./views/SalesView.vue')
 const PublicGalleryView = () => import('./views/PublicGalleryView.vue')
-const PublicPricesView = () => import('./views/PublicPricesView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
@@ -38,7 +37,7 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
 const aRoutes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: LoginView, meta: { bPublic: true } },
   // Public gallery and tier price lists: no sign-in, no app shell
-  { path: '/g/precios/:key', name: 'public-prices', component: PublicPricesView, meta: { bPublic: true, sTitle: 'Precios' } },
+  { path: '/g/precios/:key', redirect: '/g' }, // old tier price lists, replaced by the private shop
   { path: '/g/:slug?', name: 'public-gallery', component: PublicGalleryView, meta: { bPublic: true, sTitle: 'Galería' } },
   ...SECTIONS.map(
     (oSection): RouteRecordRaw => ({

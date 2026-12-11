@@ -12,9 +12,9 @@ import {
   quoteAll,
   quoteCircle,
   roundUp,
+  orderFee,
   tierLabel,
   tierPrices,
-  withShareKeys,
   type CostBasis,
 } from './pricing'
 import type { Filament, Print } from './types'
@@ -40,49 +40,92 @@ describe('roundUp', () => {
 })
 
 describe('quoteCircle', () => {
-  const oInput = { oBasis, iUnits: 4, fFinishingHours: 0.5, fFailureRate: 0.1 }
+  // 14 hands-on min per unit (3 piece + 5 plate + 6 of this piece), 15 min per order, 2 printer hours
+  const oInput = { oBasis, iUnits: 4, fHandMinutes: 6, fFailureRate: 0.1 }
   const [oFamily, oFriend, oFriendOfFriend, oCustomer, oPlatform] = quoteAll(DEFAULT_PRICING, oInput)
 
-  it('family pays the filament only', () => {
-    expect(oFamily.aLines.map((oLine) => oLine.sKey)).toEqual(['filament'])
+  it('family pays the filament only and no order fee', () => {
+    expect(oFamily.aUnitLines.map((oLine) => oLine.sKey)).toEqual(['filament'])
     expect(oFamily.fPrice).toBe(1)
-    expect(oFamily.fProfit).toBeCloseTo(1 - 1.5 - 0.15, 6) // electricity, amortization and expected failures are given away
+    expect(oFamily.fFee).toBe(0)
+    expect(oFamily.fTotal).toBe(4)
+    expect(oFamily.fProfit).toBeCloseTo(4 - 4 * 1.65, 6) // electricity, amortization and expected failures are given away
   })
-  it('a friend pays the full machine cost, rounded to 0,50', () => {
-    expect(oFriend.fPassedOn).toBeCloseTo(1.5, 6)
-    expect(oFriend.fPrice).toBe(1.5)
+  it('a friend pays the machine cost and 40 % of your time', () => {
+    // 1,5 + 14 min at 6 €/h = 2,90 → 3; order 15 min at 6 €/h = 1,50
+    expect(oFriend.fUnitBase).toBeCloseTo(2.9, 6)
+    expect(oFriend.fPrice).toBe(3)
+    expect(oFriend.fFee).toBe(1.5)
+    expect(oFriend.fTotal).toBe(13.5)
+    expect(oFriend.fHandHours).toBeCloseTo(71 / 60, 6)
+    expect(oFriend.fHourly).toBeCloseTo((13.5 - 6.6) / (71 / 60), 6)
   })
-  it('a friend of a friend adds failures, finishing and margin, with a minimum', () => {
-    // (1,5 + 0,15 failures + 0,5 h × 8 €/h) × 1,3 = 7,345 → 7,50
-    expect(oFriendOfFriend.fPassedOn).toBeCloseTo(5.65, 6)
-    expect(oFriendOfFriend.fPrice).toBe(7.5)
-    expect(oFriendOfFriend.fTotal).toBe(30)
+  it('a friend of a friend adds failures, printer time and a margin on the price', () => {
+    // (1,65 + 2,45 + 1) / 0,9 = 5,67 → 6; order 2,625 / 0,9 = 2,92 → 3
+    expect(oFriendOfFriend.fUnitBase).toBeCloseTo(5.1, 6)
+    expect(oFriendOfFriend.fPrice).toBe(6)
+    expect(oFriendOfFriend.fFee).toBe(3)
+    expect(oFriendOfFriend.fTotal).toBe(27)
   })
-  it('a platform price covers its commission', () => {
-    // (5,65 + 0,5 packaging) × 1,6 / 0,88 = 11,18 → 12
-    expect(oCustomer.fPrice).toBe(10) // 6,15 × 1,6 = 9,84 → 10
-    expect(oPlatform.fPrice).toBe(12)
-    expect(oPlatform.fCommission).toBeCloseTo(1.44, 6)
-    expect(oPlatform.fProfit).toBeCloseTo(12 - 1.44 - (1.5 + 0.15 + 0.5), 6)
+  it('a customer pays all your time, the printer, packing and the margin', () => {
+    // (1,65 + 3,5 + 1) / 0,75 = 8,2 → 9; order (3,75 + 0,5) / 0,75 = 5,67 → 6
+    expect(oCustomer.fPrice).toBe(9)
+    expect(oCustomer.fFee).toBe(6)
+    expect(oCustomer.fTotal).toBe(42)
+    expect(oCustomer.fRealCost).toBeCloseTo(4 * 1.65 + 0.5, 6)
+    expect(oCustomer.fMarginPct).toBeCloseTo((42 - 7.1) / 42, 6)
   })
-  it('applies the minimum price', () => {
-    const oTiny = quoteCircle(DEFAULT_PRICING.circles[3], { oBasis: { ...oBasis, fFilament: 0.2, fAmortization: 0.05, fElectricity: 0.01 }, iUnits: 1, fFinishingHours: 0, fFailureRate: 0 }, DEFAULT_PRICING)
+  it('a platform price covers its commission and the same margin', () => {
+    // 6,15 / 0,63 = 9,76 → 10; 4,25 / 0,63 = 6,75 → 7
+    expect(oPlatform.fPrice).toBe(10)
+    expect(oPlatform.fFee).toBe(7)
+    expect(oPlatform.fCommission).toBeCloseTo(47 * 0.12, 6)
+    expect(oPlatform.fProfit).toBeCloseTo(47 - 5.64 - 7.1, 6)
+  })
+  it('raises the order fee to reach the minimum order', () => {
+    const oCircle = { ...DEFAULT_PRICING.circles[3], minOrder: 20 }
+    const oTiny = quoteCircle(oCircle, { oBasis: { ...oBasis, fFilament: 0.2, fAmortization: 0.05, fElectricity: 0.01, fMinutes: 10 }, iUnits: 1, fHandMinutes: 0, fFailureRate: 0 }, DEFAULT_PRICING)
+    expect(oTiny.fPrice).toBe(4)
     expect(oTiny.bAtMinimum).toBe(true)
-    expect(oTiny.fPrice).toBe(5)
+    expect(oTiny.fTopUp).toBe(10)
+    expect(oTiny.fFee).toBe(16)
+    expect(oTiny.fTotal).toBe(20)
+  })
+  it('spreads plate changes over the pieces of a plate', () => {
+    const oShared = quoteCircle(DEFAULT_PRICING.circles[3], { ...oInput, oBasis: { ...oBasis, fPlates: 0.25 } }, DEFAULT_PRICING)
+    expect(oShared.aUnitLines.find((oLine) => oLine.sKey === 'labor')!.fValue).toBeCloseTo(((3 + 1.25 + 6) / 60) * 15, 6)
+  })
+  it('keeps a typed price and works out the rest from it', () => {
+    const oTyped = quoteCircle(DEFAULT_PRICING.circles[1], oInput, DEFAULT_PRICING, 5)
+    expect(oTyped.fSuggested).toBe(3)
+    expect(oTyped.fPrice).toBe(5)
+    expect(oTyped.fTotal).toBe(21.5)
   })
   it('does not add the failure surcharge when the piece already carries its failures', () => {
     const oPiece = quoteCircle(DEFAULT_PRICING.circles[2], { ...oInput, oBasis: { ...oBasis, bFailuresIncluded: true } }, DEFAULT_PRICING)
-    expect(oPiece.aLines.some((oLine) => oLine.sKey === 'failures')).toBe(false)
+    expect(oPiece.aUnitLines.some((oLine) => oLine.sKey === 'failures')).toBe(false)
+    expect(oPiece.fUnitRealCost).toBeCloseTo(1.5, 6)
+  })
+  it('works out the order fee of a tier on its own', () => {
+    expect(orderFee(DEFAULT_PRICING.circles[3], DEFAULT_PRICING)).toBe(6)
+    expect(orderFee(DEFAULT_PRICING.circles[0], DEFAULT_PRICING)).toBe(0)
   })
 })
 
 describe('pricingOf', () => {
-  it('fills missing circles and fields with the defaults', () => {
-    const oRules = pricingOf({ pricing: { ...DEFAULT_PRICING, finishingRate: 12, circles: [{ ...DEFAULT_PRICING.circles[1], marginPct: 10 }] } })
-    expect(oRules.finishingRate).toBe(12)
+  it('fills missing tiers and fields with the defaults', () => {
+    const oRules = pricingOf({ pricing: { ...DEFAULT_PRICING, laborRate: 20, minutes: { order: 30 } as never, circles: [{ ...DEFAULT_PRICING.circles[1], marginPct: 10 }] } })
+    expect(oRules.laborRate).toBe(20)
+    expect(oRules.minutes).toEqual({ ...DEFAULT_PRICING.minutes, order: 30 })
     expect(oRules.circles).toHaveLength(5)
     expect(oRules.circles[1].marginPct).toBe(10)
     expect(pricingOf({}).circles[0].name).toBe('Familia')
+  })
+  it('keeps only the names of rules saved with the old formula', () => {
+    const oOld = { finishingRate: 8, circles: [{ key: 'friend', name: 'Colegas', publicName: 'B', marginPct: 300 }] }
+    const oRules = pricingOf({ pricing: oOld as never })
+    expect(oRules.version).toBe(2)
+    expect(oRules.circles[1]).toMatchObject({ name: 'Colegas', publicName: 'B', marginPct: 0, laborPct: 40 })
   })
 })
 
@@ -126,7 +169,7 @@ describe('cost basis', () => {
 })
 
 describe('tiers', () => {
-  const oItem = { basis: oBasis, units: 2, finishingHours: 0, failureRate: 0 }
+  const oItem = { basis: oBasis, units: 2, handMinutes: 0, failureRate: 0 }
 
   it('labels tiers with their public and private names', () => {
     expect(tierLabel(DEFAULT_PRICING.circles[2])).toBe('T3 · Amigo de un amigo')
@@ -139,10 +182,8 @@ describe('tiers', () => {
     const oFriend = aTyped.find((oTier) => oTier.oCircle.key === 'friend')!
     expect(oFriend.bFixed).toBe(true)
     expect(oFriend.oQuote.fPrice).toBe(4)
-    expect(oFriend.oQuote.fTotal).toBe(8)
-    expect(oFriend.oQuote.fProfit).toBeCloseTo(4 - oFriend.oQuote.fRealCost, 6)
+    expect(oFriend.oQuote.fTotal).toBe(8 + oFriend.oQuote.fFee)
     expect(oFriend.fSuggested).toBe(aRule.find((oTier) => oTier.oCircle.key === 'friend')!.oQuote.fPrice)
-    // the other tiers are untouched
     expect(aTyped.filter((oTier) => oTier.oCircle.key !== 'friend').map((oTier) => oTier.oQuote.fPrice)).toEqual(
       aRule.filter((oTier) => oTier.oCircle.key !== 'friend').map((oTier) => oTier.oQuote.fPrice),
     )
@@ -150,17 +191,6 @@ describe('tiers', () => {
 
   it('takes the commission out of a typed price', () => {
     const oPlatform = tierPrices({ ...oItem, prices: { platform: 10 } }, DEFAULT_PRICING).find((oTier) => oTier.oCircle.key === 'platform')!
-    expect(oPlatform.oQuote.fCommission).toBeCloseTo(10 * (oPlatform.oCircle.commissionPct / 100), 6)
-  })
-
-  it('adds share keys only where missing', () => {
-    const oWithKeys = withShareKeys(DEFAULT_PRICING)!
-    expect(oWithKeys.circles.every((oCircle) => /^[a-z0-9]{6}$/.test(oCircle.shareKey!))).toBe(true)
-    expect(new Set(oWithKeys.circles.map((oCircle) => oCircle.shareKey)).size).toBe(oWithKeys.circles.length)
-    expect(withShareKeys(oWithKeys)).toBeNull()
-    const oOneMissing = { ...oWithKeys, circles: oWithKeys.circles.map((oCircle, iIndex) => (iIndex === 0 ? { ...oCircle, shareKey: undefined } : oCircle)) }
-    const oFixed = withShareKeys(oOneMissing)!
-    expect(oFixed.circles.slice(1).map((oCircle) => oCircle.shareKey)).toEqual(oWithKeys.circles.slice(1).map((oCircle) => oCircle.shareKey))
-    expect(oFixed.circles[0].shareKey).toMatch(/^[a-z0-9]{6}$/)
+    expect(oPlatform.oQuote.fCommission).toBeCloseTo(oPlatform.oQuote.fTotal * 0.12, 6)
   })
 })

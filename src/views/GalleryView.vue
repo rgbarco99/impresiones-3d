@@ -12,7 +12,6 @@ import { PUBLIC_SITE_URL } from '../config'
 import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, publicEntry, slugify, type GalleryStatus } from '../domain/gallery'
 import type { GalleryEntry } from '../domain/types'
 import { usePublish } from '../composables/usePublish'
-import SharePricesMenu from '../components/SharePricesMenu.vue'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
@@ -49,7 +48,7 @@ const aVisible = computed(() => {
     return true
   })
 })
-const { bPublishing, mEntryStatus, iPending, iPendingCards, iPendingQuotes, publish: runPublish } = usePublish()
+const { bPublishing, mEntryStatus, iPending, publish: runPublish } = usePublish()
 const iOnline = computed(() => aCards.value.filter(({ oEntry }) => !!oEntry.publishedHash).length)
 
 /* ── Editor (also opened from Impresiones with ?ficha=<id> or ?nueva=<print or piece id>) ── */
@@ -121,7 +120,6 @@ async function share(oEntry: GalleryEntry) {
       <v-spacer />
       <div class="d-flex flex-wrap ga-2">
         <v-btn variant="text" :prepend-icon="mdiOpenInNew" :href="sGalleryUrl" target="_blank" rel="noopener">{{ xs ? 'Ver' : 'Ver la galería' }}</v-btn>
-        <SharePricesMenu @copied="sMessage = $event" />
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiCloudUploadOutline" :loading="bPublishing" :disabled="iPending === 0" @click="publish">
           Publicar<template v-if="iPending">&nbsp;({{ iPending }})</template>
         </v-btn>
@@ -131,7 +129,7 @@ async function share(oEntry: GalleryEntry) {
 
     <v-alert v-if="sPublishError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="sPublishError = ''">{{ sPublishError }}</v-alert>
     <div class="text-body-2 text-medium-emphasis mb-4">
-      {{ iOnline === 1 ? '1 ficha en la web' : `${iOnline} fichas en la web` }}<template v-if="iPendingCards">; {{ iPendingCards === 1 ? '1 ficha tiene cambios por publicar' : `${iPendingCards} fichas tienen cambios por publicar` }}</template><template v-if="iPendingQuotes">; {{ iPendingQuotes === 1 ? '1 presupuesto por publicar' : `${iPendingQuotes} presupuestos por publicar` }}</template>.
+      {{ iOnline === 1 ? '1 ficha en la web' : `${iOnline} fichas en la web` }}<template v-if="iPending">; {{ iPending === 1 ? '1 ficha tiene cambios por publicar' : `${iPending} fichas tienen cambios por publicar` }}</template>.
       La galería pública muestra fotos, descripción, créditos, licencia, materiales, colores y, si se elige, el tiempo de impresión; nunca costes.
     </div>
 

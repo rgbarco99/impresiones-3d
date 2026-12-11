@@ -211,16 +211,6 @@ export function sharePage(oPublic: Pick<PublicGalleryEntry, 'slug' | 'title' | '
 }
 
 /** Page of a tier price list at galeria/precios/<key>/. */
-export const priceSharePage = (sTier: string, sKey: string, iItems: number, sSiteUrl: string, sImageUrl?: string): string =>
-  buildSharePage({
-    sTitle: `Precios ${sTier} · Galería de impresiones 3D`,
-    sHeading: `Precios ${sTier}`,
-    sText: iItems === 1 ? '1 pieza impresa en 3D con su precio.' : `${iItems} piezas impresas en 3D con su precio.`,
-    sUrl: `${sSiteUrl}galeria/precios/${sKey}/`,
-    sTarget: `../../../#/g/precios/${sKey}`,
-    sImageUrl,
-  })
-
 /** Short fingerprint (FNV-1a) of any published content. */
 export function hashText(sText: string): string {
   let iHash = 0x811c9dc5

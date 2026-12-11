@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { galleryStatus, knownCredits, licenseAllowsSelling, modelKey, normalizeLicense, publicEntry, priceSharePage, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
+import { galleryStatus, knownCredits, licenseAllowsSelling, modelKey, normalizeLicense, publicEntry, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
 import type { Filament, GalleryEntry, Print, Project } from './types'
 
 const oBlack: Filament = {
@@ -90,13 +90,3 @@ describe('credits from the model', () => {
   })
 })
 
-describe('priceSharePage', () => {
-  it('redirects to the price list of its tier from three folders down', () => {
-    const sHtml = priceSharePage('T2', 'k3y9zz', 4, 'https://x.github.io/app/')
-    expect(sHtml).toContain('Precios T2')
-    expect(sHtml).toContain('https://x.github.io/app/galeria/precios/k3y9zz/')
-    // galeria/precios/<key>/ → ../../../ is the app root
-    expect(sHtml).toContain('../../../#/g/precios/k3y9zz')
-    expect(sHtml).not.toContain('Amigo')
-  })
-})

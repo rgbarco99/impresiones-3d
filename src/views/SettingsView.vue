@@ -255,10 +255,13 @@ const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
     <v-card border flat class="mb-4">
       <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada tier de cliente; lo usan la Calculadora y Ventas" />
       <v-card-text>
+        <div class="text-body-2 mb-2">
+          Tu hora: <strong>{{ formatEur(oPricing.laborRate) }}</strong> · impresora {{ formatEur(oPricing.machineRate) }}/h · por pedido {{ oPricing.minutes.order + oPricing.minutes.delivery }} min · por placa {{ oPricing.minutes.plate }} min · por pieza {{ oPricing.minutes.piece }} min
+        </div>
         <div v-for="oCircle in oPricing.circles" :key="oCircle.key" class="d-flex ga-3 py-1 text-body-2">
           <span class="font-weight-medium" style="min-width: 210px">{{ tierLabel(oCircle) }}</span>
           <span class="text-medium-emphasis">
-            {{ ['Filamento', oCircle.electricity && 'luz', oCircle.amortization && 'amortización', oCircle.failures && 'fallos', oCircle.finishing && 'acabado', oCircle.packaging && 'embalaje'].filter(Boolean).join(', ') }}<template v-if="oCircle.marginPct">; margen {{ oCircle.marginPct }} %</template><template v-if="oCircle.commissionPct">; comisión {{ oCircle.commissionPct }} %</template><template v-if="oCircle.minPrice">; mínimo {{ oCircle.minPrice }} €</template>
+            {{ ['Filamento', oCircle.electricity && 'luz', oCircle.amortization && 'amortización', oCircle.failures && 'fallos', oCircle.packaging && 'embalaje', oCircle.machine && 'impresora'].filter(Boolean).join(', ') }}; {{ oCircle.laborPct }} % de tu hora<template v-if="oCircle.marginPct">; margen {{ oCircle.marginPct }} %</template><template v-if="oCircle.commissionPct">; comisión {{ oCircle.commissionPct }} %</template><template v-if="oCircle.minOrder">; pedido mínimo {{ oCircle.minOrder }} €</template>
           </span>
         </div>
         <v-btn class="mt-3" variant="tonal" color="primary" @click="bPricing = true">Editar reglas de precio</v-btn>

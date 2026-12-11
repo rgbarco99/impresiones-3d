@@ -267,15 +267,12 @@ export interface Quote extends BaseRecord {
   sourceFile?: string
   plates?: { index: number; name: string; minutes: number; grams: number }[] // plates used from the file
   manual?: { grams: number; pricePerKg: number; minutes: number; plates: number }
-  units: number // pieces the cost is shared between (file or typed) or units of the order
-  finishingHours: number // per unit
+  units: number // units of the order (for a file: pieces the cost is shared between)
+  handMinutes: number // extra hands-on minutes per unit for this piece (assembly, gluing, painting)
   basis: CostBasis
   failureRate: number
   prices?: Partial<Record<CircleKey, number>> // per unit, fixed by hand; the other tiers follow the rules
   notes?: string
-  published: boolean
-  publishedHash?: string
-  publishedAt?: IsoDateTime
 }
 
 /* ── Sales (phase 6) ──────────────────────────────────────────────── */
@@ -305,7 +302,7 @@ export interface SaleLine {
   price: number // charged per unit; 0 = gift
   suggestedPrice: number // per unit, by the tier rule when the line was set
   unitCost: number // real cost per unit, frozen when the line was set
-  finishingHours: number // per unit
+  handMinutes: number // extra hands-on minutes per unit
 }
 
 export interface SaleExtra {
@@ -324,6 +321,8 @@ export interface Sale extends BaseRecord {
   paidAt?: IsoDate
   paymentMethod?: PaymentMethod
   lines: SaleLine[]
+  orderFee: number // preparation and delivery charged once (raised to the tier's minimum)
+  orderCost: number // packing materials of the order
   extras: SaleExtra[]
   discount: number // € off the total
   notes?: string

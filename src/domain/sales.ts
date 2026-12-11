@@ -1,10 +1,10 @@
 /* Sales: what was sold, to whom, for how much and what it really cost.
    The cost and the suggested price of a line are frozen when the line is set,
-   so later changes in rates or rules do not rewrite past profit. Finishing
-   hours are the maker's pay, as in the calculator, not a cost. */
+   so later changes in rates or rules do not rewrite past profit. Hands-on time
+   is the maker's pay, as in the calculator, not a cost. */
 
 import { projectSummary, type PrintCosts } from './calc'
-import { basisFromPrint, basisFromProject, quoteCircle, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
+import { basisFromPrint, basisFromProject, feeWithMinimum, orderFee, quoteCircle, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
 import type { Customer, DataSet, IsoDate, PaymentMethod, Print, Project, Quote, Sale, SaleLine, SaleStatus } from './types'
 
 export const SALE_STATUSES: SaleStatus[] = ['Encargada', 'Lista', 'Entregada']
@@ -28,7 +28,7 @@ export interface SaleTotals {
 
 const cents = (fValue: number) => Math.round(fValue * 100) / 100
 
-export function saleTotals(oSale: Pick<Sale, 'lines' | 'extras' | 'discount' | 'commissionPct'>): SaleTotals {
+export function saleTotals(oSale: Pick<Sale, 'lines' | 'extras' | 'discount' | 'commissionPct'> & Partial<Pick<Sale, 'orderFee' | 'orderCost'>>): SaleTotals {
   let iUnits = 0
   let fLines = 0
   let fLineCost = 0
@@ -40,8 +40,9 @@ export function saleTotals(oSale: Pick<Sale, 'lines' | 'extras' | 'discount' | '
     fLineCost += (oLine.unitCost || 0) * iLineUnits
     if (!oLine.price) fGifted += (oLine.unitCost || 0) * iLineUnits
   }
-  const fExtrasCharged = oSale.extras.reduce((fSum, oExtra) => fSum + (oExtra.charged || 0), 0)
-  const fExtrasCost = oSale.extras.reduce((fSum, oExtra) => fSum + (oExtra.cost || 0), 0)
+  // The order fee and its packing materials count as one more extra
+  const fExtrasCharged = oSale.extras.reduce((fSum, oExtra) => fSum + (oExtra.charged || 0), 0) + (oSale.orderFee || 0)
+  const fExtrasCost = oSale.extras.reduce((fSum, oExtra) => fSum + (oExtra.cost || 0), 0) + (oSale.orderCost || 0)
   const fCharged = Math.max(0, fLines + fExtrasCharged - (oSale.discount || 0))
   const fCommission = fCharged * Math.min(0.95, Math.max(0, (oSale.commissionPct || 0) / 100))
   const fCost = fLineCost + fExtrasCost + fCommission
@@ -127,13 +128,20 @@ export function priceLine(
   oBasis: CostBasis,
   sCircle: CircleKey,
   oRules: PricingSettings,
-  fFinishingHours: number,
+  fHandMinutes: number,
   fFailureRate: number,
   fFixedPrice?: number,
 ): LinePricing {
   const oCircle = oRules.circles.find((oCandidate) => oCandidate.key === sCircle) ?? oRules.circles[0]
-  const oQuote = quoteCircle(oCircle, { oBasis, iUnits: 1, fFinishingHours, fFailureRate }, oRules)
-  return { fSuggested: fFixedPrice !== undefined && Number.isFinite(fFixedPrice) ? fFixedPrice : oQuote.fPrice, fUnitCost: oQuote.fRealCost }
+  const oQuote = quoteCircle(oCircle, { oBasis, iUnits: 1, fHandMinutes, fFailureRate }, oRules, fFixedPrice)
+  return { fSuggested: oQuote.fPrice, fUnitCost: oQuote.fUnitRealCost }
+}
+
+/** Order fee of a tier for goods worth fGoods: preparation and delivery, raised to the minimum order; and its packing cost. */
+export function saleFee(sCircle: CircleKey, oRules: PricingSettings, fGoods: number): { fFee: number; fCost: number; fTopUp: number } {
+  const oCircle = oRules.circles.find((oCandidate) => oCandidate.key === sCircle) ?? oRules.circles[0]
+  const { fFee, fTopUp } = feeWithMinimum(oCircle, fGoods, orderFee(oCircle, oRules))
+  return { fFee, fCost: oCircle.packaging ? oRules.packagingCost : 0, fTopUp }
 }
 
 /** Same product in two lines: same print, piece or quote (custom lines by title). */
@@ -174,17 +182,17 @@ export const suggestedCircle = (sReferredBy: string | undefined): CircleKey => (
 
 export const newLineId = (): string => crypto.randomUUID().slice(0, 8)
 
-export function lineForPrint(oPrint: Print, iUnits: number): SaleLine {
-  return { id: newLineId(), source: 'print', printId: oPrint.id, title: oPrint.title, units: iUnits, price: 0, suggestedPrice: 0, unitCost: 0, finishingHours: 0 }
+export function lineForPrint(oPrint: Print, iUnits: number, fHandMinutes = 0): SaleLine {
+  return { id: newLineId(), source: 'print', printId: oPrint.id, title: oPrint.title, units: iUnits, price: 0, suggestedPrice: 0, unitCost: 0, handMinutes: fHandMinutes }
 }
 
-export function lineForProject(oProject: Project, iUnits: number): SaleLine {
-  return { id: newLineId(), source: 'project', projectId: oProject.id, title: oProject.name, units: iUnits, price: 0, suggestedPrice: 0, unitCost: 0, finishingHours: 0 }
+export function lineForProject(oProject: Project, iUnits: number, fHandMinutes = 0): SaleLine {
+  return { id: newLineId(), source: 'project', projectId: oProject.id, title: oProject.name, units: iUnits, price: 0, suggestedPrice: 0, unitCost: 0, handMinutes: fHandMinutes }
 }
 
 /** A quote becomes a line of its print or piece when it has one, else a line of the quote (an order not printed yet). */
 export function lineForQuote(oQuote: Quote): SaleLine {
-  const oBase = { id: newLineId(), quoteId: oQuote.id, title: oQuote.title, units: 1, price: 0, suggestedPrice: 0, unitCost: 0, finishingHours: oQuote.finishingHours }
+  const oBase = { id: newLineId(), quoteId: oQuote.id, title: oQuote.title, units: 1, price: 0, suggestedPrice: 0, unitCost: 0, handMinutes: oQuote.handMinutes || 0 }
   if (oQuote.source === 'print' && oQuote.printId) return { ...oBase, source: 'print', printId: oQuote.printId, units: Math.max(1, oQuote.units) }
   if (oQuote.source === 'project' && oQuote.projectId) return { ...oBase, source: 'project', projectId: oQuote.projectId, units: Math.max(1, oQuote.units) }
   return { ...oBase, source: 'quote' }

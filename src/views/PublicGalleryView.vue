@@ -7,8 +7,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { GALLERY_URL, PUBLIC_SITE_URL } from '../config'
 import type { PublicGallery, PublicGalleryEntry } from '../domain/gallery'
-import type { PublicPriceList } from '../domain/priceList'
-import { formatEur } from '../lib/format'
 import { sizedPhotoUrl } from '../lib/photos'
 
 const oRoute = useRoute()
@@ -34,24 +32,6 @@ onMounted(async () => {
 
 const aEntries = computed(() => oGallery.value?.entries ?? [])
 
-/* Opened from a tier price list (?precios=<key>): the card shows that price and leads back to the list */
-const sPriceKey = computed(() => (typeof oRoute.query.precios === 'string' ? oRoute.query.precios : ''))
-const oPriceList = ref<PublicPriceList | null>(null)
-watch(
-  sPriceKey,
-  async (sKey) => {
-    oPriceList.value = null
-    if (!sKey) return
-    try {
-      const oResponse = await fetch(`${GALLERY_URL}precios/${encodeURIComponent(sKey)}.json`, { cache: 'no-cache' })
-      if (oResponse.ok) oPriceList.value = (await oResponse.json()) as PublicPriceList
-    } catch {
-      /* no price shown */
-    }
-  },
-  { immediate: true },
-)
-const priceOf = (sSlug: string) => oPriceList.value?.items.find((oItem) => oItem.slug === sSlug)?.price
 const photoUrl = (sPhoto: string, iWidth = 640) => (/^https?:/i.test(sPhoto) ? sizedPhotoUrl(sPhoto, iWidth) : `${GALLERY_URL}${sPhoto}`)
 const sMinutes = (iMinutes: number) => (iMinutes >= 60 ? `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min` : `${iMinutes} min`)
 const oMonth = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric' })
@@ -61,7 +41,7 @@ const sMonth = (sDate: string) => oMonth.format(new Date(`${sDate}T12:00:00`))
 const oOpen = computed(() => aEntries.value.find((oEntry) => oEntry.slug === oRoute.params.slug) ?? null)
 const bDetail = computed({
   get: () => !!oOpen.value,
-  set: (bValue: boolean) => void (bValue || oRouter.push(sPriceKey.value ? `/g/precios/${sPriceKey.value}` : '/g')),
+  set: (bValue: boolean) => void (bValue || oRouter.push('/g')),
 })
 const iPhoto = ref(0)
 watch(oOpen, () => (iPhoto.value = 0))
@@ -145,9 +125,6 @@ async function share(oEntry: PublicGalleryEntry) {
               <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bDetail = false" />
             </div>
             <div class="text-body-2 text-medium-emphasis mb-4">{{ sMonth(oOpen.date) }}</div>
-            <div v-if="priceOf(oOpen.slug) !== undefined" class="detail__price text-tabular">
-              {{ formatEur(priceOf(oOpen.slug)!) }} <span class="text-body-2 text-medium-emphasis">por unidad, precios {{ oPriceList?.tier }}</span>
-            </div>
             <p v-if="oOpen.description" class="detail__text">{{ oOpen.description }}</p>
 
             <dl class="detail__facts">
@@ -373,12 +350,6 @@ async function share(oEntry: PublicGalleryEntry) {
   line-height: 1.15;
   letter-spacing: -0.01em;
   margin-top: 4px;
-}
-.detail__price {
-  font-size: 1.75rem;
-  font-weight: 800;
-  color: rgb(var(--v-theme-primary));
-  margin-bottom: 16px;
 }
 .detail__text {
   white-space: pre-line;

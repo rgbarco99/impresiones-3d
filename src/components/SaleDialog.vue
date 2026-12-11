@@ -21,6 +21,7 @@ import {
   newLineId,
   PAYMENT_METHODS,
   priceLine,
+  saleFee,
   saleTotals,
   SALE_STATUSES,
   suggestedCircle,
@@ -79,6 +80,8 @@ function blankSale(): Sale {
     paymentMethod: lastMethod(),
     lines: [],
     extras: [],
+    orderFee: 0,
+    orderCost: 0,
     discount: 0,
   })
 }
@@ -93,7 +96,7 @@ const aCustomerItems = computed(() => aCustomers.value.map(customerItem))
 /* A new line has no product until one is picked */
 const setBlank = ref(new Set<string>())
 const emptyLine = (): SaleLine => {
-  const oLine: SaleLine = { id: newLineId(), source: 'custom', title: '', units: 1, price: 0, suggestedPrice: 0, unitCost: 0, finishingHours: 0 }
+  const oLine: SaleLine = { id: newLineId(), source: 'custom', title: '', units: 1, price: 0, suggestedPrice: 0, unitCost: 0, handMinutes: 0 }
   setBlank.value.add(oLine.id)
   return oLine
 }
@@ -151,7 +154,7 @@ function reprice(oLine: SaleLine) {
   if (oBasis) {
     const oQuote = oLine.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oLine.quoteId) : undefined
     const fRate = oLine.source === 'quote' && oQuote ? oQuote.failureRate : oFailures.value.fRate
-    const { fSuggested, fUnitCost } = priceLine(oBasis, oDraft.value.circle, oRules.value, Math.max(0, Number(oLine.finishingHours) || 0), fRate, oQuote?.prices?.[oDraft.value.circle])
+    const { fSuggested, fUnitCost } = priceLine(oBasis, oDraft.value.circle, oRules.value, Math.max(0, Number(oLine.handMinutes) || 0), fRate, oQuote?.prices?.[oDraft.value.circle])
     oLine.suggestedPrice = fSuggested
     oLine.unitCost = Math.round(fUnitCost * 10000) / 10000
   }
@@ -209,7 +212,7 @@ function pickProduct(oLine: SaleLine, sValue: string | null) {
     Object.assign(oLine, { source: 'project', projectId: sId, title: oProject?.name ?? '' })
   } else if (sKind === 'quote') {
     const oQuote = oData.quotes.find((oCandidate) => oCandidate.id === sId)
-    Object.assign(oLine, { source: 'quote', quoteId: sId, title: oQuote?.title ?? '', finishingHours: oQuote?.finishingHours ?? oLine.finishingHours })
+    Object.assign(oLine, { source: 'quote', quoteId: sId, title: oQuote?.title ?? '', handMinutes: oQuote?.handMinutes ?? oLine.handMinutes })
   } else {
     delete oLine.quoteId
     Object.assign(oLine, { source: 'custom', title: '', unitCost: 0, suggestedPrice: 0 })
@@ -251,7 +254,7 @@ const useSuggested = (oLine: SaleLine) => {
   oLine.price = oLine.suggestedPrice
   delete mPriceText.value[oLine.id]
 }
-const onFinishing = (oLine: SaleLine) => reprice(oLine)
+const onHandMinutes = (oLine: SaleLine) => reprice(oLine)
 /* A custom line has no rule: its typed cost is the cost, and its price is typed */
 const onCustomCost = (oLine: SaleLine, sValue: string) => (oLine.unitCost = parseAmount(sValue) ?? 0)
 
@@ -293,6 +296,32 @@ watch(
 )
 
 const oTotals = computed(() => (oDraft.value ? saleTotals(oDraft.value) : null))
+/* Order fee: preparation and delivery of the tier, raised to its minimum order; typed = fixed */
+const bFeeTyped = ref(false)
+const oSuggestedFee = computed(() => {
+  const oSale = oDraft.value
+  if (!oSale) return { fFee: 0, fCost: 0, fTopUp: 0 }
+  const fGoods = oSale.lines.filter(isFilled).reduce((fSum, oLine) => fSum + (oLine.price || 0) * (oLine.units || 0), 0)
+  return fGoods > 0 ? saleFee(oSale.circle, oRules.value, fGoods) : { fFee: 0, fCost: 0, fTopUp: 0 }
+})
+watch(oSuggestedFee, (oFee) => {
+  if (!oDraft.value || bFeeTyped.value) return
+  oDraft.value.orderFee = oFee.fFee
+  oDraft.value.orderCost = oFee.fCost
+})
+const typeFee = (sValue: string) => {
+  if (!oDraft.value) return
+  const fValue = parseAmount(sValue)
+  bFeeTyped.value = fValue !== undefined
+  oDraft.value.orderFee = fValue ?? oSuggestedFee.value.fFee
+}
+const useSuggestedFee = () => {
+  if (!oDraft.value) return
+  bFeeTyped.value = false
+  oDraft.value.orderFee = oSuggestedFee.value.fFee
+  oDraft.value.orderCost = oSuggestedFee.value.fCost
+}
+
 const bGift = computed(() => !!oTotals.value && oTotals.value.fCharged === 0 && oTotals.value.fLineCost > 0)
 const isFilled = (oLine: SaleLine) => (oLine.units || 0) > 0 && !setBlank.value.has(oLine.id) && (oLine.source !== 'custom' || !!oLine.title.trim())
 const bCanSave = computed(() => !!oDraft.value?.lines.some(isFilled))
@@ -311,9 +340,12 @@ watch(
     setBlank.value = new Set()
     sNewReferredBy.value = null
     bCircleTouched.value = false
+    bFeeTyped.value = !!oProps.oSale
     if (oProps.oSale) {
       // Saved sale (or a copy): its prices stand as they were
       oDraft.value = cloneRecord(oProps.oSale)
+      oDraft.value.orderFee ??= 0
+      oDraft.value.orderCost ??= 0
       for (const oLine of oDraft.value.lines) setTyped.value.add(oLine.id)
       const oCustomer = oData.customers.find((oCandidate) => oCandidate.id === oProps.oSale?.customerId)
       oCustomerPick.value = oCustomer ? customerItem(oCustomer) : null
@@ -364,7 +396,7 @@ async function save() {
         title: oLine.title.trim(),
         units: Math.max(1, Math.round(Number(oLine.units) || 1)),
         price: Math.max(0, Math.round((Number(oLine.price) || 0) * 100) / 100),
-        finishingHours: Math.max(0, Number(oLine.finishingHours) || 0),
+        handMinutes: Math.max(0, Number(oLine.handMinutes) || 0),
       })),
     extras: oDraftSale.extras
       .filter((oExtra) => oExtra.label.trim() || oExtra.cost || oExtra.charged)
@@ -408,6 +440,7 @@ function duplicate() {
   oCustomerPick.value = null
   mPriceText.value = {}
   setTyped.value = new Set()
+  bFeeTyped.value = false
   for (const oLine of oCopy.lines) {
     const iAvailable = availableFor(oLine, oCopy.id)
     if (kindOf(oLine)) oLine.units = Math.max(1, Math.min(oLine.units, iAvailable || 1))
@@ -514,16 +547,16 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             />
             <v-text-field
               v-else
-              v-model.number="oLine.finishingHours"
+              v-model.number="oLine.handMinutes"
               type="number"
               min="0"
-              step="0.25"
-              label="Acabado"
-              suffix="h/ud"
+              step="1"
+              label="Trabajo extra"
+              suffix="min/ud"
               hide-details
               density="comfortable"
               class="line__price"
-              @change="onFinishing(oLine)"
+              @change="onHandMinutes(oLine)"
             />
             <div class="line__total text-tabular">
               <div class="font-weight-medium">{{ formatEur((oLine.price || 0) * (oLine.units || 0)) }}</div>
@@ -561,6 +594,27 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             </div>
           </v-col>
         </v-row>
+
+        <!-- Once per order -->
+        <div class="fee mt-4">
+          <div class="min-w-0">
+            <div class="font-weight-medium">Preparación y entrega</div>
+            <div class="text-caption text-medium-emphasis">
+              {{ oCircle.publicName }}: {{ formatEur(oSuggestedFee.fFee) }}<template v-if="oSuggestedFee.fTopUp">, con {{ formatEur(oSuggestedFee.fTopUp) }} hasta el pedido mínimo de {{ formatEur(oCircle.minOrder) }}</template><template v-if="oDraft.orderCost">; embalaje {{ formatEur(oDraft.orderCost) }} de coste</template>
+              <button v-if="bFeeTyped && Math.abs(oDraft.orderFee - oSuggestedFee.fFee) > 0.004" type="button" class="link ml-2" @click="useSuggestedFee">Usar {{ formatEur(oSuggestedFee.fFee) }}</button>
+            </div>
+          </div>
+          <v-text-field
+            :model-value="String(oDraft.orderFee).replace('.', ',')"
+            label="Cobro"
+            suffix="€"
+            inputmode="decimal"
+            hide-details
+            density="compact"
+            class="fee__field"
+            @update:model-value="typeFee($event)"
+          />
+        </div>
 
         <!-- Extras and discount -->
         <div class="text-subtitle-2 mt-5 mb-2">Extras y descuento</div>
@@ -690,6 +744,23 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
   gap: 10px;
   align-items: center;
   margin-bottom: 8px;
+}
+.fee {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.fee > :first-child {
+  flex: 1 1 auto;
+}
+.fee__field {
+  flex: 0 0 120px;
+}
+.min-w-0 {
+  min-width: 0;
 }
 .pay__method {
   max-width: 170px;

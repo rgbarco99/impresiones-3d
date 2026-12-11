@@ -81,9 +81,11 @@ with sync_playwright() as p:
     s2 = [s for s in coll('sales') if s['customerId'] == laura['id']][0]
     assert s2['lines'][0]['source'] == 'project' and s2['lines'][0]['price'] == 12 and not s2['paid'] and s2['status'] == 'Lista' and 'paymentMethod' not in s2, s2
     assert s2['extras'] == [{'label': 'Envío', 'cost': 3, 'charged': 3.5}], s2['extras']
+    assert s2['orderFee'] == 3 and s2['orderCost'] == 0, (s2['orderFee'], s2['orderCost'])
+    print('order fee T3:', s2['orderFee'], '€')
 
     # 3. Alerts in Inicio
-    page.get_by_text('15,50 € por cobrar').wait_for()
+    page.get_by_text('18,50 € por cobrar').wait_for()
     page.get_by_text('Entregas pendientes').wait_for()
     print('alerts:', page.locator('.v-alert').filter(has_text='por cobrar').inner_text().replace('\n', ' '))
     page.screenshot(path=f'{OUT}/122-inicio-avisos.png')

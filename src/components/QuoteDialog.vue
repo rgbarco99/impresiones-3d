@@ -1,13 +1,11 @@
 <script setup lang="ts">
 /* A saved quote: its cost is frozen; each tier takes the price of its rule
-   unless one is typed. Published quotes appear in the tier price lists. */
+   unless one is typed. Selling it opens a sale with its prices. */
 import { mdiCashRegister, mdiClose, mdiDelete } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useOpenGuard } from '../composables/useOpenGuard'
-import { usePublish } from '../composables/usePublish'
-import { GALLERY_STATUS_COLOR, QUOTE_STATUS_TEXT } from '../domain/gallery'
-import { tierLabel, tierPrices, type CircleKey } from '../domain/pricing'
+import { pricingOf, tierLabel, tierPrices, type CircleKey } from '../domain/pricing'
 import { cloneRecord, touch } from '../domain/records'
 import type { Quote } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
@@ -19,7 +17,7 @@ const oProps = defineProps<{ oQuote: Quote | null }>()
 const emit = defineEmits<{ sell: [oQuote: Quote] }>()
 const oDataStore = useDataStore()
 const { smAndDown } = useDisplay()
-const { mQuoteStatus, oRules } = usePublish()
+const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 
 const oDraft = ref<Quote | null>(null)
 const bConfirm = ref(false)
@@ -52,7 +50,7 @@ const oPrices = computed(() => {
 const aTiers = computed(() =>
   oDraft.value
     ? tierPrices(
-        { ...oDraft.value, units: Math.max(1, Number(oDraft.value.units) || 1), finishingHours: Math.max(0, Number(oDraft.value.finishingHours) || 0), prices: oPrices.value },
+        { ...oDraft.value, units: Math.max(1, Number(oDraft.value.units) || 1), handMinutes: Math.max(0, Number(oDraft.value.handMinutes) || 0), prices: oPrices.value },
         oRules.value,
       )
     : [],
@@ -66,7 +64,6 @@ const sSource = computed(() => {
   if (oQuote.source === 'project') return 'pieza por partes, coste real con sus fallos'
   return 'impresión, coste real'
 })
-const sStatus = computed(() => (oDraft.value ? (mQuoteStatus.value.get(oDraft.value.id) ?? (oDraft.value.published ? 'changed' : 'draft')) : 'draft'))
 const bExisting = computed(() => !!oDataStore.oData?.quotes.some((oQuote) => oQuote.id === oDraft.value?.id))
 const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
 
@@ -77,7 +74,7 @@ function clean(): Quote | null {
     ...oQuote,
     title: oQuote.title.trim() || 'Presupuesto',
     units: Math.max(1, Math.round(Number(oQuote.units) || 1)),
-    finishingHours: Math.max(0, Number(oQuote.finishingHours) || 0),
+    handMinutes: Math.max(0, Number(oQuote.handMinutes) || 0),
   }
   if (Object.keys(oPrices.value).length) oClean.prices = oPrices.value
   else delete oClean.prices
@@ -114,16 +111,15 @@ async function remove() {
           <div class="text-caption text-medium-emphasis">Presupuesto del {{ formatDate(oDraft.date) }} · {{ sSource }}</div>
           <input v-model="oDraft.title" class="head__title" aria-label="Título del presupuesto" placeholder="Título" />
         </div>
-        <v-chip variant="tonal" :color="GALLERY_STATUS_COLOR[sStatus]" class="flex-none">{{ QUOTE_STATUS_TEXT[sStatus] }}</v-chip>
         <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bOpen = false" />
       </div>
       <v-divider />
       <v-card-text>
         <v-row dense>
           <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades" /></v-col>
-          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.finishingHours" type="number" min="0" step="0.25" label="Acabado" suffix="h/ud" /></v-col>
+          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.handMinutes" type="number" min="0" label="Trabajo extra" suffix="min/ud" /></v-col>
           <v-col cols="12" sm="6" class="d-flex align-center text-body-2 text-medium-emphasis">
-            Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar.
+            Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar. Tu tiempo y los precios siguen las reglas de hoy.
           </v-col>
         </v-row>
 
@@ -134,8 +130,8 @@ async function remove() {
             <span>Tier</span>
             <span>Precio por unidad</span>
             <span class="text-right">Total</span>
-            <span class="text-right">Beneficio/ud</span>
-            <span class="text-right">Margen</span>
+            <span class="text-right">Beneficio</span>
+            <span class="text-right">Tu hora</span>
           </div>
           <div v-for="oTier in aTiers" :key="oTier.oCircle.key" class="tier" :class="{ 'tier--fixed': oTier.bFixed }">
             <span class="font-weight-medium">{{ tierLabel(oTier.oCircle) }}</span>
@@ -149,17 +145,13 @@ async function remove() {
               inputmode="decimal"
               :aria-label="`Precio ${oTier.oCircle.publicName}`"
             />
-            <span class="text-right text-tabular">{{ formatEur(oTier.oQuote.fTotal) }}</span>
+            <span class="text-right text-tabular">{{ formatEur(oTier.oQuote.fTotal) }}<span v-if="oTier.oQuote.fFee" class="d-block text-caption text-medium-emphasis">con {{ formatEur(oTier.oQuote.fFee) }} de preparación</span></span>
             <span class="text-right text-tabular" :class="{ 'text-error': oTier.oQuote.fProfit < -0.004 }">{{ sSigned(oTier.oQuote.fProfit) }}</span>
-            <span class="text-right text-tabular text-medium-emphasis">{{ oTier.oQuote.fPrice > 0 ? `${formatNumber(Math.round(oTier.oQuote.fMarginPct * 100))} %` : '—' }}</span>
+            <span class="text-right text-tabular text-medium-emphasis">{{ oTier.oQuote.fHandHours > 0 && oTier.oQuote.fProfit > 0 ? `${formatEur(oTier.oQuote.fHourly)}/h` : '—' }}</span>
           </div>
         </div>
 
         <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow class="mt-4" />
-        <v-switch v-model="oDraft.published" color="primary" label="Publicar en las listas de precios" hide-details density="compact" />
-        <div class="text-caption text-medium-emphasis">
-          Sale en la lista de cada tier con su precio, la foto de su ficha de galería si la tiene y sin costes. Se sube con «Publicar».
-        </div>
       </v-card-text>
       <v-divider />
       <v-card-actions class="ga-2 flex-wrap">

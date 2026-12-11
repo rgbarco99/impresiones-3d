@@ -4,10 +4,8 @@
    disappears with its photos. GitHub Pages serves it after the next deploy. */
 
 import { GALLERY_SOURCE_DIR, PUBLIC_SITE_URL } from '../config'
-import { publicEntry, publicHash, publicPhotoPath, priceSharePage, sharePage, uniqueSlug, type PublicGallery, type PublicGalleryEntry } from '../domain/gallery'
-import { publicQuote, quoteHash, quotePhoto, type PublicPriceList } from '../domain/priceList'
-import { pricingOf, withShareKeys, type PricingSettings } from '../domain/pricing'
-import type { DataSet, Filament, GalleryEntry, Quote } from '../domain/types'
+import { publicEntry, publicHash, publicPhotoPath, sharePage, uniqueSlug, type PublicGallery, type PublicGalleryEntry } from '../domain/gallery'
+import type { DataSet, Filament, GalleryEntry } from '../domain/types'
 import { ConflictError, type FileWrite } from './github'
 import { photoCache } from './cache'
 import { blobToBase64 } from './images'
@@ -15,10 +13,7 @@ import { APP_REF, DATA_REF, useAuthStore } from '../stores/auth'
 
 export interface PublishResult {
   aEntries: GalleryEntry[] // entries with slug and fingerprint updated, to be saved
-  aQuotes: Quote[] // quotes with fingerprint updated, to be saved
-  oPricing: PricingSettings | null // rules with new share keys, to be saved
   iCards: number
-  iPriceItems: number
   iFiles: number
 }
 
@@ -61,23 +56,13 @@ async function photoBlob(sPath: string): Promise<Blob | null> {
   return oBlob
 }
 
-/**
- * Publishes the gallery and the tier price lists in one commit to the public
- * app repo. Costs never leave the app: lists carry only the price of their tier.
- */
+/** Publishes the gallery in one commit to the public app repo. Costs never leave the app. */
 export async function publishGallery(oData: DataSet, mFilaments: Map<string, Filament>): Promise<PublishResult> {
   const oClient = useAuthStore().oClient
   if (!oClient) throw new Error('Sin sesión: no se puede publicar.')
 
   const aPublished = oData.gallery.filter((oEntry) => oEntry.published)
   const mSlugs = assignSlugs(aPublished)
-  // Tier lists: every tier needs a share key before its first list is written
-  const oNewRules = withShareKeys(pricingOf(oData.settings))
-  const oRules = oNewRules ?? pricingOf(oData.settings)
-  const aQuoteItems = oData.quotes
-    .filter((oQuote) => oQuote.published)
-    .map((oQuote) => ({ oQuote, oItems: publicQuote(oQuote, oData, mFilaments, oRules, mSlugs), sPhoto: quotePhoto(oQuote, oData) }))
-    .sort((oLeft, oRight) => oLeft.oQuote.title.localeCompare(oRight.oQuote.title, 'es'))
   const aCards: { oEntry: GalleryEntry; oPublic: PublicGalleryEntry }[] = aPublished
     .map((oEntry) => ({ oEntry, oPublic: publicEntry(oEntry, oData, mFilaments, mSlugs.get(oEntry.id)!) }))
     .sort((oLeft, oRight) => oRight.oPublic.date.localeCompare(oLeft.oPublic.date) || oLeft.oPublic.title.localeCompare(oRight.oPublic.title, 'es'))
@@ -124,35 +109,6 @@ export async function publishGallery(oData: DataSet, mFilaments: Map<string, Fil
 
     const oGallery: PublicGallery = { generatedAt: new Date().toISOString(), entries: aCards.map(({ oPublic }) => oPublic) }
     want({ path: `${GALLERY_SOURCE_DIR}/galeria.json`, content: `${JSON.stringify(oGallery, null, 2)}\n` })
-    // Tier price lists, each with its own share page
-    const ogFor = (sPhoto: string | undefined) => {
-      if (!sPhoto) return undefined
-      if (/^https?:/i.test(sPhoto)) return sPhoto
-      const sJpeg = `${GALLERY_SOURCE_DIR}/fotos/${sPhoto.split('/').pop()!.replace(/\.\w+$/, '')}.og.jpg`
-      return oWanted.has(sJpeg) ? `${PUBLIC_SITE_URL}galeria/fotos/${sJpeg.split('/').pop()}` : undefined
-    }
-    for (const { oQuote, sPhoto } of aQuoteItems) {
-      if (!sPhoto || /^https?:/i.test(sPhoto)) continue
-      const sTarget = `${GALLERY_SOURCE_DIR}/${publicPhotoPath(sPhoto)}`
-      oWanted.add(sTarget)
-      if (oExisting.has(sTarget) || aFiles.some((oFile) => oFile.path === sTarget)) continue
-      const oBlob = await photoBlob(sPhoto)
-      if (!oBlob) throw new Error(`No se encuentra la imagen ${sPhoto} del presupuesto «${oQuote.title}».`)
-      aFiles.push({ path: sTarget, content: await blobToBase64(oBlob), encoding: 'base64' })
-    }
-    for (const oCircle of oRules.circles) {
-      const oList: PublicPriceList = {
-        tier: oCircle.publicName,
-        generatedAt: new Date().toISOString(),
-        items: aQuoteItems.map(({ oItems }) => oItems[oCircle.key]),
-      }
-      want({ path: `${GALLERY_SOURCE_DIR}/precios/${oCircle.shareKey}.json`, content: `${JSON.stringify(oList, null, 2)}\n` })
-      want({
-        path: `${GALLERY_SOURCE_DIR}/precios/${oCircle.shareKey}/index.html`,
-        content: priceSharePage(oCircle.publicName, oCircle.shareKey!, oList.items.length, PUBLIC_SITE_URL, ogFor(aQuoteItems.find(({ sPhoto }) => sPhoto)?.sPhoto)),
-      })
-    }
-
     // Gallery page preview: the cover of the newest card
     const sFirstCover = aCards.find(({ oEntry }) => oEntry.photos[0] && !/^https?:/i.test(oEntry.photos[0]))?.oEntry.photos[0]
     const sCoverName = sFirstCover?.split('/').pop()!.replace(/\.\w+$/, '')
@@ -163,8 +119,7 @@ export async function publishGallery(oData: DataSet, mFilaments: Map<string, Fil
 
     try {
       const sCards = aCards.length === 1 ? '1 ficha' : `${aCards.length} fichas`
-      const sPrices = aQuoteItems.length === 1 ? '1 precio' : `${aQuoteItems.length} precios`
-      await oClient.commit(APP_REF, sHead, aFiles, `galería: ${sCards} y ${sPrices} publicados`)
+      await oClient.commit(APP_REF, sHead, aFiles, `galería: ${sCards} publicadas`)
     } catch (oError) {
       if (oError instanceof ConflictError && iAttempt < 2) continue
       throw oError
@@ -184,18 +139,6 @@ export async function publishGallery(oData: DataSet, mFilaments: Map<string, Fil
         return oRest
       })
       .filter((oEntry): oEntry is GalleryEntry => !!oEntry)
-    const aQuotes = oData.quotes
-      .map((oQuote): Quote | null => {
-        const oItem = aQuoteItems.find(({ oQuote: oCandidate }) => oCandidate.id === oQuote.id)
-        if (oItem) {
-          const sHash = quoteHash(oItem.oItems)
-          return oQuote.publishedHash === sHash ? null : { ...oQuote, publishedHash: sHash, publishedAt: sNow }
-        }
-        if (!oQuote.publishedHash) return null
-        const { publishedHash: _sHash, publishedAt: _sAt, ...oRest } = oQuote
-        return oRest
-      })
-      .filter((oQuote): oQuote is Quote => !!oQuote)
-    return { aEntries, aQuotes, oPricing: oNewRules, iCards: aCards.length, iPriceItems: aQuoteItems.length, iFiles: aFiles.length }
+    return { aEntries, iCards: aCards.length, iFiles: aFiles.length }
   }
 }

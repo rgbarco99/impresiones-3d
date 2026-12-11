@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PRICING, type CostBasis } from './pricing'
-import { customerFigures, itemStock, lastPrices, lineForQuote, priceLine, productKey, saleTotals, salesBreakdown, salesFigures, soldUnits } from './sales'
+import { customerFigures, itemStock, lastPrices, lineForQuote, priceLine, productKey, saleFee, saleTotals, salesBreakdown, salesFigures, soldUnits } from './sales'
 import type { PrintCosts } from './calc'
 import type { Print, Project, Quote, Sale, SaleLine } from './types'
 
 const line = (oFields: Partial<SaleLine>): SaleLine => ({
-  id: Math.random().toString(36).slice(2), source: 'print', printId: 'p1', title: 'Soporte', units: 1, price: 3, suggestedPrice: 3, unitCost: 1, finishingHours: 0, ...oFields,
+  id: Math.random().toString(36).slice(2), source: 'print', printId: 'p1', title: 'Soporte', units: 1, price: 3, suggestedPrice: 3, unitCost: 1, handMinutes: 0, ...oFields,
 })
 const sale = (oFields: Partial<Sale>): Sale => ({
   id: Math.random().toString(36).slice(2), createdAt: '', updatedAt: '', date: '2026-12-01', circle: 'friend', commissionPct: 0, status: 'Entregada', paid: true,
-  lines: [line({})], extras: [], discount: 0, ...oFields,
+  lines: [line({})], orderFee: 0, orderCost: 0, extras: [], discount: 0, ...oFields,
 })
 const oBasis: CostBasis = { fFilament: 1, fElectricity: 0.1, fAmortization: 0.4, fMinutes: 120, fGrams: 50, bFailuresIncluded: false, bEstimated: false }
 
@@ -18,15 +18,17 @@ describe('saleTotals', () => {
     const oTotals = saleTotals(sale({
       lines: [line({ units: 2, price: 5, unitCost: 1.5 })],
       extras: [{ label: 'Envío', cost: 4, charged: 4.5 }],
+      orderFee: 2,
+      orderCost: 0.5,
       discount: 1,
       commissionPct: 10,
     }))
     expect(oTotals.fLines).toBe(10)
-    expect(oTotals.fCharged).toBe(13.5)
-    expect(oTotals.fCommission).toBeCloseTo(1.35, 6)
-    expect(oTotals.fCost).toBeCloseTo(3 + 4 + 1.35, 6)
-    expect(oTotals.fProfit).toBeCloseTo(13.5 - 8.35, 6)
-    expect(oTotals.fMarginPct).toBeCloseTo((13.5 - 8.35) / 13.5, 6)
+    expect(oTotals.fCharged).toBe(15.5)
+    expect(oTotals.fCommission).toBeCloseTo(1.55, 6)
+    expect(oTotals.fCost).toBeCloseTo(3 + 4.5 + 1.55, 6)
+    expect(oTotals.fProfit).toBeCloseTo(15.5 - 9.05, 6)
+    expect(oTotals.fMarginPct).toBeCloseTo((15.5 - 9.05) / 15.5, 6)
     expect(oTotals.iUnits).toBe(2)
   })
 
@@ -68,15 +70,22 @@ describe('stock', () => {
 
 describe('pricing a line', () => {
   it('suggests the tier price and freezes the real cost of the calculator', () => {
+    // 1,5 + 8 min at 6 €/h = 2,30 → 2,50
     const oFriend = priceLine(oBasis, 'friend', DEFAULT_PRICING, 0, 0.1)
-    expect(oFriend.fSuggested).toBe(1.5)
+    expect(oFriend.fSuggested).toBe(2.5)
     expect(oFriend.fUnitCost).toBeCloseTo(1.5 * 1.1, 6)
     expect(priceLine(oBasis, 'friend', DEFAULT_PRICING, 0, 0.1, 4).fSuggested).toBe(4)
   })
 
+  it('charges the order fee once, raised to the minimum order, with its packing cost', () => {
+    expect(saleFee('customer', DEFAULT_PRICING, 20)).toEqual({ fFee: 6, fCost: 0.5, fTopUp: 0 })
+    expect(saleFee('customer', DEFAULT_PRICING, 2)).toEqual({ fFee: 8, fCost: 0.5, fTopUp: 2 })
+    expect(saleFee('family', DEFAULT_PRICING, 2)).toEqual({ fFee: 0, fCost: 0, fTopUp: 0 })
+  })
+
   it('turns a quote into a line of its print, its piece or the order', () => {
-    const oQuote = { id: 'q', title: 'Gato', source: 'file', units: 3, finishingHours: 0.5 } as Quote
-    expect(lineForQuote(oQuote)).toMatchObject({ source: 'quote', quoteId: 'q', units: 1, finishingHours: 0.5 })
+    const oQuote = { id: 'q', title: 'Gato', source: 'file', units: 3, handMinutes: 20 } as Quote
+    expect(lineForQuote(oQuote)).toMatchObject({ source: 'quote', quoteId: 'q', units: 1, handMinutes: 20 })
     expect(lineForQuote({ ...oQuote, source: 'print', printId: 'p1' })).toMatchObject({ source: 'print', printId: 'p1', quoteId: 'q', units: 3 })
   })
 })

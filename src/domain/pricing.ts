@@ -1,7 +1,11 @@
-/* Sale prices. A cost basis per unit (real, from a print or piece, or
-   estimated, from a sliced .3mf or typed by hand) becomes one suggested price
-   per customer circle: each circle decides which costs are passed on, the
-   margin, a platform commission, a minimum and how to round. */
+/* Sale prices, priced the way small print shops do it:
+     price = (real costs + your hands-on time + printer time) / (1 − commission − margin)
+   A cost basis per unit (real, from a print or piece, or estimated, from a
+   sliced .3mf or typed by hand) becomes one price per customer tier. Each tier
+   decides which costs are passed on, how much of your hourly rate is charged,
+   whether printer time is charged, the margin kept on the price, a platform
+   commission, a minimum per order and how to round. Work that happens once per
+   order (preparing it, packing and handing it over) is a separate order fee. */
 
 import { currentRates, isClosed, pricePerGram, type PrintCosts } from './calc'
 import { bestSpool } from './colors'
@@ -12,46 +16,78 @@ export type CircleKey = 'family' | 'friend' | 'friendOfFriend' | 'customer' | 'p
 export interface PricingCircle {
   key: CircleKey
   name: string // private name (Familia, Amigo…)
-  publicName: string // what shared price lists show (T1, T2…)
-  shareKey?: string // random part of the shared price list address, created on first publish
+  publicName: string // short name (T1, T2…)
+  shareKey?: string // legacy: address of the old public price lists
   electricity: boolean
   amortization: boolean
   failures: boolean // surcharge for the failure rate of the recent period
-  finishing: boolean // finishing / painting hours at the hourly rate
-  packaging: boolean
-  marginPct: number // on the cost passed on
-  commissionPct: number // share of the final price kept by a platform
-  minPrice: number // per unit
-  rounding: number // round up to this step (0 = cents)
+  packaging: boolean // packing materials, once per order
+  laborPct: number // share of your hourly rate charged for hands-on time (0–100)
+  machine: boolean // printer time at the machine rate
+  marginPct: number // share of the price kept as profit
+  commissionPct: number // share of the price kept by a platform
+  minOrder: number // minimum for a whole order
+  rounding: number // round prices up to this step (0 = cents)
+}
+
+/** Minutes of hands-on work that do not depend on the piece. */
+export interface HandMinutes {
+  order: number // per order: slicing, checking files, talking to the customer
+  plate: number // per plate: removing the parts, cleaning and changing the plate
+  piece: number // per piece: supports, brim, cleaning
+  delivery: number // per order: packing and handing over
 }
 
 export interface PricingSettings {
-  finishingRate: number // € per hour of finishing or painting
-  packagingCost: number // € per unit
+  version: 2
+  laborRate: number // € per hour of your hands-on time, what a stranger pays for it
+  machineRate: number // € per printer hour charged on top of its costs
+  packagingCost: number // € per order
   failureWindowDays: number
+  minutes: HandMinutes
   circles: PricingCircle[]
 }
 
 export const DEFAULT_PRICING: PricingSettings = {
-  finishingRate: 8,
+  version: 2,
+  laborRate: 15,
+  machineRate: 0.5,
   packagingCost: 0.5,
   failureWindowDays: 90,
+  minutes: { order: 10, plate: 5, piece: 3, delivery: 5 },
   circles: [
-    { key: 'family', name: 'Familia', publicName: 'T1', electricity: false, amortization: false, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.1 },
-    { key: 'friend', name: 'Amigo', publicName: 'T2', electricity: true, amortization: true, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.5 },
-    { key: 'friendOfFriend', name: 'Amigo de un amigo', publicName: 'T3', electricity: true, amortization: true, failures: true, finishing: true, packaging: false, marginPct: 30, commissionPct: 0, minPrice: 2, rounding: 0.5 },
-    { key: 'customer', name: 'Cliente', publicName: 'T4', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 0, minPrice: 5, rounding: 1 },
-    { key: 'platform', name: 'Tienda o plataforma', publicName: 'T5', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 12, minPrice: 6, rounding: 1 },
+    { key: 'family', name: 'Familia', publicName: 'T1', electricity: false, amortization: false, failures: false, packaging: false, laborPct: 0, machine: false, marginPct: 0, commissionPct: 0, minOrder: 0, rounding: 0.1 },
+    { key: 'friend', name: 'Amigo', publicName: 'T2', electricity: true, amortization: true, failures: false, packaging: false, laborPct: 40, machine: false, marginPct: 0, commissionPct: 0, minOrder: 0, rounding: 0.5 },
+    { key: 'friendOfFriend', name: 'Amigo de un amigo', publicName: 'T3', electricity: true, amortization: true, failures: true, packaging: false, laborPct: 70, machine: true, marginPct: 10, commissionPct: 0, minOrder: 5, rounding: 0.5 },
+    { key: 'customer', name: 'Cliente', publicName: 'T4', electricity: true, amortization: true, failures: true, packaging: true, laborPct: 100, machine: true, marginPct: 25, commissionPct: 0, minOrder: 10, rounding: 1 },
+    { key: 'platform', name: 'Tienda o plataforma', publicName: 'T5', electricity: true, amortization: true, failures: true, packaging: true, laborPct: 100, machine: true, marginPct: 25, commissionPct: 12, minOrder: 12, rounding: 1 },
   ],
 }
 
-/** Pricing rules in force: the saved ones, completed with the defaults for anything missing. */
+/** Highest margin + commission allowed: the price divides by what is left. */
+export const MAX_SHARE = 0.9
+
+/**
+ * Pricing rules in force: the saved ones, completed with the defaults. Rules
+ * saved before version 2 used another formula: only their names are kept.
+ */
 export function pricingOf(oSettings: Pick<Settings, 'pricing'>): PricingSettings {
-  const oSaved = oSettings.pricing
+  const oSaved = oSettings.pricing as Partial<PricingSettings> | undefined
   if (!oSaved) return structuredClone(DEFAULT_PRICING)
+  if (oSaved.version !== 2) {
+    return {
+      ...structuredClone(DEFAULT_PRICING),
+      circles: DEFAULT_PRICING.circles.map((oDefault) => {
+        const oOld = oSaved.circles?.find((oCircle) => oCircle.key === oDefault.key)
+        return { ...oDefault, ...(oOld ? { name: oOld.name || oDefault.name, publicName: oOld.publicName || oDefault.publicName } : {}) }
+      }),
+    }
+  }
   return {
-    ...DEFAULT_PRICING,
+    ...structuredClone(DEFAULT_PRICING),
     ...oSaved,
+    version: 2,
+    minutes: { ...DEFAULT_PRICING.minutes, ...oSaved.minutes },
     circles: DEFAULT_PRICING.circles.map((oDefault) => ({ ...oDefault, ...oSaved.circles?.find((oCircle) => oCircle.key === oDefault.key) })),
   }
 }
@@ -65,6 +101,7 @@ export interface CostBasis {
   fAmortization: number
   fMinutes: number // machine time per unit
   fGrams: number
+  fPlates?: number // plates per unit (plate changes); missing in old quotes = one per unit
   bFailuresIncluded: boolean // a piece in parts already carries its own failed attempts
   bEstimated: boolean // from a slicing or typed values, not from a finished print
 }
@@ -81,14 +118,16 @@ const perUnit = (oCosts: Pick<PrintCosts, 'fFilament' | 'fElectricity' | 'fAmort
 }
 
 export function basisFromPrint(oPrint: Print, oCosts: PrintCosts): CostBasis {
-  return { ...perUnit(oCosts, oPrint.units), bFailuresIncluded: false, bEstimated: false }
+  return { ...perUnit(oCosts, oPrint.units), fPlates: 1 / Math.max(1, oPrint.units || 1), bFailuresIncluded: false, bEstimated: false }
 }
 
 /** Piece in parts: every closed part, failed attempts included, over the complete pieces. */
 export function basisFromProject(sProjectId: string, iPieces: number, aPrints: Print[], mCosts: Map<string, PrintCosts>): CostBasis {
   const oSum = { fFilament: 0, fElectricity: 0, fAmortization: 0, fHours: 0, fGrams: 0 }
+  let iPlates = 0
   for (const oPrint of aPrints) {
     if (oPrint.projectId !== sProjectId || !isClosed(oPrint)) continue
+    iPlates++ // failed attempts also took a plate change
     const oCosts = mCosts.get(oPrint.id)
     if (!oCosts) continue
     oSum.fFilament += oCosts.fFilament
@@ -97,7 +136,7 @@ export function basisFromProject(sProjectId: string, iPieces: number, aPrints: P
     oSum.fHours += oCosts.fHours
     oSum.fGrams += oCosts.fGrams
   }
-  return { ...perUnit(oSum, iPieces), bFailuresIncluded: true, bEstimated: false }
+  return { ...perUnit(oSum, iPieces), fPlates: iPlates / Math.max(1, iPieces), bFailuresIncluded: true, bEstimated: false }
 }
 
 /** Average price per gram of the spools of a material type (PLA, PETG…), or of all spools. */
@@ -141,7 +180,7 @@ export function basisFromPlates(aPlates: EstimatedPlate[], iUnits: number, oData
     oSum.fElectricity += oPlate.minutes > 0 ? (oRates.startupKwh + oRates.runningKw * fHours) * oRates.eurPerKwh : 0
     oSum.fAmortization += fHours * oRates.amortEurPerHour
   }
-  return { ...perUnit(oSum, iUnits), bFailuresIncluded: false, bEstimated: true }
+  return { ...perUnit(oSum, iUnits), fPlates: aPlates.length / Math.max(1, iUnits), bFailuresIncluded: false, bEstimated: true }
 }
 
 /** Typed by hand: grams at a price per kilo, machine time and number of plates (start-ups). */
@@ -165,6 +204,7 @@ export function basisFromManual(
       },
       iUnits,
     ),
+    fPlates: iPlates / Math.max(1, iUnits),
     bFailuresIncluded: false,
     bEstimated: true,
   }
@@ -193,70 +233,155 @@ export function failureRate(aPrints: Print[], mCosts: Map<string, PrintCosts>, s
   return { fRate: fOk > 0 ? fFailed / fOk : 0, iFailed, iOk }
 }
 
-/* ── Price per circle ───────────────────────────────────────────────── */
+/* ── Price per tier ─────────────────────────────────────────────────── */
+
+export type PriceLineKey = 'filament' | 'electricity' | 'amortization' | 'failures' | 'labor' | 'machine' | 'orderLabor' | 'packaging'
 
 export interface PriceLine {
-  sKey: 'filament' | 'electricity' | 'amortization' | 'failures' | 'finishing' | 'packaging'
+  sKey: PriceLineKey
   sLabel: string
-  fValue: number
-}
-
-export interface CircleQuote {
-  oCircle: PricingCircle
-  aLines: PriceLine[] // what is passed on, per unit
-  fPassedOn: number
-  fPrice: number // per unit, after margin, commission, minimum and rounding
-  fTotal: number // × units
-  fCommission: number // per unit
-  fRealCost: number // per unit: filament, electricity, amortization, expected failures and packaging when used
-  fProfit: number // per unit: price − commission − real cost (finishing time is the maker's pay)
-  fMarginPct: number // profit / price
-  bAtMinimum: boolean
+  fValue: number // € passed on (per unit or per order)
+  sDetail?: string // how it was worked out
 }
 
 export interface QuoteInput {
   oBasis: CostBasis
-  iUnits: number
-  fFinishingHours: number // per unit
+  iUnits: number // units of the order
+  fHandMinutes: number // extra hands-on minutes per unit for this piece (assembly, gluing, painting)
   fFailureRate: number
 }
 
+/** What a tier charges, split into what is paid per unit and once per order. */
+export interface CircleQuote {
+  oCircle: PricingCircle
+  aUnitLines: PriceLine[]
+  fUnitBase: number // per unit, before margin and commission
+  fSuggested: number // unit price by the rule
+  fPrice: number // unit price in force (the rule or a typed one)
+  aOrderLines: PriceLine[]
+  fOrderBase: number
+  fFee: number // order fee (preparation and delivery), raised to reach the minimum
+  fTopUp: number // part of the fee that only reaches the minimum order
+  iUnits: number
+  fTotal: number // units × price + fee
+  fCommission: number // on the total
+  fUnitRealCost: number // filament, electricity, amortization and expected failures
+  fOrderRealCost: number // packing materials
+  fRealCost: number // order total
+  fProfit: number // total − commission − real cost
+  fMarginPct: number // profit / total
+  fHandHours: number // your hands-on time for the order
+  fHourly: number // profit per hands-on hour (0 without hands-on time)
+  fMachineHours: number
+  bAtMinimum: boolean
+}
+
 export const roundUp = (fValue: number, fStep: number): number => {
+  if (fValue <= 0) return 0
   if (fStep <= 0) return Math.ceil(fValue * 100 - 1e-6) / 100
   return Math.round(Math.ceil(fValue / fStep - 1e-6) * fStep * 100) / 100
 }
 
-export function quoteCircle(oCircle: PricingCircle, oInput: QuoteInput, oRules: Pick<PricingSettings, 'finishingRate' | 'packagingCost'>): CircleQuote {
+const sMin = (fMinutes: number) => `${Math.round(fMinutes * 10) / 10} min`.replace('.', ',')
+const sHours = (fMinutes: number) => {
+  const iMinutes = Math.round(fMinutes)
+  return iMinutes >= 60 ? `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min` : `${iMinutes} min`
+}
+const sEur = (fValue: number) => `${(Math.round(fValue * 100) / 100).toFixed(2).replace('.', ',')} €`
+const divisorOf = (oCircle: PricingCircle) => 1 - Math.min(MAX_SHARE, Math.max(0, (oCircle.commissionPct + oCircle.marginPct) / 100))
+
+/** Hands-on minutes per unit: the piece itself, its share of plate changes and the extra work of this piece. */
+export function unitHandMinutes(oBasis: CostBasis, fExtra: number, oMinutes: HandMinutes): number {
+  return oMinutes.piece + oMinutes.plate * (oBasis.fPlates ?? 1) + Math.max(0, fExtra)
+}
+export const orderHandMinutes = (oMinutes: HandMinutes): number => oMinutes.order + oMinutes.delivery
+
+/** Unit part of a tier's price: costs passed on, your time and the printer, before margin and commission. */
+export function unitLines(oCircle: PricingCircle, oInput: Omit<QuoteInput, 'iUnits'>, oRules: Pick<PricingSettings, 'laborRate' | 'machineRate' | 'minutes'>): PriceLine[] {
   const { oBasis } = oInput
-  const fMachine = oBasis.fFilament + oBasis.fElectricity + oBasis.fAmortization
-  const fFailures = oBasis.bFailuresIncluded ? 0 : fMachine * oInput.fFailureRate
-  const aLines: PriceLine[] = [{ sKey: 'filament', sLabel: 'Filamento', fValue: oBasis.fFilament }]
+  const fMachineCost = oBasis.fFilament + oBasis.fElectricity + oBasis.fAmortization
+  const fFailures = oBasis.bFailuresIncluded ? 0 : fMachineCost * oInput.fFailureRate
+  const aLines: PriceLine[] = [{ sKey: 'filament', sLabel: 'Filamento', fValue: oBasis.fFilament, sDetail: `${Math.round(oBasis.fGrams * 10) / 10} g`.replace('.', ',') }]
   if (oCircle.electricity) aLines.push({ sKey: 'electricity', sLabel: 'Luz', fValue: oBasis.fElectricity })
   if (oCircle.amortization) aLines.push({ sKey: 'amortization', sLabel: 'Amortización', fValue: oBasis.fAmortization })
-  if (oCircle.failures && fFailures > 0) aLines.push({ sKey: 'failures', sLabel: 'Recargo por fallos', fValue: fFailures })
-  if (oCircle.finishing && oInput.fFinishingHours > 0) aLines.push({ sKey: 'finishing', sLabel: 'Acabado', fValue: oInput.fFinishingHours * oRules.finishingRate })
-  if (oCircle.packaging && oRules.packagingCost > 0) aLines.push({ sKey: 'packaging', sLabel: 'Embalaje', fValue: oRules.packagingCost })
+  if (oCircle.failures && fFailures > 0) aLines.push({ sKey: 'failures', sLabel: 'Fallos esperados', fValue: fFailures, sDetail: `${Math.round(oInput.fFailureRate * 1000) / 10} %`.replace('.', ',') })
+  const fMinutes = unitHandMinutes(oBasis, oInput.fHandMinutes, oRules.minutes)
+  if (oCircle.laborPct > 0 && fMinutes > 0) {
+    const fRate = (oRules.laborRate * oCircle.laborPct) / 100
+    aLines.push({ sKey: 'labor', sLabel: 'Tu tiempo', fValue: (fMinutes / 60) * fRate, sDetail: `${sMin(fMinutes)} a ${sEur(fRate)}/h` })
+  }
+  if (oCircle.machine && oRules.machineRate > 0 && oBasis.fMinutes > 0) {
+    aLines.push({ sKey: 'machine', sLabel: 'Uso de la impresora', fValue: (oBasis.fMinutes / 60) * oRules.machineRate, sDetail: `${sHours(oBasis.fMinutes)} a ${sEur(oRules.machineRate)}/h` })
+  }
+  return aLines
+}
 
-  const fPassedOn = aLines.reduce((fSum, oLine) => fSum + oLine.fValue, 0)
-  const fBeforeCommission = fPassedOn * (1 + oCircle.marginPct / 100)
-  const fCommissionShare = Math.min(0.95, Math.max(0, oCircle.commissionPct / 100))
-  const fRaw = fBeforeCommission / (1 - fCommissionShare)
-  const bAtMinimum = fRaw < oCircle.minPrice
-  const fPrice = roundUp(Math.max(fRaw, oCircle.minPrice), oCircle.rounding)
-  const fCommission = fPrice * fCommissionShare
-  const fRealCost = fMachine + fFailures + (oCircle.packaging ? oRules.packagingCost : 0)
-  const fProfit = fPrice - fCommission - fRealCost
+/** Order part: preparing, packing and handing over, and the packing materials. Same for any piece. */
+export function orderLines(oCircle: PricingCircle, oRules: Pick<PricingSettings, 'laborRate' | 'packagingCost' | 'minutes'>): PriceLine[] {
+  const aLines: PriceLine[] = []
+  const fMinutes = orderHandMinutes(oRules.minutes)
+  if (oCircle.laborPct > 0 && fMinutes > 0) {
+    const fRate = (oRules.laborRate * oCircle.laborPct) / 100
+    aLines.push({ sKey: 'orderLabor', sLabel: 'Preparar y entregar', fValue: (fMinutes / 60) * fRate, sDetail: `${sMin(fMinutes)} a ${sEur(fRate)}/h` })
+  }
+  if (oCircle.packaging && oRules.packagingCost > 0) aLines.push({ sKey: 'packaging', sLabel: 'Embalaje', fValue: oRules.packagingCost })
+  return aLines
+}
+
+/** Order fee of a tier on its own (for carts and sales): preparation, delivery and packing after margin and commission. */
+export function orderFee(oCircle: PricingCircle, oRules: Pick<PricingSettings, 'laborRate' | 'packagingCost' | 'minutes'>): number {
+  const fBase = orderLines(oCircle, oRules).reduce((fSum, oLine) => fSum + oLine.fValue, 0)
+  return roundUp(fBase / divisorOf(oCircle), oCircle.rounding)
+}
+
+/** Order fee raised so the order reaches the tier's minimum. */
+export function feeWithMinimum(oCircle: PricingCircle, fGoods: number, fFee: number): { fFee: number; fTopUp: number } {
+  const fTopUp = Math.max(0, Math.round((oCircle.minOrder - fGoods - fFee) * 100) / 100)
+  return { fFee: fFee + fTopUp, fTopUp }
+}
+
+export function quoteCircle(oCircle: PricingCircle, oInput: QuoteInput, oRules: PricingSettings, fFixedPrice?: number): CircleQuote {
+  const { oBasis } = oInput
+  const iUnits = Math.max(1, Math.round(oInput.iUnits || 1))
+  const fDivisor = divisorOf(oCircle)
+  const aUnitLines = unitLines(oCircle, oInput, oRules)
+  const fUnitBase = aUnitLines.reduce((fSum, oLine) => fSum + oLine.fValue, 0)
+  const fSuggested = roundUp(fUnitBase / fDivisor, oCircle.rounding)
+  const fPrice = fFixedPrice !== undefined && Number.isFinite(fFixedPrice) && fFixedPrice >= 0 ? fFixedPrice : fSuggested
+  const aOrderLines = orderLines(oCircle, oRules)
+  const fOrderBase = aOrderLines.reduce((fSum, oLine) => fSum + oLine.fValue, 0)
+  const { fFee, fTopUp } = feeWithMinimum(oCircle, fPrice * iUnits, roundUp(fOrderBase / fDivisor, oCircle.rounding))
+  const fTotal = Math.round((fPrice * iUnits + fFee) * 100) / 100
+
+  const fMachineCost = oBasis.fFilament + oBasis.fElectricity + oBasis.fAmortization
+  const fUnitRealCost = fMachineCost + (oBasis.bFailuresIncluded ? 0 : fMachineCost * oInput.fFailureRate)
+  const fOrderRealCost = oCircle.packaging ? oRules.packagingCost : 0
+  const fRealCost = fUnitRealCost * iUnits + fOrderRealCost
+  const fCommission = fTotal * Math.min(MAX_SHARE, Math.max(0, oCircle.commissionPct / 100))
+  const fProfit = fTotal - fCommission - fRealCost
+  const fHandHours = (unitHandMinutes(oBasis, oInput.fHandMinutes, oRules.minutes) * iUnits + orderHandMinutes(oRules.minutes)) / 60
   return {
     oCircle,
-    aLines,
-    fPassedOn,
+    aUnitLines,
+    fUnitBase,
+    fSuggested,
     fPrice,
-    fTotal: Math.round(fPrice * Math.max(1, oInput.iUnits) * 100) / 100,
+    aOrderLines,
+    fOrderBase,
+    fFee,
+    fTopUp,
+    iUnits,
+    fTotal,
     fCommission,
+    fUnitRealCost,
+    fOrderRealCost,
     fRealCost,
     fProfit,
-    fMarginPct: fPrice > 0 ? fProfit / fPrice : 0,
-    bAtMinimum,
+    fMarginPct: fTotal > 0 ? fProfit / fTotal : 0,
+    fHandHours,
+    fHourly: fHandHours > 0 ? fProfit / fHandHours : 0,
+    fMachineHours: (oBasis.fMinutes * iUnits) / 60,
+    bAtMinimum: fTopUp > 0,
   }
 }
 
@@ -266,19 +391,11 @@ export const quoteAll = (oRules: PricingSettings, oInput: QuoteInput): CircleQuo
 export const tierLabel = (oCircle: Pick<PricingCircle, 'name' | 'publicName'>): string =>
   oCircle.publicName && oCircle.publicName !== oCircle.name ? `${oCircle.publicName} · ${oCircle.name}` : oCircle.name
 
-/** Same rule with a price fixed by hand: commission and profit follow that price. */
-export function withPrice(oQuote: CircleQuote, fPrice: number, iUnits: number): CircleQuote {
-  const fCommissionShare = Math.min(0.95, Math.max(0, oQuote.oCircle.commissionPct / 100))
-  const fCommission = fPrice * fCommissionShare
-  const fProfit = fPrice - fCommission - oQuote.fRealCost
-  return { ...oQuote, fPrice, fTotal: Math.round(fPrice * Math.max(1, iUnits) * 100) / 100, fCommission, fProfit, fMarginPct: fPrice > 0 ? fProfit / fPrice : 0, bAtMinimum: false }
-}
-
 /** Saved inputs of a quote, enough to price it again with the rules in force. */
 export interface PricedItem {
   basis: CostBasis
   units: number
-  finishingHours: number
+  handMinutes: number
   failureRate: number
   prices?: Partial<Record<CircleKey, number>> // per unit, fixed by hand
 }
@@ -291,24 +408,17 @@ export interface TierPrice {
 }
 
 export function tierPrices(oItem: PricedItem, oRules: PricingSettings): TierPrice[] {
-  const oInput: QuoteInput = { oBasis: oItem.basis, iUnits: oItem.units, fFinishingHours: oItem.finishingHours, fFailureRate: oItem.failureRate }
+  const oInput: QuoteInput = { oBasis: oItem.basis, iUnits: oItem.units, fHandMinutes: oItem.handMinutes || 0, fFailureRate: oItem.failureRate }
   return oRules.circles.map((oCircle) => {
-    const oSuggested = quoteCircle(oCircle, oInput, oRules)
     const fFixed = oItem.prices?.[oCircle.key]
     const bFixed = fFixed !== undefined && Number.isFinite(fFixed)
-    return { oCircle, fSuggested: oSuggested.fPrice, bFixed, oQuote: bFixed ? withPrice(oSuggested, fFixed, oItem.units) : oSuggested }
+    const oQuote = quoteCircle(oCircle, oInput, oRules, bFixed ? fFixed : undefined)
+    return { oCircle, fSuggested: oQuote.fSuggested, bFixed, oQuote }
   })
 }
 
-/** Random part of a shared price list address: hard to guess, not secret (the app repo is public). */
-export function newShareKey(): string {
-  const aBytes = crypto.getRandomValues(new Uint8Array(6))
+/** Random part of an address or code: hard to guess. */
+export function newShareKey(iLength = 6): string {
+  const aBytes = crypto.getRandomValues(new Uint8Array(iLength))
   return Array.from(aBytes, (iByte) => (iByte % 36).toString(36)).join('')
 }
-
-/** Rules with a share key for every tier; returns null when nothing had to be added. */
-export function withShareKeys(oRules: PricingSettings): PricingSettings | null {
-  if (oRules.circles.every((oCircle) => oCircle.shareKey)) return null
-  return { ...oRules, circles: oRules.circles.map((oCircle) => (oCircle.shareKey ? oCircle : { ...oCircle, shareKey: newShareKey() })) }
-}
-

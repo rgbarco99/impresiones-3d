@@ -235,6 +235,10 @@ html {
   --chart-amortization: #7651b8;
   --chart-grid: #e7e8eb;
   --chart-axis: #c2c5ca;
+  /* Split of a price: real cost (neutral), what is left for the maker, platform commission */
+  --chart-cost: #a7acb4;
+  --chart-earn: #008f73;
+  --chart-fee: #6a4ce2;
 }
 .v-theme--dark {
   --chart-filament: #c9932e;
@@ -242,4 +246,7 @@ html {
   --chart-amortization: #a98ae0;
   --chart-grid: #30353d;
   --chart-axis: #4a505a;
+  --chart-cost: #6b717b;
+  --chart-earn: #00b894;
+  --chart-fee: #9887ef;
 }
