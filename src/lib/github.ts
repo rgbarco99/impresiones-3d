@@ -14,6 +14,7 @@ export interface FileWrite {
   path: string
   content: string
   encoding?: 'utf-8' | 'base64' // base64 = binary file (images)
+  delete?: boolean // remove the path in this commit (content is ignored)
 }
 
 export class GitHubError extends Error {
@@ -134,6 +135,7 @@ export class GitHubClient {
     // Inline tree content must be text: binary files are uploaded as blobs first
     const aEntries = await Promise.all(
       aFiles.map(async (oFile) => {
+        if (oFile.delete) return { path: oFile.path, mode: '100644', type: 'blob', sha: null }
         if (oFile.encoding !== 'base64') return { path: oFile.path, mode: '100644', type: 'blob', content: oFile.content }
         const oBlob = await this.json<{ sha: string }>(`${sBase}/git/blobs`, {
           method: 'POST',

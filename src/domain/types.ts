@@ -186,18 +186,26 @@ export interface ShoppingItem extends BaseRecord {
 
 /* ── Gallery ──────────────────────────────────────────────────────── */
 
+/**
+ * Gallery card. Only the public fields (title, description, photos, credits,
+ * licence and what is derived from the linked print: materials, colours and
+ * optionally time) are published; costs, notes and commercialUse never are.
+ */
 export interface GalleryEntry extends BaseRecord {
   title: string
+  slug?: string // address of the public card, fixed once published
   description?: string
   printId?: string
   projectId?: string
-  photos: string[]
+  photos: string[] // first one is the cover
   designer?: string
   creditUrl?: string
   license?: string
-  commercialUse?: boolean
+  commercialUse?: boolean // internal: whether the licence allows selling it
   showPrintTime: boolean
   published: boolean
+  publishedHash?: string // fingerprint of what is online, to spot unpublished changes
+  publishedAt?: IsoDateTime
 }
 
 /* ── Settings (single object) ─────────────────────────────────────── */

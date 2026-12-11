@@ -32,7 +32,11 @@ export default defineConfig({
       workbox: {
         // App shell only: data always comes from the GitHub API, never from the service worker
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // The public gallery changes without a new build: never precached, and its
+        // share pages (galeria/<ficha>/) are real pages, not the app
+        globIgnores: ['galeria/**'],
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/\/galeria\//],
       },
     }),
   ],

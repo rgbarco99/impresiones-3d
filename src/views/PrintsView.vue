@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiChevronDown, mdiCubeOutline, mdiImageMultipleOutline, mdiLinkVariantPlus, mdiMagnify, mdiPlus, mdiPuzzleOutline } from '@mdi/js'
+import { mdiChevronDown, mdiCubeOutline, mdiImageMultipleOutline, mdiImagePlusOutline, mdiLinkVariantPlus, mdiMagnify, mdiPlus, mdiPuzzleOutline } from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -390,6 +390,16 @@ function partCell(oPart: PrintRow, sKey: string): string {
           title="Ver en la galería"
           @click.stop="openGallery(mGallery.get(item.sKey)!)"
         />
+        <v-btn
+          v-else-if="item.status === 'OK'"
+          :icon="mdiImagePlusOutline"
+          size="small"
+          variant="text"
+          class="gallery-add"
+          aria-label="Crear ficha de galería"
+          title="Crear ficha de galería"
+          @click.stop="oRouter.push({ path: '/galeria', query: { nueva: item.sKey } })"
+        />
       </template>
 
       <!-- Parts of a print in parts, aligned with the main columns -->
@@ -661,5 +671,12 @@ function partCell(oPart: PrintRow, sKey: string): string {
 }
 .min-w-0 {
   min-width: 0;
+}
+.gallery-add {
+  opacity: 0.35;
+}
+tr:hover .gallery-add,
+.gallery-add:focus-visible {
+  opacity: 1;
 }
 </style>

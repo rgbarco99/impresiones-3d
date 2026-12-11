@@ -13,7 +13,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 3
+export const CURRENT_PHASE = 4
 
 export interface Section {
   path: string
@@ -91,7 +91,7 @@ export const SECTIONS: Section[] = [
     title: 'Galería',
     icon: mdiImageMultiple,
     phase: 4,
-    ready: false,
+    ready: true,
     summary: 'Impresiones con fotos y créditos, publicadas sin costes y listas para compartir.',
   },
   {

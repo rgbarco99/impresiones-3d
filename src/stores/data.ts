@@ -117,11 +117,13 @@ export const useDataStore = defineStore('data', () => {
     iPushTimer = setTimeout(() => void flush(), PUSH_DELAY_MS)
   }
 
-  /** Saves a record; an image it points to that is not uploaded yet goes in the same commit. */
+  /** Saves a record; images it points to (photo, photos[]) that are not uploaded yet go in the same commit. */
   async function upsert<K extends ListCollectionKey>(sCollection: K, oRecord: RecordOf<K>): Promise<void> {
-    const sPhoto = (oRecord as { photo?: string }).photo
-    const sBase64 = takeUnsentPhoto(sPhoto)
-    if (sPhoto && sBase64) await apply({ kind: 'file', path: sPhoto, base64: sBase64 })
+    const oWithPhotos = oRecord as { photo?: string; photos?: string[] }
+    for (const sPhoto of [oWithPhotos.photo, ...(oWithPhotos.photos ?? [])]) {
+      const sBase64 = takeUnsentPhoto(sPhoto)
+      if (sPhoto && sBase64) await apply({ kind: 'file', path: sPhoto, base64: sBase64 })
+    }
     await apply({ kind: 'upsert', collection: sCollection, record: oRecord })
   }
 

@@ -15,6 +15,8 @@ const ProjectsView = () => import('./views/ProjectsView.vue')
 const ShoppingView = () => import('./views/ShoppingView.vue')
 const MaintenanceView = () => import('./views/MaintenanceView.vue')
 const StatsView = () => import('./views/StatsView.vue')
+const GalleryView = () => import('./views/GalleryView.vue')
+const PublicGalleryView = () => import('./views/PublicGalleryView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
@@ -25,10 +27,13 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
   shopping: ShoppingView,
   maintenance: MaintenanceView,
   stats: StatsView,
+  gallery: GalleryView,
 }
 
 const aRoutes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: LoginView, meta: { bPublic: true } },
+  // Public gallery: no sign-in, no app shell
+  { path: '/g/:slug?', name: 'public-gallery', component: PublicGalleryView, meta: { bPublic: true, sTitle: 'Galería' } },
   ...SECTIONS.map(
     (oSection): RouteRecordRaw => ({
       path: oSection.path,
