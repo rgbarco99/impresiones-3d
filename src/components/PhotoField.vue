@@ -1,8 +1,9 @@
 <script setup lang="ts">
-/* Picture of a print or of a print in parts: a plate render from a .3mf, an
-   uploaded image or a web address. Files can also be dropped on the picture. */
-import { mdiCubeOutline, mdiDeleteOutline, mdiImageOutline, mdiUpload } from '@mdi/js'
-import { computed, ref } from 'vue'
+/* Picture of a print or of a print in parts: a pasted image, a plate render from
+   a .3mf, an uploaded image or a web address. Files can also be dropped on the
+   picture, and Ctrl+V pastes a copied image while the field is on screen. */
+import { mdiContentPaste, mdiCubeOutline, mdiDeleteOutline, mdiImageOutline, mdiUpload } from '@mdi/js'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import PlatePickerDialog from './PlatePickerDialog.vue'
 import PrintThumb from './PrintThumb.vue'
 import { isRepoPhoto, savePhoto } from '../lib/photos'
@@ -64,6 +65,38 @@ const onImageInput = (oEvent: Event) => {
   ;(oEvent.target as HTMLInputElement).value = ''
 }
 
+/** «Pegar imagen»: a copied picture first, otherwise a copied web address of an image. */
+async function pasteFromClipboard() {
+  sError.value = ''
+  try {
+    if (navigator.clipboard?.read) {
+      for (const oItem of await navigator.clipboard.read()) {
+        const sType = oItem.types.find((sCandidate) => sCandidate.startsWith('image/'))
+        if (sType) return void (await useImage(await oItem.getType(sType)))
+      }
+    }
+    const sText = ((await navigator.clipboard?.readText?.()) ?? '').trim()
+    if (/^https?:\/\/(www\.)?makerworld\.com\//i.test(sText)) return void (sError.value = 'La dirección copiada es la de la página del modelo, no la de una imagen.')
+    if (/^https?:\/\/\S+$/i.test(sText)) return void (sUrl.value = sText)
+    sError.value = 'El portapapeles no contiene ninguna imagen.'
+  } catch {
+    sError.value = 'El navegador no permite leer el portapapeles desde el botón: Ctrl+V con el editor abierto pega la imagen.'
+  }
+}
+
+/* Ctrl+V anywhere while this field is on screen (hidden editors stay mounted, so check) */
+const oRoot = ref<HTMLElement | null>(null)
+const onPaste = (oEvent: ClipboardEvent) => {
+  const oElement = oRoot.value
+  if (!oElement || !(oElement.checkVisibility?.() ?? oElement.offsetParent !== null)) return
+  const oFile = [...(oEvent.clipboardData?.files ?? [])].find((oCandidate) => oCandidate.type.startsWith('image/'))
+  if (!oFile) return
+  oEvent.preventDefault()
+  void useImage(oFile)
+}
+onMounted(() => document.addEventListener('paste', onPaste))
+onBeforeUnmount(() => document.removeEventListener('paste', onPaste))
+
 const onDrop = (oEvent: DragEvent) => {
   bDragging.value = false
   const oFile = oEvent.dataTransfer?.files?.[0]
@@ -75,7 +108,7 @@ const onDrop = (oEvent: DragEvent) => {
 </script>
 
 <template>
-  <div>
+  <div ref="oRoot">
     <div
       class="photo-drop"
       :class="{ 'photo-drop--active': bDragging }"
@@ -98,8 +131,9 @@ const onDrop = (oEvent: DragEvent) => {
     </div>
 
     <div class="photo-actions mt-3">
-      <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiCubeOutline" @click="oModelInput?.click()">Placa del .3mf</v-btn>
+      <v-btn class="photo-actions__paste" variant="tonal" color="primary" :prepend-icon="mdiContentPaste" :loading="bBusy" @click="pasteFromClipboard">Pegar imagen</v-btn>
       <v-btn size="small" variant="tonal" :prepend-icon="mdiUpload" @click="oImageInput?.click()">Subir imagen</v-btn>
+      <v-btn size="small" variant="tonal" :prepend-icon="mdiCubeOutline" @click="oModelInput?.click()">Placa del .3mf</v-btn>
     </div>
     <input ref="oImageInput" type="file" accept="image/*" hidden @change="onImageInput" />
     <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
@@ -113,8 +147,7 @@ const onDrop = (oEvent: DragEvent) => {
       density="compact"
       class="mt-3"
       clearable
-      hint="MakerWorld: clic derecho en la portada → «Copiar dirección de imagen»."
-      persistent-hint
+      hide-details
     />
     <v-alert v-if="sError" type="error" variant="tonal" density="compact" class="mt-2">{{ sError }}</v-alert>
 
@@ -143,6 +176,9 @@ const onDrop = (oEvent: DragEvent) => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+.photo-actions__paste {
+  grid-column: 1 / -1;
 }
 .photo-drop__busy {
   position: absolute;

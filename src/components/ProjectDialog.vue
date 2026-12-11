@@ -18,7 +18,6 @@ import {
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
-import ColorTagsField from './ColorTagsField.vue'
 import GroupPrintsDialog from './GroupPrintsDialog.vue'
 import PhotoField from './PhotoField.vue'
 import PlatePickerDialog from './PlatePickerDialog.vue'
@@ -43,7 +42,7 @@ const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oProject: Project | null }>()
 
 const oDataStore = useDataStore()
-const { mCosts, mFilaments } = useLookups()
+const { mCosts } = useLookups()
 const { smAndDown, xs } = useDisplay()
 
 type ProjectDraft = Omit<Project, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<Project, 'id' | 'createdAt' | 'updatedAt'>>
@@ -85,12 +84,6 @@ const sProgress = computed(() => {
   return aBits.join(', ')
 })
 
-const aColors = computed({
-  get: () => oDraft.value.colors ?? [],
-  set: (aValue: string[]) => (oDraft.value.colors = aValue),
-})
-const aUsedColorNames = computed(() => [...new Set((oDataStore.oData?.prints ?? []).flatMap((oPrint) => oPrint.colors ?? []))])
-const aPartColors = computed(() => [...new Set(aAllUsage.value.map((oUsage) => mFilaments.value.get(oUsage.filamentId)?.color ?? '').filter(Boolean))])
 
 /* ── Saving the piece ───────────────────────────────────────────────── */
 function sanitize(oProject: ProjectDraft): ProjectDraft {
@@ -364,9 +357,6 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                       <v-btn :icon="mdiOpenInNew" size="small" variant="text" aria-label="Abrir enlace" @mousedown.stop @click.stop="openModel" />
                     </template>
                   </v-text-field>
-                </v-col>
-                <v-col cols="12">
-                  <ColorTagsField v-model="aColors" :a-filaments="oDataStore.oData?.filaments ?? []" :a-used-names="aUsedColorNames" :a-spool-colors="aPartColors" />
                 </v-col>
               </v-row>
             </section>

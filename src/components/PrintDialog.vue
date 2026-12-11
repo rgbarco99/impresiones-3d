@@ -18,7 +18,6 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import ColorSwatch from './ColorSwatch.vue'
-import ColorTagsField from './ColorTagsField.vue'
 import PhotoField from './PhotoField.vue'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
@@ -29,7 +28,7 @@ import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/op
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
 import { plateSplit, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
-import { LICENSES, normalizeLicense } from '../domain/gallery'
+import { knownCredits, LICENSES, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -95,13 +94,6 @@ const aFilamentItems = computed(() =>
     })),
 )
 
-const aColors = computed({
-  get: () => oDraft.value.colors ?? [],
-  set: (aValue: string[]) => (oDraft.value.colors = aValue),
-})
-const aSpoolColors = computed(() => oDraft.value.usage.map((oUsage) => mFilaments.value.get(oUsage.filamentId)?.color ?? '').filter(Boolean))
-const aColorItems = computed(() => [...new Set((oDataStore.oData?.prints ?? []).flatMap((oPrint) => oPrint.colors ?? []))].sort())
-
 const addUsage = () => oDraft.value.usage.push({ filamentId: '', grams: oDraft.value.usage.length === 0 ? fSlicedGrams.value : 0 })
 const removeUsage = (iIndex: number) => oDraft.value.usage.splice(iIndex, 1)
 
@@ -114,15 +106,24 @@ const splitEqually = () => {
   oDraft.value.usageEstimated = aUsage.length > 1
 }
 
-/* A link already used by another print brings its photo along */
+/* A link already used by another print, piece or card brings its photo, author and licence along */
 watch(
   () => oDraft.value.modelUrl,
   (sUrl) => {
-    if (!sUrl || oDraft.value.photo || oDraft.value.projectId) return
+    const oData = oDataStore.oData
+    if (!sUrl || !oData) return
+    const oCredits = knownCredits({ modelUrl: sUrl }, oData)
+    if (oCredits.designer && !oDraft.value.designer?.trim()) oDraft.value.designer = oCredits.designer
+    if (oCredits.license && !oDraft.value.license?.trim()) oDraft.value.license = oCredits.license
+    if (oDraft.value.photo || oDraft.value.projectId) return
     const sKey = sUrl.split('#')[0]
-    const oMatch = oDataStore.oData?.prints.find((oPrint) => oPrint.photo && oPrint.modelUrl?.split('#')[0] === sKey)
+    const oMatch = oData.prints.find((oPrint) => oPrint.photo && oPrint.modelUrl?.split('#')[0] === sKey)
     if (oMatch) oDraft.value.photo = oMatch.photo
   },
+)
+/** MakerWorld pages cannot be read from here: say where author and licence come from. */
+const bCreditsHint = computed(
+  () => /makerworld\.com/i.test(oDraft.value.modelUrl ?? '') && (!oDraft.value.designer?.trim() || !oDraft.value.license?.trim()),
 )
 
 /* Live costs with the draft as it is */
@@ -219,9 +220,6 @@ const remove = async () => {
 const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
 
 /* ── Prints in several parts ────────────────────────────────────────── */
-const aProjectItems = computed(() =>
-  [...(oDataStore.oData?.projects ?? [])].sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).map((oProject) => ({ value: oProject.id, title: oProject.name })),
-)
 const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => oCandidate.id === oDraft.value.projectId))
 
 /** A plate picked from a .3mf: its image is already set; fill what is still empty. */
@@ -402,20 +400,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 <v-col cols="12" sm="6" md="7">
                   <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
                 </v-col>
-                <v-col cols="12" md="5">
-                  <ColorTagsField v-model="aColors" :a-filaments="oDataStore.oData?.filaments ?? []" :a-used-names="aColorItems" :a-spool-colors="aSpoolColors" />
-                </v-col>
-                <v-col cols="12" md="7">
-                  <v-autocomplete
-                    v-model="oDraft.projectId"
-                    :items="aProjectItems"
-                    label="Forma parte de"
-                    placeholder="Impresión independiente"
-                    persistent-placeholder
-                    clearable
-                    hint="Impresión por partes a la que pertenece esta placa"
-                    persistent-hint
-                  />
+                <v-col v-if="bCreditsHint" cols="12" class="text-caption text-medium-emphasis mt-n2 mb-2">
+                  MakerWorld no permite leer la ficha del modelo desde la app: autor y licencia se rellenan con «Placa del .3mf» o desde otra impresión con el mismo enlace.
                 </v-col>
                 <v-col cols="12"><v-textarea v-model="oDraft.notes" label="Notas" rows="4" auto-grow /></v-col>
               </v-row>
