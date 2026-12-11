@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Order inbox build output (the bundled worker/buzon.js is committed)
+worker/dist

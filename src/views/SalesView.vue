@@ -1,31 +1,55 @@
 <script setup lang="ts">
-/* Ventas: what was sold and to whom, what is left to collect or deliver, and
-   the customers with their tier. A sale opens in the shared sale dialog, so
+/* Ventas: sales still pending and finished ones with their profit and dates,
+   orders arriving from the private shop, customers with their tier and
+   invitation, and discount codes. A sale opens in the shared sale dialog, so
    the same editor serves Inicio, Impresiones, Proyectos and Calculadora. */
-import { mdiAccountPlusOutline, mdiCashCheck, mdiCashRegister, mdiMagnify, mdiPackageVariantClosedCheck, mdiReceiptTextOutline } from '@mdi/js'
+import {
+  mdiAccountPlusOutline,
+  mdiCashCheck,
+  mdiCashRegister,
+  mdiCheck,
+  mdiClose,
+  mdiMagnify,
+  mdiPackageVariantClosedCheck,
+  mdiPhoneOutline,
+  mdiPlus,
+  mdiReceiptTextOutline,
+  mdiStorefrontOutline,
+  mdiTicketPercentOutline,
+  mdiWhatsapp,
+} from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import CustomerDialog from '../components/CustomerDialog.vue'
+import DiscountDialog from '../components/DiscountDialog.vue'
+import { useLookups } from '../composables/useLookups'
 import { editSale, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
-import { pricingOf, tierLabel } from '../domain/pricing'
+import { ORDER_STATUS_COLOR, saleFromOrder, whatsappNumber } from '../domain/orders'
+import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
 import { touch } from '../domain/records'
-import { customerFigures, customerName, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
+import { customerFigures, customerName, isDone, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
+import { discountUses } from '../domain/shop'
 import { periodRange, type StatsPeriod } from '../domain/stats'
-import type { Customer, PaymentMethod, Sale } from '../domain/types'
-import { formatDate, formatEur, formatNumber, formatShortDate } from '../lib/format'
+import type { Customer, DiscountCode, Order, PaymentMethod, Sale } from '../domain/types'
+import { formatDate, formatDateTime, formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
 const oRoute = useRoute()
 const { xs, mdAndUp } = useDisplay()
+const { mCosts } = useLookups()
 const sToday = todayIso()
 
 const aSales = computed(() => oDataStore.oData?.sales ?? [])
 const aCustomers = computed(() => oDataStore.oData?.customers ?? [])
+const aOrders = computed(() => oDataStore.oData?.orders ?? [])
+const aDiscounts = computed(() => oDataStore.oData?.discounts ?? [])
 const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 const circleOf = (sKey: string) => oRules.value.circles.find((oCircle) => oCircle.key === sKey)
+const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
+const sPct = (fValue: number) => `${formatNumber(Math.round(fValue * 100))} %`
 
 /* ── Period and figures ─────────────────────────────────────────────── */
 const sPeriod = ref<StatsPeriod>('year')
@@ -37,31 +61,34 @@ const PERIODS: { sValue: StatsPeriod; sLabel: string }[] = [
 ]
 const sFrom = computed(() => periodRange(sPeriod.value, sToday).sFrom ?? undefined)
 const oFigures = computed(() => salesFigures(aSales.value, sFrom.value))
-const sPct = (fValue: number) => `${formatNumber(Math.round(fValue * 100))} %`
 
-/* ── Sales list ─────────────────────────────────────────────────────── */
-type Tab = 'sales' | 'customers'
-type Filter = 'all' | 'unpaid' | 'undelivered'
+/* ── Tabs ───────────────────────────────────────────────────────────── */
+type Tab = 'sales' | 'orders' | 'customers' | 'codes'
+type Filter = 'pending' | 'done' | 'all'
 const sTab = ref<Tab>('sales')
-const sFilter = ref<Filter>('all')
+const sFilter = ref<Filter>('pending')
 const sSearch = ref('')
+const iNewOrders = computed(() => aOrders.value.filter((oOrder) => oOrder.status === 'Nuevo').length)
 watch(
   () => oRoute.query.filtro,
   (sValue) => {
-    if (sValue === 'cobrar') sFilter.value = 'unpaid'
-    else if (sValue === 'entregar') sFilter.value = 'undelivered'
-    if (sValue) sTab.value = 'sales'
+    if (sValue === 'cobrar' || sValue === 'entregar') {
+      sTab.value = 'sales'
+      sFilter.value = 'pending'
+    } else if (sValue === 'pedidos') sTab.value = 'orders'
   },
   { immediate: true },
 )
 
+/* ── Sales ──────────────────────────────────────────────────────────── */
 const aRows = computed(() => {
   const sQuery = sSearch.value.trim().toLocaleLowerCase('es')
   return [...aSales.value]
     .filter((oSale) => {
-      if (sFilter.value === 'unpaid' && (oSale.paid || saleTotals(oSale).fCharged === 0)) return false
-      if (sFilter.value === 'undelivered' && oSale.status === 'Entregada') return false
-      if (sFilter.value === 'all' && sFrom.value && oSale.date < sFrom.value) return false
+      const bDone = isDone(oSale)
+      if (sFilter.value === 'pending' && bDone) return false
+      if (sFilter.value === 'done' && (!bDone || (sFrom.value && oSale.date < sFrom.value))) return false
+      if (sFilter.value === 'all' && sFrom.value && oSale.date < sFrom.value && bDone) return false
       if (!sQuery) return true
       const sText = `${customerName(aCustomers.value, oSale.customerId)} ${oSale.lines.map((oLine) => oLine.title).join(' ')} ${oSale.notes ?? ''}`
       return sText.toLocaleLowerCase('es').includes(sQuery)
@@ -69,18 +96,48 @@ const aRows = computed(() => {
     .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt))
     .map((oSale) => ({ oSale, oTotals: saleTotals(oSale) }))
 })
-const sFilterNote = computed(() => (sFilter.value === 'all' ? '' : 'Pendientes de cualquier fecha.'))
-
+const sFilterNote = computed(() =>
+  sFilter.value === 'pending' ? 'Sin entregar o sin cobrar, de cualquier fecha.' : sFilter.value === 'done' ? 'Entregadas y cobradas en el periodo.' : 'Pendientes de cualquier fecha y terminadas del periodo.',
+)
 const linesText = (oSale: Sale) => oSale.lines.map((oLine) => (oLine.units > 1 ? `${oLine.units} × ${oLine.title}` : oLine.title)).join(', ')
-const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
+const datesText = (oSale: Sale) => {
+  const aParts = [`Pedido ${formatShortDate(oSale.orderedAt ?? oSale.date)}`]
+  if (oSale.deliveredAt) aParts.push(`entregado ${formatShortDate(oSale.deliveredAt)}`)
+  if (oSale.paid && oSale.paidAt) aParts.push(`cobrado ${formatShortDate(oSale.paidAt)}`)
+  return aParts.join(' · ')
+}
 
 const lastMethod = (): PaymentMethod => [...aSales.value].sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date)).find((oSale) => oSale.paymentMethod)?.paymentMethod ?? 'Bizum'
-async function markPaid(oSale: Sale) {
-  await oDataStore.upsert('sales', touch({ ...oSale, paid: true, paidAt: sToday, paymentMethod: oSale.paymentMethod ?? lastMethod() }))
+const markPaid = (oSale: Sale) => oDataStore.upsert('sales', touch({ ...oSale, paid: true, paidAt: sToday, paymentMethod: oSale.paymentMethod ?? lastMethod() }))
+const markDelivered = (oSale: Sale) => oDataStore.upsert('sales', touch({ ...oSale, status: 'Entregada', deliveredAt: sToday }))
+
+/* ── Orders from the shop ───────────────────────────────────────────── */
+const bOnlyNew = ref(false)
+const aOrderRows = computed(() =>
+  [...aOrders.value]
+    .filter((oOrder) => !bOnlyNew.value || oOrder.status === 'Nuevo')
+    .sort((oLeft, oRight) => Number(oRight.status === 'Nuevo') - Number(oLeft.status === 'Nuevo') || oRight.createdAt.localeCompare(oLeft.createdAt)),
+)
+const oOpenOrder = ref<Order | null>(null)
+const bOrder = computed({ get: () => !!oOpenOrder.value, set: (bValue: boolean) => void (bValue || (oOpenOrder.value = null)) })
+const itemsText = (oOrder: Order) => oOrder.items.map((oItem) => (oItem.qty > 1 ? `${oItem.qty} × ${oItem.title}` : oItem.title)).join(', ')
+
+async function acceptOrder(oOrder: Order) {
+  const oData = oDataStore.oData
+  if (!oData) return
+  const oSale = saleFromOrder(oOrder, oData, mCosts.value, oRules.value, failureRate(oData.prints, mCosts.value, sToday, oRules.value.failureWindowDays).fRate)
+  await oDataStore.upsert('sales', oSale)
+  await oDataStore.upsert('orders', touch<Order>({ ...oOrder, status: 'Aceptado', saleId: oSale.id, handledAt: new Date().toISOString() }))
+  const oCustomer = oData.customers.find((oCandidate) => oCandidate.id === oOrder.customerId)
+  if (oCustomer && !oCustomer.contact) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, contact: oOrder.phone }))
+  oOpenOrder.value = null
+  editSale(oSale)
 }
-async function markDelivered(oSale: Sale) {
-  await oDataStore.upsert('sales', touch({ ...oSale, status: 'Entregada' }))
+async function rejectOrder(oOrder: Order) {
+  await oDataStore.upsert('orders', touch<Order>({ ...oOrder, status: 'Rechazado', handledAt: new Date().toISOString() }))
+  oOpenOrder.value = null
 }
+const saleOf = (oOrder: Order) => aSales.value.find((oSale) => oSale.id === oOrder.saleId)
 
 /* ── Customers ──────────────────────────────────────────────────────── */
 const aCustomerRows = computed(() => {
@@ -102,6 +159,25 @@ const showSalesOf = (oCustomer: Customer) => {
   sPeriod.value = 'all'
   sTab.value = 'sales'
 }
+
+/* ── Discount codes ─────────────────────────────────────────────────── */
+const bCode = ref(false)
+const oCodeToEdit = ref<DiscountCode | null>(null)
+const openCode = (oCode: DiscountCode | null) => {
+  oCodeToEdit.value = oCode
+  bCode.value = true
+}
+const aCodeRows = computed(() =>
+  [...aDiscounts.value]
+    .sort((oLeft, oRight) => Number(oRight.active) - Number(oLeft.active) || oRight.createdAt.localeCompare(oLeft.createdAt))
+    .map((oCode) => {
+      const iUsed = discountUses(oCode.code, aOrders.value)
+      const bExpired = !!oCode.validUntil && oCode.validUntil < sToday
+      const bSpent = oCode.maxUses !== null && iUsed >= oCode.maxUses
+      return { oCode, iUsed, sState: !oCode.active ? 'Inactivo' : bExpired ? 'Caducado' : bSpent ? 'Agotado' : 'Activo' }
+    }),
+)
+const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null ? `${iUsed} ${iUsed === 1 ? 'uso' : 'usos'}, sin límite` : `${iUsed} de ${oCode.maxUses} ${oCode.maxUses === 1 ? 'uso' : 'usos'}`)
 </script>
 
 <template>
@@ -114,27 +190,27 @@ const showSalesOf = (oCustomer: Customer) => {
       <v-btn color="primary" variant="flat" :prepend-icon="mdiCashRegister" @click="sell()">Nueva venta</v-btn>
     </div>
 
-    <!-- Figures: the period scopes the first three and the gifts; pending is always all time -->
+    <!-- Figures: the period scopes charged, profit and gifts; what is pending counts from any date -->
     <v-sheet border rounded="lg" class="figures mb-4 text-tabular">
       <div class="figure">
         <div class="figure__label">Cobro</div>
         <div class="figure__value text-primary">{{ formatEur(oFigures.fCharged) }}</div>
-        <div class="figure__note">{{ oFigures.iSales === 1 ? '1 venta' : `${oFigures.iSales} ventas` }}</div>
+        <div class="figure__note">{{ oFigures.iSales === 1 ? '1 venta' : `${oFigures.iSales} ventas` }} en el periodo</div>
       </div>
       <div class="figure" :class="{ 'figure--alert': oFigures.fProfit < -0.004 }">
         <div class="figure__label">Beneficio</div>
         <div class="figure__value" :class="{ 'text-error': oFigures.fProfit < -0.004 }">{{ sSigned(oFigures.fProfit) }}</div>
-        <div class="figure__note">tras filamento, luz, amortización, fallos, extras y comisiones</div>
+        <div class="figure__note">{{ oFigures.iDone === 1 ? '1 terminada' : `${oFigures.iDone} terminadas` }}<template v-if="oFigures.fMarginPct">, margen {{ sPct(oFigures.fMarginPct) }}</template></div>
       </div>
       <div class="figure">
-        <div class="figure__label">Margen medio</div>
-        <div class="figure__value">{{ oFigures.fCharged > 0 ? sPct(oFigures.fMarginPct) : '—' }}</div>
-        <div class="figure__note">beneficio sobre lo cobrado</div>
+        <div class="figure__label">Beneficio a futuro</div>
+        <div class="figure__value">{{ sSigned(oFigures.fFutureProfit) }}</div>
+        <div class="figure__note">{{ oFigures.iPending === 1 ? '1 venta pendiente' : `${oFigures.iPending} ventas pendientes` }}</div>
       </div>
       <div class="figure" :class="{ 'figure--warn': oFigures.iUnpaid > 0 }">
         <div class="figure__label">Por cobrar</div>
         <div class="figure__value" :class="{ 'text-warning': oFigures.iUnpaid > 0 }">{{ formatEur(oFigures.fUnpaid) }}</div>
-        <div class="figure__note">{{ oFigures.iUnpaid === 1 ? '1 venta' : `${oFigures.iUnpaid} ventas` }}, de cualquier fecha</div>
+        <div class="figure__note">{{ oFigures.iUnpaid === 1 ? '1 venta' : `${oFigures.iUnpaid} ventas` }}; {{ oFigures.iToDeliver }} por entregar</div>
       </div>
       <div class="figure">
         <div class="figure__label">Regalado</div>
@@ -143,61 +219,49 @@ const showSalesOf = (oCustomer: Customer) => {
       </div>
     </v-sheet>
 
-    <!-- Tools -->
-    <div class="toolbar mb-4">
-      <v-btn-toggle v-model="sTab" mandatory density="comfortable" variant="outlined" divided color="primary">
-        <v-btn value="sales">Ventas</v-btn>
-        <v-btn value="customers">Clientes ({{ aCustomers.length }})</v-btn>
-      </v-btn-toggle>
-      <v-text-field
-        v-model="sSearch"
-        :prepend-inner-icon="mdiMagnify"
-        :placeholder="sTab === 'sales' ? 'Buscar cliente o producto' : 'Buscar cliente'"
-        density="compact"
-        clearable
-        hide-details
-        class="toolbar__search"
-      />
-      <v-btn-toggle v-if="sTab === 'sales'" v-model="sFilter" mandatory density="comfortable" variant="outlined" divided>
-        <v-btn value="all">Todas</v-btn>
-        <v-btn value="unpaid">Por cobrar</v-btn>
-        <v-btn value="undelivered">Por entregar</v-btn>
-      </v-btn-toggle>
-      <v-btn v-else variant="tonal" :prepend-icon="mdiAccountPlusOutline" @click="openCustomer(null)">Nuevo cliente</v-btn>
-    </div>
+    <v-tabs v-model="sTab" color="primary" class="mb-4" :show-arrows="xs">
+      <v-tab value="sales">Ventas</v-tab>
+      <v-tab value="orders">
+        Pedidos
+        <v-badge v-if="iNewOrders" :content="iNewOrders" color="warning" inline />
+      </v-tab>
+      <v-tab value="customers">Clientes ({{ aCustomers.length }})</v-tab>
+      <v-tab value="codes">Códigos ({{ aDiscounts.length }})</v-tab>
+    </v-tabs>
 
     <!-- Sales -->
     <template v-if="sTab === 'sales'">
-      <div v-if="sFilterNote" class="text-caption text-medium-emphasis mb-2">{{ sFilterNote }}</div>
+      <div class="toolbar mb-2">
+        <v-btn-toggle v-model="sFilter" mandatory density="comfortable" variant="outlined" divided color="primary">
+          <v-btn value="pending">Pendientes</v-btn>
+          <v-btn value="done">Terminadas</v-btn>
+          <v-btn value="all">Todas</v-btn>
+        </v-btn-toggle>
+        <v-text-field v-model="sSearch" :prepend-inner-icon="mdiMagnify" placeholder="Buscar cliente o producto" density="compact" clearable hide-details class="toolbar__search" />
+      </div>
+      <div class="text-caption text-medium-emphasis mb-2">{{ sFilterNote }}</div>
       <v-card v-if="aRows.length" border flat>
-        <div
-          v-for="{ oSale, oTotals } in aRows"
-          :key="oSale.id"
-          class="sale"
-          role="button"
-          tabindex="0"
-          @click="editSale(oSale)"
-          @keydown.enter="editSale(oSale)"
-        >
-          <div class="sale__date text-tabular">{{ formatShortDate(oSale.date) }}</div>
-          <div class="sale__main">
+        <div v-for="{ oSale, oTotals } in aRows" :key="oSale.id" class="row" role="button" tabindex="0" @click="editSale(oSale)" @keydown.enter="editSale(oSale)">
+          <div class="row__main">
             <div class="d-flex align-center ga-2 min-w-0">
               <span class="font-weight-medium text-truncate">{{ customerName(aCustomers, oSale.customerId) }}</span>
               <v-chip size="x-small" variant="outlined" class="flex-none">{{ circleOf(oSale.circle)?.publicName ?? oSale.circle }}</v-chip>
+              <v-icon v-if="oSale.orderId" :icon="mdiStorefrontOutline" size="16" class="text-medium-emphasis" title="Pedido de la tienda" />
             </div>
-            <div class="text-body-2 text-medium-emphasis text-truncate">{{ linesText(oSale) }}</div>
+            <div class="text-body-2 text-truncate">{{ linesText(oSale) }}</div>
+            <div class="text-caption text-medium-emphasis">{{ datesText(oSale) }}</div>
           </div>
-          <div class="sale__status">
+          <div class="row__status">
             <v-chip size="small" variant="tonal" :color="SALE_STATUS_COLOR[oSale.status]">{{ oSale.status }}</v-chip>
             <v-chip v-if="oTotals.fCharged === 0" size="small" variant="tonal">Regalo</v-chip>
             <v-chip v-else-if="oSale.paid" size="small" variant="tonal" color="success">Cobrada<template v-if="mdAndUp && oSale.paymentMethod"> · {{ oSale.paymentMethod }}</template></v-chip>
             <v-chip v-else size="small" variant="tonal" color="warning">Por cobrar</v-chip>
           </div>
-          <div class="sale__money text-tabular">
+          <div class="row__money text-tabular">
             <div class="font-weight-medium">{{ formatEur(oTotals.fCharged) }}</div>
             <div class="text-caption" :class="oTotals.fProfit < -0.004 ? 'text-error' : 'text-medium-emphasis'">{{ sSigned(oTotals.fProfit) }}</div>
           </div>
-          <div class="sale__actions">
+          <div class="row__actions">
             <v-btn
               v-if="!oSale.paid && oTotals.fCharged > 0"
               :icon="mdiCashCheck"
@@ -221,33 +285,68 @@ const showSalesOf = (oCustomer: Customer) => {
       <v-card v-else border flat class="pa-8 text-center">
         <v-icon :icon="mdiReceiptTextOutline" size="36" class="text-medium-emphasis mb-2" />
         <div v-if="aSales.length" class="text-medium-emphasis">Ninguna venta con estos filtros.</div>
-        <div v-else class="text-medium-emphasis">
-          Sin ventas todavía. Se registran con «Nueva venta» o con «Vender» en una impresión, una pieza por partes o un presupuesto.
+        <div v-else class="text-medium-emphasis">Sin ventas todavía. Se registran con «Nueva venta», con «Vender» en una impresión, una pieza o un presupuesto, o al aceptar un pedido de la tienda.</div>
+      </v-card>
+    </template>
+
+    <!-- Orders from the shop -->
+    <template v-else-if="sTab === 'orders'">
+      <div class="toolbar mb-3">
+        <v-switch v-model="bOnlyNew" label="Solo los nuevos" color="primary" hide-details density="compact" class="flex-none" />
+        <div class="text-caption text-medium-emphasis">Llegan desde la tienda a través del buzón de pedidos. Al aceptar uno se crea la venta con sus precios.</div>
+      </div>
+      <v-card v-if="aOrderRows.length" border flat>
+        <div v-for="oOrder in aOrderRows" :key="oOrder.id" class="row" role="button" tabindex="0" @click="oOpenOrder = oOrder" @keydown.enter="oOpenOrder = oOrder">
+          <div class="row__main">
+            <div class="d-flex align-center ga-2 min-w-0">
+              <span class="font-weight-medium text-truncate">{{ customerName(aCustomers, oOrder.customerId) }}</span>
+              <span class="text-caption text-medium-emphasis text-tabular">{{ oOrder.number }}</span>
+            </div>
+            <div class="text-body-2 text-truncate">{{ itemsText(oOrder) }}</div>
+            <div class="text-caption text-medium-emphasis">{{ formatDateTime(oOrder.createdAt) }}<template v-if="oOrder.discountCode"> · código {{ oOrder.discountCode }}</template></div>
+          </div>
+          <div class="row__status">
+            <v-chip size="small" variant="tonal" :color="ORDER_STATUS_COLOR[oOrder.status]">{{ oOrder.status }}</v-chip>
+          </div>
+          <div class="row__money text-tabular">
+            <div class="font-weight-medium">{{ formatEur(oOrder.total) }}</div>
+            <div v-if="oOrder.discount" class="text-caption text-medium-emphasis">−{{ formatEur(oOrder.discount) }}</div>
+          </div>
+          <div class="row__actions">
+            <template v-if="oOrder.status === 'Nuevo'">
+              <v-btn :icon="mdiCheck" size="small" variant="tonal" color="success" :aria-label="`Aceptar el pedido ${oOrder.number}`" @click.stop="acceptOrder(oOrder)" />
+              <v-btn :icon="mdiClose" size="small" variant="text" :aria-label="`Rechazar el pedido ${oOrder.number}`" @click.stop="rejectOrder(oOrder)" />
+            </template>
+          </div>
         </div>
+      </v-card>
+      <v-card v-else border flat class="pa-8 text-center text-medium-emphasis">
+        <v-icon :icon="mdiStorefrontOutline" size="36" class="mb-2" />
+        <div>{{ aOrders.length ? 'Ningún pedido nuevo.' : 'Sin pedidos de la tienda todavía. Para recibirlos: invitaciones en Clientes, «Publicar tienda» en Galería y el buzón en Ajustes → Tienda.' }}</div>
       </v-card>
     </template>
 
     <!-- Customers -->
-    <template v-else>
+    <template v-else-if="sTab === 'customers'">
+      <div class="toolbar mb-3">
+        <v-text-field v-model="sSearch" :prepend-inner-icon="mdiMagnify" placeholder="Buscar cliente" density="compact" clearable hide-details class="toolbar__search" />
+        <v-spacer />
+        <v-btn variant="tonal" :prepend-icon="mdiAccountPlusOutline" @click="openCustomer(null)">Nuevo cliente</v-btn>
+      </div>
       <v-card v-if="aCustomerRows.length" border flat>
-        <div
-          v-for="{ oCustomer, oFigures: oCustomerFigures } in aCustomerRows"
-          :key="oCustomer.id"
-          class="customer"
-          role="button"
-          tabindex="0"
-          @click="openCustomer(oCustomer)"
-          @keydown.enter="openCustomer(oCustomer)"
-        >
-          <div class="min-w-0">
-            <div class="font-weight-medium text-truncate">{{ oCustomer.name }}</div>
+        <div v-for="{ oCustomer, oFigures: oCustomerFigures } in aCustomerRows" :key="oCustomer.id" class="row" role="button" tabindex="0" @click="openCustomer(oCustomer)" @keydown.enter="openCustomer(oCustomer)">
+          <div class="row__main">
+            <div class="d-flex align-center ga-2 min-w-0">
+              <span class="font-weight-medium text-truncate">{{ oCustomer.name }}</span>
+              <v-chip v-if="oCustomer.invite && !oCustomer.invite.revoked" size="x-small" variant="tonal" color="primary" class="flex-none">Invitación</v-chip>
+            </div>
             <div class="text-caption text-medium-emphasis text-truncate">
               {{ circleOf(oCustomer.circle) ? tierLabel(circleOf(oCustomer.circle)!) : oCustomer.circle
               }}<template v-if="oCustomer.referredBy"> · presentado por {{ customerName(aCustomers, oCustomer.referredBy) }}</template
               ><template v-if="oCustomer.contact"> · {{ oCustomer.contact }}</template>
             </div>
           </div>
-          <div class="customer__money text-tabular">
+          <div class="row__money row__money--wide text-tabular">
             <div>{{ formatEur(oCustomerFigures.fCharged) }}</div>
             <div class="text-caption text-medium-emphasis">
               {{ oCustomerFigures.iSales === 1 ? '1 venta' : `${oCustomerFigures.iSales} ventas` }}<template v-if="oCustomerFigures.sLast && !xs">, última el {{ formatDate(oCustomerFigures.sLast) }}</template>
@@ -262,7 +361,69 @@ const showSalesOf = (oCustomer: Customer) => {
       </v-card>
     </template>
 
+    <!-- Discount codes -->
+    <template v-else>
+      <div class="toolbar mb-3">
+        <div class="text-caption text-medium-emphasis">Para pedidos de la tienda: una vez, varias o sin límite; para cualquiera con invitación o para una persona.</div>
+        <v-spacer />
+        <v-btn variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="openCode(null)">Nuevo código</v-btn>
+      </div>
+      <v-card v-if="aCodeRows.length" border flat>
+        <div v-for="{ oCode, iUsed, sState } in aCodeRows" :key="oCode.id" class="row" role="button" tabindex="0" @click="openCode(oCode)" @keydown.enter="openCode(oCode)">
+          <v-icon :icon="mdiTicketPercentOutline" class="text-medium-emphasis flex-none" />
+          <div class="row__main">
+            <div class="d-flex align-center ga-2"><span class="font-weight-bold text-tabular code">{{ oCode.code }}</span><span class="text-body-2">{{ oCode.pct === 100 ? 'gratis' : `${oCode.pct} %` }}</span></div>
+            <div class="text-caption text-medium-emphasis text-truncate">
+              {{ usesText(oCode, iUsed) }} · {{ oCode.customerId ? `solo ${customerName(aCustomers, oCode.customerId)}` : 'cualquiera con invitación' }}<template v-if="oCode.validUntil"> · hasta el {{ formatDate(oCode.validUntil) }}</template><template v-if="oCode.note"> · {{ oCode.note }}</template>
+            </div>
+          </div>
+          <v-chip size="small" variant="tonal" :color="sState === 'Activo' ? 'success' : undefined" class="flex-none">{{ sState }}</v-chip>
+        </div>
+      </v-card>
+      <v-card v-else border flat class="pa-8 text-center text-medium-emphasis">Sin códigos de descuento.</v-card>
+    </template>
+
+    <!-- Order detail -->
+    <v-dialog v-model="bOrder" max-width="560" :fullscreen="xs" scrollable>
+      <v-card v-if="oOpenOrder">
+        <v-card-item :title="`Pedido ${oOpenOrder.number}`" :subtitle="`${customerName(aCustomers, oOpenOrder.customerId)} · ${formatDateTime(oOpenOrder.createdAt)}`">
+          <template #append><v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="oOpenOrder = null" /></template>
+        </v-card-item>
+        <v-divider />
+        <v-card-text>
+          <div v-for="oItem in oOpenOrder.items" :key="oItem.itemId" class="d-flex justify-space-between text-tabular py-1">
+            <span>{{ oItem.qty }} × {{ oItem.title }}</span><span>{{ formatEur(oItem.qty * oItem.unitPrice) }}</span>
+          </div>
+          <v-divider class="my-2" />
+          <div class="d-flex justify-space-between text-tabular text-medium-emphasis"><span>Preparación y entrega</span><span>{{ formatEur(oOpenOrder.fee) }}</span></div>
+          <div v-if="oOpenOrder.discount" class="d-flex justify-space-between text-tabular text-medium-emphasis">
+            <span>Descuento {{ oOpenOrder.discountCode }} ({{ oOpenOrder.discountPct }} %)</span><span>−{{ formatEur(oOpenOrder.discount) }}</span>
+          </div>
+          <div class="d-flex justify-space-between text-tabular font-weight-bold mt-1"><span>Total</span><span>{{ formatEur(oOpenOrder.total) }}</span></div>
+          <div class="mt-4">
+            <div><strong>{{ oOpenOrder.name }}</strong> · {{ oOpenOrder.phone }}</div>
+            <div class="text-body-2">{{ oOpenOrder.delivery === 'envio' ? `Envío a ${oOpenOrder.address}` : 'Entrega en mano' }}</div>
+            <div v-if="oOpenOrder.comment" class="text-body-2 mt-2 comment">«{{ oOpenOrder.comment }}»</div>
+          </div>
+          <div class="d-flex flex-wrap ga-2 mt-3">
+            <v-btn size="small" variant="tonal" :prepend-icon="mdiWhatsapp" :href="`https://wa.me/${whatsappNumber(oOpenOrder.phone)}`" target="_blank" rel="noopener">WhatsApp</v-btn>
+            <v-btn size="small" variant="tonal" :prepend-icon="mdiPhoneOutline" :href="`tel:${oOpenOrder.phone.replace(/\s/g, '')}`">Llamar</v-btn>
+            <v-btn v-if="saleOf(oOpenOrder)" size="small" variant="text" @click="editSale(saleOf(oOpenOrder)!)">Ver la venta</v-btn>
+          </div>
+        </v-card-text>
+        <template v-if="oOpenOrder.status === 'Nuevo'">
+          <v-divider />
+          <v-card-actions class="px-4 py-3">
+            <v-btn variant="text" color="error" @click="rejectOrder(oOpenOrder)">Rechazar</v-btn>
+            <v-spacer />
+            <v-btn color="primary" variant="flat" :prepend-icon="mdiCheck" @click="acceptOrder(oOpenOrder)">Aceptar y crear la venta</v-btn>
+          </v-card-actions>
+        </template>
+      </v-card>
+    </v-dialog>
+
     <CustomerDialog v-model="bCustomer" :o-customer="oCustomerToEdit" />
+    <DiscountDialog v-model="bCode" :o-code="oCodeToEdit" />
   </div>
 </template>
 
@@ -277,8 +438,10 @@ const showSalesOf = (oCustomer: Customer) => {
   flex: 1 1 220px;
   max-width: 360px;
 }
-.sale,
-.customer {
+.figures {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.row {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -286,47 +449,42 @@ const showSalesOf = (oCustomer: Customer) => {
   cursor: pointer;
   border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
-.sale:first-child,
-.customer:first-child {
+.row:first-child {
   border-top: none;
 }
-.sale:hover,
-.customer:hover,
-.sale:focus-visible,
-.customer:focus-visible {
+.row:hover,
+.row:focus-visible {
   background: rgba(var(--v-theme-on-surface), 0.04);
   outline: none;
 }
-.sale__date {
-  flex: 0 0 64px;
-  font-size: 0.875rem;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-.sale__main {
+.row__main {
   flex: 1 1 auto;
   min-width: 0;
 }
-.sale__status {
+.row__status {
   display: flex;
   gap: 6px;
   flex: none;
 }
-.sale__money,
-.customer__money {
+.row__money {
   flex: 0 0 96px;
   text-align: right;
   line-height: 1.3;
 }
-.customer__money {
+.row__money--wide {
   flex-basis: 170px;
 }
-.customer > :first-child {
-  flex: 1 1 auto;
-}
-.sale__actions {
+.row__actions {
   display: flex;
-  flex: 0 0 76px;
+  gap: 2px;
+  flex: 0 0 84px;
   justify-content: flex-end;
+}
+.code {
+  letter-spacing: 0.04em;
+}
+.comment {
+  white-space: pre-line;
 }
 .min-w-0 {
   min-width: 0;
@@ -335,29 +493,22 @@ const showSalesOf = (oCustomer: Customer) => {
   flex: none;
 }
 @media (max-width: 959px) {
-  .sale {
+  .row {
     flex-wrap: wrap;
     row-gap: 6px;
   }
-  .sale__date {
-    flex-basis: 52px;
+  .row__main {
+    flex-basis: calc(100% - 110px);
   }
-  .sale__main {
-    flex-basis: calc(100% - 66px - 110px);
-  }
-  .sale__money {
+  .row__money {
     flex-basis: 80px;
   }
-  .sale__status {
+  .row__status {
     order: 5;
-    margin-left: 66px;
   }
-  .sale__actions {
+  .row__actions {
     order: 6;
     flex: 1 0 auto;
-  }
-  .customer__money {
-    flex-basis: 120px;
   }
 }
 </style>

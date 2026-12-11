@@ -1,4 +1,5 @@
 import type { CircleKey, CostBasis, PricingSettings } from './pricing'
+import type { ShopSnapshot } from './shop'
 /* Relational data model. Relations are stored as ids; anything derivable
    (remaining grams, costs, printer hours...) is computed, never stored.
    Persisted field names are plain English (no Hungarian prefixes) so the
@@ -209,6 +210,8 @@ export interface GalleryEntry extends BaseRecord {
   published: boolean
   publishedHash?: string // fingerprint of what is online, to spot unpublished changes
   publishedAt?: IsoDateTime
+  forSale?: boolean // in the shop with a price (default: yes when a price can be worked out)
+  quoteId?: string // shop prices from this quote (typed prices, extra minutes); otherwise from the rules
 }
 
 /* ── Settings (single object) ─────────────────────────────────────── */
@@ -246,6 +249,18 @@ export interface Settings {
   printerHoursOffset?: number
   /** Sale price rules per customer circle (Calculadora); defaults in domain/pricing.ts. */
   pricing?: PricingSettings
+  /** Private shop: order inbox, keys and the prices the inbox checks orders against. */
+  shop?: ShopSettings
+}
+
+export interface ShopSettings {
+  name?: string // shown to customers
+  welcome?: string // short text under the greeting
+  endpoint?: string // order inbox (Cloudflare Worker) address
+  secret?: string // derives the photo keys; never published
+  publishedAt?: IsoDateTime
+  publishedHash?: string // fingerprint of the published catalogue
+  snapshot?: ShopSnapshot // what the inbox checks orders against
 }
 
 /* ── Whole data set ───────────────────────────────────────────────── */
@@ -286,6 +301,56 @@ export interface Customer extends BaseRecord {
   referredBy?: string // customer who introduced them
   contact?: string
   notes?: string
+  invite?: Invite // access to the private shop
+}
+
+/** Personal access to the shop: the code opens the catalogue with this customer's tier. */
+export interface Invite {
+  code: string
+  createdAt: IsoDateTime
+  revoked?: boolean
+}
+
+/** Discount code for shop orders: once, N times or without limit; optionally for one person. */
+export interface DiscountCode extends BaseRecord {
+  code: string // upper case
+  pct: number // 1–100; 100 = free
+  maxUses: number | null // null = no limit
+  customerId?: string
+  validUntil?: IsoDate
+  active: boolean
+  note?: string
+}
+
+export type OrderStatus = 'Nuevo' | 'Aceptado' | 'Rechazado'
+export type OrderDelivery = 'mano' | 'envio'
+
+export interface OrderItem {
+  itemId: string // gallery entry
+  title: string
+  qty: number
+  unitPrice: number
+}
+
+/** Order placed from the shop, written by the order inbox. */
+export interface Order extends BaseRecord {
+  number: string // short reference shown to the customer
+  customerId: string
+  name: string
+  phone: string
+  delivery: OrderDelivery
+  address?: string
+  comment?: string
+  items: OrderItem[]
+  subtotal: number
+  fee: number // preparation and delivery, with the minimum order
+  discountCode?: string
+  discountPct: number
+  discount: number
+  total: number
+  status: OrderStatus
+  saleId?: string
+  handledAt?: IsoDateTime
 }
 
 /** What a line sells: a finished print, a piece in parts, a quote not printed yet or anything else. */
@@ -325,6 +390,10 @@ export interface Sale extends BaseRecord {
   orderCost: number // packing materials of the order
   extras: SaleExtra[]
   discount: number // € off the total
+  discountCode?: string
+  orderId?: string // shop order it came from
+  orderedAt?: IsoDate // when it was ordered (default: the sale date)
+  deliveredAt?: IsoDate
   notes?: string
 }
 
@@ -340,6 +409,8 @@ export interface DataSet {
   quotes: Quote[]
   customers: Customer[]
   sales: Sale[]
+  discounts: DiscountCode[]
+  orders: Order[]
 }
 
 export type CollectionKey = keyof DataSet

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 /* A customer: name, tier, who introduced them and how to reach them. The tier
    prices their next sales; past sales keep the tier they were made with. */
-import { mdiClose, mdiDelete } from '@mdi/js'
+import { mdiClose, mdiContentCopy, mdiDelete, mdiRefresh, mdiStorefrontOutline, mdiWhatsapp } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useOpenGuard } from '../composables/useOpenGuard'
+import { PUBLIC_SITE_URL } from '../config'
+import { whatsappNumber } from '../domain/orders'
 import { pricingOf, tierLabel } from '../domain/pricing'
+import { formatCode, newCode } from '../domain/shop'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Customer } from '../domain/types'
 import { useDataStore } from '../stores/data'
@@ -24,6 +27,7 @@ watch(
     if (!bIsOpen) return
     oDraft.value = oProps.oCustomer ? cloneRecord(oProps.oCustomer) : createRecord<Customer>({ name: '', circle: 'friend' })
     bConfirm.value = false
+    sCopied.value = ''
   },
   { immediate: true },
 )
@@ -41,6 +45,26 @@ const sDuplicate = computed(() => {
     : ''
 })
 
+/* ── Invitation to the shop ─────────────────────────────────────────── */
+const bInvited = computed(() => !!oDraft.value?.invite && !oDraft.value.invite.revoked)
+const sLink = computed(() => (oDraft.value?.invite ? `${PUBLIC_SITE_URL}tienda/#${formatCode(oDraft.value.invite.code)}` : ''))
+const sCopied = ref('')
+const invite = () => oDraft.value && (oDraft.value.invite = { code: newCode(), createdAt: new Date().toISOString() })
+const revoke = () => oDraft.value?.invite && (oDraft.value.invite = { ...oDraft.value.invite, revoked: true })
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(sLink.value)
+    sCopied.value = 'Enlace copiado.'
+  } catch {
+    sCopied.value = 'No se pudo copiar: seleccionar el enlace y copiarlo.'
+  }
+}
+const sWhatsapp = computed(() => {
+  const sText = encodeURIComponent(`Catálogo de impresiones 3D: ${sLink.value}`)
+  const sPhone = oDraft.value?.contact && /\d{6,}/.test(oDraft.value.contact.replace(/\s/g, '')) ? whatsappNumber(oDraft.value.contact) : ''
+  return `https://wa.me/${sPhone}?text=${sText}`
+})
+
 async function save() {
   const oCustomer = oDraft.value
   if (!oCustomer || !oCustomer.name.trim() || sDuplicate.value) return
@@ -53,6 +77,7 @@ async function save() {
   await oDataStore.upsert('customers', bExisting.value ? touch(oClean) : oClean)
   bOpen.value = false
 }
+
 async function remove() {
   if (!oDraft.value || iSales.value > 0) return
   await oDataStore.remove('customers', oDraft.value.id)
@@ -86,6 +111,25 @@ async function remove() {
         <v-autocomplete v-model="oDraft.referredBy" :items="aOthers" label="Presentado por" clearable />
         <v-text-field v-model="oDraft.contact" label="Contacto" placeholder="Teléfono, Instagram…" />
         <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow hide-details />
+
+        <div class="invite mt-5">
+          <div class="d-flex align-center ga-2 mb-1"><v-icon :icon="mdiStorefrontOutline" size="20" color="primary" /><span class="font-weight-bold">Invitación a la tienda</span></div>
+          <template v-if="bInvited">
+            <div class="text-body-2 text-medium-emphasis mb-2">Abre el catálogo con los precios de su tier. Se activa, o se retira, al publicar la tienda en Galería.</div>
+            <v-text-field :model-value="sLink" label="Enlace" readonly hide-details density="compact" class="invite__link" @focus="($event.target as HTMLInputElement).select()" />
+            <div class="d-flex flex-wrap ga-2 mt-2">
+              <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiContentCopy" @click="copyLink">Copiar enlace</v-btn>
+              <v-btn size="small" variant="tonal" :prepend-icon="mdiWhatsapp" :href="sWhatsapp" target="_blank" rel="noopener">WhatsApp</v-btn>
+              <v-btn size="small" variant="text" :prepend-icon="mdiRefresh" @click="invite">Nuevo código</v-btn>
+              <v-btn size="small" variant="text" color="error" @click="revoke">Retirar</v-btn>
+            </div>
+            <div v-if="sCopied" class="text-caption text-medium-emphasis mt-1">{{ sCopied }}</div>
+          </template>
+          <template v-else>
+            <div class="text-body-2 text-medium-emphasis mb-2">{{ oDraft.invite?.revoked ? 'Invitación retirada: el enlace deja de funcionar al publicar la tienda.' : 'Sin invitación: no puede ver la tienda.' }}</div>
+            <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiStorefrontOutline" @click="invite">Crear invitación</v-btn>
+          </template>
+        </div>
       </v-card-text>
       <v-divider />
       <v-card-actions class="px-4 py-3">
@@ -103,3 +147,11 @@ async function remove() {
     </v-card>
   </v-dialog>
 </template>
+
+<style scoped>
+.invite {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+</style>

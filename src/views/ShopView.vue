@@ -1,0 +1,1310 @@
+<script setup lang="ts">
+/* Private shop. Opens with a personal invitation code: the code unlocks the
+   catalogue and the prices of that person's tier, decrypted in the browser.
+   Pieces go to a cart; the order is sent to the order inbox, which checks it
+   again against the private data. In preview mode (signed in) the same page
+   is built from the local data for any tier, and orders are not sent. */
+import '@fontsource-variable/archivo/wdth.css'
+import { mdiCheckCircle, mdiClose, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useDisplay } from 'vuetify'
+import ShopPicture from '../components/shop/ShopPicture.vue'
+import { SHOP_URL } from '../config'
+import { usePublish } from '../composables/usePublish'
+import { pricingOf, type CircleKey } from '../domain/pricing'
+import { cartTotals, formatCode, normalizeCode, type OrderRequest } from '../domain/shop'
+import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopTier } from '../domain/shopCatalog'
+import type { OrderDelivery } from '../domain/types'
+import { formatEur } from '../lib/format'
+import { codeKey, discountHash, fromBase64, inviteLookup, openJson } from '../lib/shopCrypto'
+import { useDataStore } from '../stores/data'
+
+const oProps = defineProps<{ bPreview?: boolean }>()
+const oRoute = useRoute()
+const oRouter = useRouter()
+const { smAndDown, xs } = useDisplay()
+
+const CODE_KEY = 'tienda:codigo'
+const storage = {
+  get: (sKey: string) => {
+    try {
+      return localStorage.getItem(sKey)
+    } catch {
+      return null
+    }
+  },
+  set: (sKey: string, sValue: string | null) => {
+    try {
+      if (sValue === null) localStorage.removeItem(sKey)
+      else localStorage.setItem(sKey, sValue)
+    } catch {
+      /* private mode: the cart lives in memory */
+    }
+  },
+}
+
+/* ── Unlocking ──────────────────────────────────────────────────────── */
+type Phase = 'locked' | 'loading' | 'ready'
+const sPhase = ref<Phase>('loading')
+const sCodeInput = ref('')
+const sError = ref('')
+const sCode = ref('')
+const sLookup = ref('')
+const oContent = ref<ShopContent | null>(null)
+const oTier = ref<ShopTier | null>(null)
+const oAccess = ref<Pick<ShopAccess, 'name' | 'discounts'> | null>(null)
+
+async function unlock(sTyped: string) {
+  const sNormalized = normalizeCode(sTyped)
+  if (sNormalized.length < 8) {
+    sError.value = 'El código tiene 12 letras y números.'
+    sPhase.value = 'locked'
+    return
+  }
+  sPhase.value = 'loading'
+  sError.value = ''
+  try {
+    const oResponse = await fetch(`${SHOP_URL}catalogo.json`, { cache: 'no-cache' })
+    if (!oResponse.ok) throw new Error('missing')
+    const oFile = (await oResponse.json()) as ShopFile
+    const sFound = await inviteLookup(sNormalized)
+    const oInvite = oFile.invites[sFound]
+    if (!oInvite) throw new Error('code')
+    const oOpened = await openJson<ShopAccess>(await codeKey(sNormalized, fromBase64(oInvite.salt)), oInvite)
+    oContent.value = await openJson<ShopContent>(fromBase64(oOpened.kc), oFile.content)
+    oTier.value = await openJson<ShopTier>(fromBase64(oOpened.kt), oFile.tiers[oOpened.tier])
+    oAccess.value = { name: oOpened.name, discounts: oOpened.discounts }
+    sCode.value = sNormalized
+    sLookup.value = sFound
+    storage.set(CODE_KEY, sNormalized)
+    loadCart()
+    sPhase.value = 'ready'
+  } catch (oError) {
+    storage.set(CODE_KEY, null)
+    sError.value =
+      oError instanceof Error && oError.message === 'code'
+        ? 'Código no válido o sin acceso. Pedir un enlace nuevo a quien lo compartió.'
+        : 'El catálogo no está disponible ahora. Volver a intentarlo en unos minutos.'
+    sPhase.value = 'locked'
+  }
+}
+
+/* ── Preview from the local data ────────────────────────────────────── */
+const oDataStore = useDataStore()
+const { oCatalogue } = usePublish()
+const sPreviewTier = ref<CircleKey>('customer')
+const aPreviewTiers = computed(() => pricingOf(oDataStore.oData?.settings ?? {}).circles)
+watch(
+  () => [oProps.bPreview, oCatalogue.value, sPreviewTier.value] as const,
+  ([bPreview, oBuilt, sTier]) => {
+    if (!bPreview || !oBuilt) return
+    const oShop = oDataStore.oData?.settings.shop
+    oContent.value = { name: oShop?.name?.trim() || 'Impresiones 3D', welcome: oShop?.welcome, generatedAt: '', items: oBuilt.aRows.map((oRow) => oRow.oItem), salt: '', discounts: [] }
+    oTier.value = { ...oBuilt.oTerms[sTier], prices: Object.fromEntries(oBuilt.aRows.filter((oRow) => oRow.oPrices?.[sTier] !== undefined).map((oRow) => [oRow.oEntry.id, oRow.oPrices![sTier]!])) }
+    oAccess.value = { name: 'Vista previa', discounts: [] }
+    sLookup.value = 'vista'
+    sPhase.value = 'ready'
+  },
+  { immediate: true },
+)
+
+// The code arrives in the link (#/tienda/<code>) or was remembered on this device
+if (!oProps.bPreview) {
+  const sFromLink = typeof oRoute.params.code === 'string' ? oRoute.params.code : ''
+  const sRemembered = storage.get(CODE_KEY) ?? ''
+  if (sFromLink) void oRouter.replace('/tienda') // the code does not stay in the address bar
+  if (sFromLink || sRemembered) void unlock(sFromLink || sRemembered)
+  else sPhase.value = 'locked'
+}
+const forget = () => {
+  storage.set(CODE_KEY, null)
+  oContent.value = null
+  sCodeInput.value = ''
+  sPhase.value = 'locked'
+}
+
+/* ── Catalogue ──────────────────────────────────────────────────────── */
+const aItems = computed(() => oContent.value?.items ?? [])
+const priceOf = (oItem: ShopItem) => oTier.value?.prices[oItem.id]
+const iReady = computed(() => aItems.value.filter((oItem) => oItem.available > 0 && priceOf(oItem) !== undefined).length)
+const tint = (oItem: ShopItem) => {
+  const sHex = oItem.colors.find((oColor) => oColor.hex && !/^#f{3,6}$/i.test(oColor.hex))?.hex
+  return sHex ? `color-mix(in srgb, ${sHex} 22%, #ffffff)` : '#ECEEF1'
+}
+const sDuration = (iMinutes: number) => (iMinutes >= 60 ? `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min` : `${iMinutes} min`)
+
+/* ── Cart ───────────────────────────────────────────────────────────── */
+const oCart = reactive<Record<string, number>>({})
+const cartKey = () => `tienda:carrito:${sLookup.value}`
+function loadCart() {
+  for (const sKey of Object.keys(oCart)) delete oCart[sKey]
+  try {
+    const oSaved = JSON.parse(storage.get(cartKey()) ?? '{}') as Record<string, number>
+    for (const [sId, iQty] of Object.entries(oSaved)) if (aItems.value.some((oItem) => oItem.id === sId) && iQty > 0) oCart[sId] = Math.min(99, Math.round(iQty))
+  } catch {
+    /* nothing saved */
+  }
+}
+watch(oCart, () => sLookup.value && sLookup.value !== 'vista' && storage.set(cartKey(), JSON.stringify(oCart)), { deep: true })
+
+const add = (oItem: ShopItem, iQty = 1) => (oCart[oItem.id] = Math.min(99, (oCart[oItem.id] ?? 0) + iQty))
+const setQty = (sId: string, iQty: number) => {
+  if (iQty <= 0) delete oCart[sId]
+  else oCart[sId] = Math.min(99, iQty)
+}
+const aLines = computed(() =>
+  Object.entries(oCart)
+    .map(([sId, iQty]) => ({ oItem: aItems.value.find((oCandidate) => oCandidate.id === sId), qty: iQty }))
+    .filter((oLine): oLine is { oItem: ShopItem; qty: number } => !!oLine.oItem && priceOf(oLine.oItem) !== undefined)
+    .map((oLine) => ({ ...oLine, unitPrice: priceOf(oLine.oItem)! })),
+)
+
+/* Discount code: checked against the published hashes; the inbox checks it again */
+const sDiscountInput = ref('')
+const oDiscount = ref<{ sCode: string; fPct: number } | null>(null)
+const sDiscountError = ref('')
+async function applyDiscount() {
+  sDiscountError.value = ''
+  const sWanted = normalizeCode(sDiscountInput.value)
+  if (!sWanted || !oContent.value) return
+  const sHash = await discountHash(sWanted, oContent.value.salt)
+  const oFound: ShopDiscount | undefined = [...(oAccess.value?.discounts ?? []), ...oContent.value.discounts].find((oCandidate) => oCandidate.h === sHash)
+  if (!oFound) {
+    oDiscount.value = null
+    sDiscountError.value = 'Código de descuento no válido.'
+    return
+  }
+  oDiscount.value = { sCode: sWanted, fPct: oFound.pct }
+  sDiscountInput.value = ''
+}
+const oTotals = computed(() => cartTotals(aLines.value, { fee: oTier.value?.fee ?? 0, minOrder: oTier.value?.minOrder ?? 0 }, oDiscount.value?.fPct ?? 0))
+
+/* ── Detail ─────────────────────────────────────────────────────────── */
+const oOpen = ref<ShopItem | null>(null)
+const iOpenQty = ref(1)
+const bDetail = computed({ get: () => !!oOpen.value, set: (bValue: boolean) => void (bValue || (oOpen.value = null)) })
+const openItem = (oItem: ShopItem) => {
+  oOpen.value = oItem
+  iOpenQty.value = 1
+  iPhoto.value = 0
+}
+/* Photos of the detail: swiped, or chosen with the dots */
+const oPhotos = ref<HTMLElement | null>(null)
+const iPhoto = ref(0)
+const onPhotosScroll = () => {
+  const oElement = oPhotos.value
+  if (oElement) iPhoto.value = Math.round(oElement.scrollLeft / Math.max(1, oElement.clientWidth))
+}
+const showPhoto = (iIndex: number) => oPhotos.value?.scrollTo({ left: iIndex * oPhotos.value.clientWidth, behavior: 'smooth' })
+const addOpen = () => {
+  if (!oOpen.value) return
+  add(oOpen.value, iOpenQty.value)
+  oOpen.value = null
+}
+
+/* ── Checkout ───────────────────────────────────────────────────────── */
+type Step = 'cart' | 'details' | 'sent'
+const bCart = ref(false)
+const sStep = ref<Step>('cart')
+const oForm = reactive({ name: '', phone: '', delivery: 'mano' as OrderDelivery, address: '', comment: '' })
+watch(oAccess, (oValue) => !oForm.name && oValue && oValue.name !== 'Vista previa' && (oForm.name = oValue.name))
+const bSending = ref(false)
+const sSendError = ref('')
+const oSent = ref<{ sNumber: string; fTotal: number } | null>(null)
+const openCart = () => {
+  oSent.value = null
+  sStep.value = 'cart'
+  bCart.value = true
+}
+const bFormOk = computed(() => !!oForm.name.trim() && oForm.phone.replace(/\D/g, '').length >= 6 && (oForm.delivery === 'mano' || !!oForm.address.trim()))
+
+async function send() {
+  sSendError.value = ''
+  if (oProps.bPreview) return void (sSendError.value = 'Vista previa: el pedido no se envía.')
+  const sEndpoint = oContent.value?.endpoint
+  if (!sEndpoint) return void (sSendError.value = 'Los pedidos aún no están activados en esta tienda.')
+  bSending.value = true
+  try {
+    const oRequest: OrderRequest = {
+      code: sCode.value,
+      items: aLines.value.map((oLine) => ({ id: oLine.oItem.id, qty: oLine.qty })),
+      ...(oDiscount.value ? { discount: oDiscount.value.sCode } : {}),
+      name: oForm.name.trim(),
+      phone: oForm.phone.trim(),
+      delivery: oForm.delivery,
+      ...(oForm.delivery === 'envio' ? { address: oForm.address.trim() } : {}),
+      ...(oForm.comment.trim() ? { comment: oForm.comment.trim() } : {}),
+      expectedTotal: oTotals.value.fTotal,
+    }
+    const oResponse = await fetch(`${sEndpoint}/pedido`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(oRequest) })
+    const oAnswer = (await oResponse.json().catch(() => ({}))) as { number?: string; total?: number; error?: string }
+    if (!oResponse.ok || !oAnswer.number) throw new Error(oAnswer.error || 'No se pudo enviar el pedido. Volver a intentarlo en un rato.')
+    oSent.value = { sNumber: oAnswer.number, fTotal: oAnswer.total ?? oTotals.value.fTotal }
+    for (const sKey of Object.keys(oCart)) delete oCart[sKey]
+    oDiscount.value = null
+    oForm.comment = ''
+    sStep.value = 'sent'
+  } catch (oError) {
+    sSendError.value = oError instanceof Error && oError.message !== 'Failed to fetch' ? oError.message : 'Sin conexión con el buzón de pedidos. Volver a intentarlo en un rato.'
+  } finally {
+    bSending.value = false
+  }
+}
+const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas`)
+</script>
+
+<template>
+  <v-theme-provider theme="light" with-background class="shop">
+    <!-- Preview bar -->
+    <div v-if="bPreview" class="preview-bar">
+      <span class="preview-bar__label">Vista previa con los precios de</span>
+      <v-btn-toggle v-model="sPreviewTier" mandatory density="compact" variant="outlined" divided>
+        <v-btn v-for="oCircle in aPreviewTiers" :key="oCircle.key" :value="oCircle.key" size="small">{{ oCircle.publicName }}</v-btn>
+      </v-btn-toggle>
+      <v-spacer />
+      <v-btn variant="text" size="small" :prepend-icon="mdiClose" @click="$router.push('/galeria')">Cerrar</v-btn>
+    </div>
+
+    <!-- Locked: code entry -->
+    <section v-if="sPhase !== 'ready'" class="gate">
+      <div class="gate__box">
+        <div class="brand">Impresiones 3D</div>
+        <h1 class="gate__title">Catálogo privado</h1>
+        <p class="gate__text">Se abre con el código de la invitación: 12 letras y números.</p>
+        <form class="gate__form" @submit.prevent="unlock(sCodeInput)">
+          <input
+            v-model="sCodeInput"
+            class="gate__input"
+            aria-label="Código de invitación"
+            placeholder="XXXX-XXXX-XXXX"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            :disabled="sPhase === 'loading'"
+            @blur="sCodeInput = sCodeInput && formatCode(sCodeInput)"
+          />
+          <button class="btn btn--gold" type="submit" :disabled="sPhase === 'loading'">{{ sPhase === 'loading' ? 'Abriendo…' : 'Entrar' }}</button>
+        </form>
+        <p v-if="sError" class="gate__error" role="alert">{{ sError }}</p>
+      </div>
+    </section>
+
+    <template v-else-if="oContent && oTier">
+      <!-- Plate: greeting -->
+      <header class="plate">
+        <div class="plate__inner">
+          <div class="brand">{{ oContent.name }}</div>
+          <h1 class="plate__hello">Hola, {{ oAccess?.name || 'qué tal' }}</h1>
+          <p class="plate__welcome">{{ oContent.welcome || 'Piezas impresas en casa, una a una. Las que están listas se entregan ya; el resto se imprime por encargo.' }}</p>
+          <div class="plate__facts">
+            <span>{{ sUnits(aItems.length) }}</span>
+            <span v-if="iReady"><span class="dot dot--ready" />{{ iReady === 1 ? '1 lista ya' : `${iReady} listas ya` }}</span>
+            <span v-if="oTier.minOrder">Pedido mínimo {{ formatEur(oTier.minOrder) }}</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Pieces -->
+      <main class="shelf">
+        <div v-if="!aItems.length" class="empty">Todavía no hay piezas en el catálogo.</div>
+        <div class="grid">
+          <article v-for="oItem in aItems" :key="oItem.id" class="card">
+            <button type="button" class="card__picture" :style="{ background: tint(oItem) }" :aria-label="`Ver ${oItem.title}`" @click="openItem(oItem)">
+              <ShopPicture :o-photo="oItem.photos[0]" :i-width="480" :s-alt="oItem.title">
+                <template #fallback><span class="card__blank" :style="{ borderColor: oItem.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+              </ShopPicture>
+              <span class="pill" :class="oItem.available > 0 ? 'pill--ready' : 'pill--order'">{{ oItem.available > 0 ? 'Lista ya' : 'Por encargo' }}</span>
+            </button>
+            <div class="card__body">
+              <button type="button" class="card__title" @click="openItem(oItem)">{{ oItem.title }}</button>
+              <div class="card__spools" :aria-label="oItem.colors.map((oColor) => oColor.name).join(', ')">
+                <span v-for="oColor in oItem.colors.slice(0, 5)" :key="oColor.name" class="spool" :style="{ background: oColor.hex ?? '#ccc' }" />
+                <span class="card__material">{{ oItem.materials.join(' · ') }}</span>
+              </div>
+              <div class="card__foot">
+                <span v-if="priceOf(oItem) !== undefined" class="price">{{ formatEur(priceOf(oItem)!) }}</span>
+                <span v-else class="card__note">No disponible</span>
+                <button
+                  v-if="priceOf(oItem) !== undefined"
+                  type="button"
+                  class="add"
+                  :class="{ 'add--in': oCart[oItem.id] }"
+                  :aria-label="`Añadir ${oItem.title}`"
+                  @click="add(oItem)"
+                >
+                  <v-icon :icon="mdiPlus" size="20" />
+                  <span v-if="oCart[oItem.id]" class="add__count">{{ oCart[oItem.id] }}</span>
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <footer class="foot">
+          <span>Precios por pieza. La preparación y la entrega se suman una vez por pedido{{ oTier.fee ? ` (${formatEur(oTier.fee)})` : '' }}.</span>
+          <button v-if="!bPreview" type="button" class="link" @click="forget">Usar otro código</button>
+        </footer>
+      </main>
+
+      <!-- Cart bar -->
+      <transition name="rise">
+        <button v-if="oTotals.iUnits > 0" type="button" class="cartbar" @click="openCart">
+          <v-icon :icon="mdiShoppingOutline" size="22" />
+          <span class="cartbar__count">{{ oTotals.iUnits }}</span>
+          <span class="cartbar__text">{{ sUnits(oTotals.iUnits) }} · {{ formatEur(oTotals.fTotal) }}</span>
+          <span class="cartbar__go">Ver pedido</span>
+        </button>
+      </transition>
+
+      <!-- Piece detail -->
+      <v-dialog v-model="bDetail" :fullscreen="xs" max-width="880" scrollable>
+        <div v-if="oOpen" class="detail shop-vars">
+          <button type="button" class="detail__close" aria-label="Cerrar" @click="oOpen = null"><v-icon :icon="mdiClose" /></button>
+          <div class="detail__gallery">
+          <div ref="oPhotos" class="detail__photos" :style="{ background: tint(oOpen) }" @scroll.passive="onPhotosScroll">
+            <div v-for="(oPhoto, iIndex) in oOpen.photos" :key="iIndex" class="detail__photo">
+              <ShopPicture :o-photo="oPhoto" :i-width="1000" :s-alt="`${oOpen.title}, foto ${iIndex + 1}`" b-contain>
+                <template #fallback><span class="card__blank" :style="{ borderColor: oOpen.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+              </ShopPicture>
+            </div>
+            <div v-if="!oOpen.photos.length" class="detail__photo"><span class="card__blank" :style="{ borderColor: oOpen.colors[0]?.hex ?? '#C9CDD3' }" /></div>
+          </div>
+          <div v-if="oOpen.photos.length > 1" class="dots" role="group" aria-label="Fotos">
+            <button
+              v-for="(_oPhoto, iIndex) in oOpen.photos"
+              :key="iIndex"
+              type="button"
+              class="dots__dot"
+              :class="{ 'dots__dot--on': iIndex === iPhoto }"
+              :aria-label="`Foto ${iIndex + 1} de ${oOpen.photos.length}`"
+              :aria-current="iIndex === iPhoto"
+              @click="showPhoto(iIndex)"
+            />
+          </div>
+          </div>
+          <div class="detail__body">
+            <span class="pill pill--inline" :class="oOpen.available > 0 ? 'pill--ready' : 'pill--order'">{{ oOpen.available > 0 ? (oOpen.available === 1 ? '1 lista ya' : `${oOpen.available} listas ya`) : 'Por encargo' }}</span>
+            <h2 class="detail__title">{{ oOpen.title }}</h2>
+            <div v-if="priceOf(oOpen) !== undefined" class="price price--big">{{ formatEur(priceOf(oOpen)!) }}</div>
+            <p v-if="oOpen.description" class="detail__text">{{ oOpen.description }}</p>
+            <dl class="specs">
+              <template v-if="oOpen.materials.length"><dt>Material</dt><dd>{{ oOpen.materials.join(', ') }}</dd></template>
+              <template v-if="oOpen.colors.length">
+                <dt>Colores</dt>
+                <dd class="specs__colors"><span v-for="oColor in oOpen.colors" :key="oColor.name"><span class="spool" :style="{ background: oColor.hex ?? '#ccc' }" />{{ oColor.name }}</span></dd>
+              </template>
+              <template v-if="oOpen.printMinutes"><dt>Impresión</dt><dd><v-icon :icon="mdiTimerOutline" size="16" class="mr-1" />{{ sDuration(oOpen.printMinutes) }} por pieza</dd></template>
+              <template v-if="oOpen.designer"><dt>Diseño</dt><dd><a v-if="oOpen.creditUrl" :href="oOpen.creditUrl" target="_blank" rel="noopener">{{ oOpen.designer }}</a><template v-else>{{ oOpen.designer }}</template></dd></template>
+              <template v-if="oOpen.license"><dt>Licencia</dt><dd>{{ oOpen.license }}</dd></template>
+            </dl>
+            <div v-if="priceOf(oOpen) !== undefined" class="detail__buy">
+              <div class="stepper" role="group" aria-label="Cantidad">
+                <button type="button" aria-label="Una menos" :disabled="iOpenQty <= 1" @click="iOpenQty--"><v-icon :icon="mdiMinus" size="18" /></button>
+                <span aria-live="polite">{{ iOpenQty }}</span>
+                <button type="button" aria-label="Una más" :disabled="iOpenQty >= 99" @click="iOpenQty++"><v-icon :icon="mdiPlus" size="18" /></button>
+              </div>
+              <button type="button" class="btn btn--gold btn--wide" @click="addOpen">Añadir al pedido · {{ formatEur(priceOf(oOpen)! * iOpenQty) }}</button>
+            </div>
+          </div>
+        </div>
+      </v-dialog>
+
+      <!-- Order -->
+      <v-dialog v-model="bCart" :fullscreen="smAndDown" max-width="520" scrollable>
+        <div class="order shop-vars">
+          <div class="order__head">
+            <h2 class="order__title">{{ sStep === 'sent' ? 'Pedido enviado' : sStep === 'details' ? 'Datos del pedido' : 'Pedido' }}</h2>
+            <button type="button" class="icon-btn" aria-label="Cerrar" @click="bCart = false"><v-icon :icon="mdiClose" /></button>
+          </div>
+
+          <!-- Sent -->
+          <div v-if="sStep === 'sent' && oSent" class="sent">
+            <v-icon :icon="mdiCheckCircle" size="56" class="sent__icon" />
+            <div class="sent__number">{{ oSent.sNumber }}</div>
+            <p>Total {{ formatEur(oSent.fTotal) }}. El pedido queda pendiente de confirmar; la confirmación llega por mensaje al teléfono indicado.</p>
+            <button type="button" class="btn btn--dark" @click="bCart = false">Seguir viendo piezas</button>
+          </div>
+
+          <template v-else>
+            <div class="order__scroll">
+              <!-- Lines -->
+              <div v-if="sStep === 'cart'">
+                <div v-if="!aLines.length" class="empty">El pedido está vacío.</div>
+                <div v-for="oLine in aLines" :key="oLine.oItem.id" class="line">
+                  <div class="line__picture" :style="{ background: tint(oLine.oItem) }">
+                    <ShopPicture :o-photo="oLine.oItem.photos[0]" :i-width="160" :s-alt="oLine.oItem.title">
+                      <template #fallback><span class="card__blank" :style="{ borderColor: oLine.oItem.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+                    </ShopPicture>
+                  </div>
+                  <div class="line__main">
+                    <div class="line__title">{{ oLine.oItem.title }}</div>
+                    <div class="line__price">{{ formatEur(oLine.unitPrice) }} / pieza</div>
+                    <div class="stepper stepper--small" role="group" :aria-label="`Cantidad de ${oLine.oItem.title}`">
+                      <button type="button" :aria-label="oLine.qty === 1 ? 'Quitar' : 'Una menos'" @click="setQty(oLine.oItem.id, oLine.qty - 1)">
+                        <v-icon :icon="oLine.qty === 1 ? mdiTrashCanOutline : mdiMinus" size="16" />
+                      </button>
+                      <span>{{ oLine.qty }}</span>
+                      <button type="button" aria-label="Una más" @click="setQty(oLine.oItem.id, oLine.qty + 1)"><v-icon :icon="mdiPlus" size="16" /></button>
+                    </div>
+                  </div>
+                  <div class="line__total">{{ formatEur(oLine.unitPrice * oLine.qty) }}</div>
+                </div>
+
+                <form v-if="aLines.length" class="discount" @submit.prevent="applyDiscount">
+                  <input v-model="sDiscountInput" class="field" aria-label="Código de descuento" placeholder="Código de descuento" autocapitalize="characters" />
+                  <button type="submit" class="btn btn--line" :disabled="!sDiscountInput.trim()">Aplicar</button>
+                </form>
+                <p v-if="sDiscountError" class="error">{{ sDiscountError }}</p>
+                <p v-if="oDiscount" class="ok">
+                  Código {{ oDiscount.sCode }}: {{ oDiscount.fPct === 100 ? 'pedido gratis' : `${oDiscount.fPct} % de descuento` }}.
+                  <button type="button" class="link" @click="oDiscount = null">Quitar</button>
+                </p>
+              </div>
+
+              <!-- Details -->
+              <div v-else class="form">
+                <label class="label" for="shop-name">Nombre</label>
+                <input id="shop-name" v-model="oForm.name" class="field" autocomplete="name" />
+                <label class="label" for="shop-phone">Teléfono</label>
+                <input id="shop-phone" v-model="oForm.phone" class="field" type="tel" autocomplete="tel" placeholder="Para confirmar el pedido" />
+                <span class="label">Entrega</span>
+                <div class="choice" role="radiogroup" aria-label="Entrega">
+                  <button type="button" role="radio" :aria-checked="oForm.delivery === 'mano'" :class="{ 'choice--on': oForm.delivery === 'mano' }" @click="oForm.delivery = 'mano'">En mano</button>
+                  <button type="button" role="radio" :aria-checked="oForm.delivery === 'envio'" :class="{ 'choice--on': oForm.delivery === 'envio' }" @click="oForm.delivery = 'envio'">Envío</button>
+                </div>
+                <template v-if="oForm.delivery === 'envio'">
+                  <label class="label" for="shop-address">Dirección</label>
+                  <textarea id="shop-address" v-model="oForm.address" class="field" rows="2" autocomplete="street-address" />
+                  <p class="hint">El coste del envío se confirma aparte.</p>
+                </template>
+                <label class="label" for="shop-comment">Comentario</label>
+                <textarea id="shop-comment" v-model="oForm.comment" class="field" rows="3" placeholder="Colores, fecha, cualquier detalle" />
+              </div>
+            </div>
+
+            <!-- Totals and action -->
+            <div v-if="aLines.length" class="order__foot">
+              <div class="sum"><span>Piezas</span><span>{{ formatEur(oTotals.fSubtotal) }}</span></div>
+              <div v-if="oTotals.fFee" class="sum">
+                <span>Preparación y entrega<template v-if="oTotals.fTopUp"> (hasta el mínimo de {{ formatEur(oTier.minOrder) }})</template></span>
+                <span>{{ formatEur(oTotals.fFee) }}</span>
+              </div>
+              <div v-if="oTotals.fDiscount" class="sum sum--discount"><span>Descuento</span><span>−{{ formatEur(oTotals.fDiscount) }}</span></div>
+              <div class="sum sum--total"><span>Total</span><span>{{ formatEur(oTotals.fTotal) }}</span></div>
+              <p v-if="sSendError" class="error" role="alert">{{ sSendError }}</p>
+              <div class="order__actions">
+                <button v-if="sStep === 'details'" type="button" class="btn btn--line" @click="sStep = 'cart'">Volver</button>
+                <button v-if="sStep === 'cart'" type="button" class="btn btn--gold btn--wide" @click="sStep = 'details'">Continuar</button>
+                <button v-else type="button" class="btn btn--gold btn--wide" :disabled="!bFormOk || bSending" @click="send">{{ bSending ? 'Enviando…' : `Enviar pedido · ${formatEur(oTotals.fTotal)}` }}</button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </v-dialog>
+    </template>
+  </v-theme-provider>
+</template>
+
+<style scoped>
+/* Shop palette: the graphite build plate with gold speckles, pieces on a cool light shelf,
+   their own filament colours as the only bright colour on the page.
+   Dialogs are rendered outside .shop, so they carry the same variables. */
+.shop,
+.shop-vars {
+  --plate: #1f232a;
+  --plate-soft: #2a2f37;
+  --speckle: rgba(217, 164, 65, 0.2);
+  --shelf: #eef0f3;
+  --card: #ffffff;
+  --ink: #1f232a;
+  --muted: #5d6370;
+  --gold: #d9a441;
+  --gold-deep: #9a6b12;
+  --ready: #2e7d4f;
+  --line: #dde1e6;
+  color: var(--ink);
+  font-family: 'Archivo Variable', system-ui, sans-serif;
+}
+.shop {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--shelf) !important;
+}
+.brand {
+  font-weight: 700;
+  font-size: 0.875rem;
+  color: var(--gold);
+  letter-spacing: 0.01em;
+}
+.display,
+.plate__hello,
+.gate__title,
+.detail__title,
+.order__title,
+.price,
+.sent__number {
+  font-stretch: 118%;
+}
+
+/* Preview */
+.preview-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: #fff3d6;
+  border-bottom: 1px solid #e8d29d;
+}
+.preview-bar__label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Gate */
+.gate {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background-color: var(--plate);
+  background-image: radial-gradient(var(--speckle) 1px, transparent 1.6px);
+  background-size: 14px 14px;
+  color: #fff;
+}
+.gate__box {
+  width: min(420px, 100%);
+}
+.gate__title {
+  font-size: clamp(2.25rem, 9vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1;
+  margin: 8px 0 12px;
+}
+.gate__text {
+  color: #c4c8cf;
+  margin: 0 0 24px;
+}
+.gate__form {
+  display: flex;
+  gap: 8px;
+}
+.gate__input {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 2px solid #4a505a;
+  background: var(--plate-soft);
+  color: #fff;
+  font: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.gate__input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.gate__error {
+  margin-top: 14px;
+  color: #ffb4a8;
+}
+
+/* Plate header */
+.plate {
+  background-color: var(--plate);
+  background-image: radial-gradient(var(--speckle) 1px, transparent 1.6px);
+  background-size: 14px 14px;
+  color: #fff;
+  padding: 40px 16px 88px;
+}
+.plate__inner {
+  max-width: 1160px;
+  margin: 0 auto;
+}
+.plate__hello {
+  font-size: clamp(2.5rem, 10vw, 4.75rem);
+  font-weight: 800;
+  line-height: 0.95;
+  margin: 10px 0 14px;
+}
+.plate__welcome {
+  max-width: 56ch;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+  color: #d3d6db;
+  margin: 0;
+}
+.plate__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+.plate__facts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--plate-soft);
+  font-size: 0.875rem;
+  color: #e6e8eb;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.dot--ready {
+  background: #54c287;
+}
+
+/* Shelf of pieces: overlaps the plate so the pieces sit on its edge */
+.shelf {
+  max-width: 1192px; /* 1160 of content, like the plate, plus its padding */
+  margin: -56px auto 0;
+  padding: 0 16px 120px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 18px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 1px 0 rgba(31, 35, 42, 0.06), 0 10px 24px -14px rgba(31, 35, 42, 0.35);
+}
+.card__picture {
+  position: relative;
+  aspect-ratio: 1;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  overflow: hidden;
+}
+.card__picture:focus-visible,
+.card__title:focus-visible,
+.add:focus-visible,
+.btn:focus-visible,
+.cartbar:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+/* No photo: a spool of the piece's main filament */
+.card__blank {
+  display: block;
+  width: 44%;
+  aspect-ratio: 1;
+  margin: 28% auto 0;
+  border-radius: 50%;
+  border: 14px solid;
+  box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.55);
+  opacity: 0.9;
+}
+.line__picture .card__blank {
+  border-width: 6px;
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.55);
+}
+.pill {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.92);
+}
+.pill--inline {
+  position: static;
+  display: inline-block;
+  border: 1px solid var(--line);
+}
+.pill--ready {
+  color: var(--ready);
+}
+.pill--order {
+  color: var(--muted);
+}
+.card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 14px 14px 16px;
+  flex: 1;
+}
+.card__title {
+  text-align: left;
+  font: inherit;
+  font-weight: 700;
+  font-size: 1.0625rem;
+  line-height: 1.25;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.card__spools {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+.spool {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgba(31, 35, 42, 0.25);
+  margin-right: -3px;
+  flex: none;
+}
+.card__material {
+  margin-left: 10px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card__foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card__note {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.price {
+  font-weight: 800;
+  font-size: 1.375rem;
+  font-variant-numeric: tabular-nums;
+}
+.price--big {
+  font-size: 2rem;
+  margin: 4px 0 8px;
+}
+.add {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--gold);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.add:active {
+  transform: scale(0.92);
+}
+.add--in {
+  background: var(--ink);
+  color: #fff;
+}
+.add__count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 20px;
+}
+.empty {
+  padding: 32px 0;
+  color: var(--muted);
+}
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  margin-top: 28px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--gold-deep);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Cart bar */
+.cartbar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100% - 24px));
+  padding: 10px 10px 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--plate);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 14px 30px -12px rgba(31, 35, 42, 0.6);
+}
+.cartbar__count {
+  min-width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.8125rem;
+  line-height: 24px;
+}
+.cartbar__text {
+  flex: 1;
+  text-align: left;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cartbar__go {
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
+  font-weight: 700;
+}
+.rise-enter-active,
+.rise-leave-active {
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+.rise-enter-from,
+.rise-leave-to {
+  transform: translate(-50%, 24px);
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise-enter-active,
+  .rise-leave-active,
+  .add {
+    transition: none;
+  }
+}
+
+/* Buttons and fields */
+.btn {
+  padding: 13px 20px;
+  border-radius: 12px;
+  border: 0;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn--gold {
+  background: var(--gold);
+  color: var(--ink);
+}
+.btn--dark {
+  background: var(--ink);
+  color: #fff;
+}
+.btn--line {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+.btn--wide {
+  flex: 1;
+}
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink);
+}
+.field {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: #fff;
+  font: inherit;
+  color: var(--ink);
+  resize: vertical;
+}
+.field:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 700;
+  margin: 14px 0 6px;
+}
+.hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin: 6px 0 0;
+}
+.error {
+  color: #b3261e;
+  font-size: 0.875rem;
+  margin: 8px 0 0;
+}
+.ok {
+  color: var(--ready);
+  font-size: 0.875rem;
+  margin: 8px 0 0;
+}
+.choice {
+  display: flex;
+  gap: 8px;
+}
+.choice button {
+  flex: 1;
+  padding: 12px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.choice .choice--on {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  color: var(--ink);
+}
+.stepper button:disabled {
+  opacity: 0.35;
+}
+.stepper span {
+  min-width: 28px;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.stepper--small button {
+  width: 34px;
+  height: 34px;
+}
+
+/* Detail */
+.detail {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  background: #fff;
+  border-radius: 20px;
+  overflow: hidden;
+  max-height: 90vh;
+  color: var(--ink);
+}
+.detail__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+}
+.detail__gallery {
+  position: relative;
+  min-width: 0;
+}
+.detail__photos {
+  display: flex;
+  height: 100%;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.dots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.dots__dot {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.dots__dot::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(31, 35, 42, 0.3);
+}
+.dots__dot--on::after {
+  background: var(--ink);
+}
+.detail__photo {
+  flex: 0 0 100%;
+  aspect-ratio: 1;
+  scroll-snap-align: start;
+}
+.detail__body {
+  padding: 24px;
+  overflow-y: auto;
+}
+.detail__title {
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.1;
+  margin: 10px 0 0;
+}
+.detail__text {
+  line-height: 1.55;
+  white-space: pre-line;
+  margin: 0 0 16px;
+}
+.specs {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  font-size: 0.9375rem;
+  margin: 0 0 20px;
+}
+.specs dt {
+  color: var(--muted);
+}
+.specs dd {
+  margin: 0;
+}
+.specs a {
+  color: var(--gold-deep);
+}
+.specs__colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.specs__colors .spool {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.detail__buy {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* Order */
+.order {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 20px;
+  max-height: 90vh;
+  color: var(--ink);
+}
+.order__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 12px 8px 20px;
+}
+.order__title {
+  font-size: 1.375rem;
+  font-weight: 800;
+  margin: 0;
+}
+.order__scroll {
+  padding: 0 20px 12px;
+  overflow-y: auto;
+  flex: 1;
+}
+.line {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.line__picture {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.line__title {
+  font-weight: 700;
+  line-height: 1.25;
+}
+.line__price {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.line__total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.discount {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.order__foot {
+  padding: 12px 20px 20px;
+  border-top: 1px solid var(--line);
+}
+.sum {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.sum--discount {
+  color: var(--ready);
+}
+.sum--total {
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 1.25rem;
+  padding-top: 8px;
+}
+.order__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.sent {
+  padding: 20px 24px 28px;
+  text-align: center;
+}
+.sent__icon {
+  color: var(--ready);
+}
+.sent__number {
+  font-size: 2rem;
+  font-weight: 800;
+  margin: 8px 0;
+  letter-spacing: 0.04em;
+}
+.sent p {
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0 0 20px;
+}
+
+@media (max-width: 599px) {
+  .plate {
+    padding: 28px 16px 76px;
+  }
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .card {
+    border-radius: 16px;
+  }
+  .card__body {
+    padding: 10px 10px 12px 12px;
+    gap: 6px;
+  }
+  .card__title {
+    font-size: 0.9375rem;
+  }
+  .card__material {
+    display: none;
+  }
+  .price {
+    font-size: 1.125rem;
+  }
+  .price--big {
+    font-size: 1.75rem;
+  }
+  .add {
+    width: 40px;
+    height: 40px;
+  }
+  .detail {
+    grid-template-columns: 1fr;
+    border-radius: 0;
+    max-height: none;
+    min-height: 100%;
+  }
+  .order {
+    border-radius: 0;
+    max-height: none;
+    height: 100%;
+  }
+}
+</style>

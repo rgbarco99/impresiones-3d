@@ -32,17 +32,17 @@ export default defineConfig({
       workbox: {
         // App shell only: data always comes from the GitHub API, never from the service worker
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        // The public gallery changes without a new build: never precached, and its
-        // share pages (galeria/<ficha>/) are real pages, not the app
-        globIgnores: ['galeria/**'],
+        // The shop (tienda/: encrypted catalogue, photos and its share page) changes
+        // without a new build: never precached, and tienda/ is a real page, not the app
+        globIgnores: ['galeria/**', 'tienda/**'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/\/galeria\//],
+        navigateFallbackDenylist: [/\/galeria\//, /\/tienda\//],
       },
     }),
   ],
   build: { chunkSizeWarningLimit: 600 },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'worker/src/**/*.test.ts'],
   },
 })

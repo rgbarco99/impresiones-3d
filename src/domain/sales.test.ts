@@ -104,11 +104,14 @@ describe('history and figures', () => {
     expect(productKey(line({ source: 'custom', title: ' Llavero ' }))).toBe('custom:llavero')
   })
 
-  it('sums revenue, profit, unpaid and pending deliveries', () => {
+  it('sums revenue, profit of finished sales, profit to come, unpaid and pending deliveries', () => {
     const oAll = salesFigures(aSales)
     expect(oAll.iSales).toBe(3)
     expect(oAll.fCharged).toBeCloseTo(11.5, 6)
-    expect(oAll.fProfit).toBeCloseTo(11.5 - 2.5, 6)
+    expect(oAll.iDone).toBe(2)
+    expect(oAll.fProfit).toBeCloseTo(2.5 - 1 + 6 - 0.5, 6)
+    expect(oAll.iPending).toBe(1)
+    expect(oAll.fFutureProfit).toBeCloseTo(3 - 1, 6)
     expect(oAll.iUnpaid).toBe(1)
     expect(oAll.fUnpaid).toBe(3)
     expect(oAll.iToDeliver).toBe(1)

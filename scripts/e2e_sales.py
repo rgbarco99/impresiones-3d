@@ -93,7 +93,7 @@ with sync_playwright() as p:
     # 4. Ventas: figures, filter, mark paid and delivered
     page.locator('.v-alert').filter(has_text='por cobrar').click()
     page.wait_for_url(re.compile(r'.*#/ventas\?filtro=cobrar'))
-    assert page.locator('.sale').count() == 1
+    assert page.locator('.row').count() == 1
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/123-ventas-por-cobrar.png')
     page.get_by_role('button', name=re.compile(r'^Marcar como cobrada')).click()
@@ -107,7 +107,7 @@ with sync_playwright() as p:
     print('figures:', ' | '.join(x for x in figs.split('\n') if x.strip()))
 
     # 5. Repeat Sergio's sale for Laura as a gift
-    page.locator('.sale').filter(has_text='Sergio').click()
+    page.locator('.row').filter(has_text='Sergio').click()
     sd = dialog(page)
     sd.get_by_role('button', name='Repetir').click()
     dialog(page).locator('.head').get_by_text('Nueva venta').wait_for()
@@ -145,10 +145,10 @@ with sync_playwright() as p:
 
     # 7. Customers tab
     page.goto(BASE + '#/ventas')
-    page.get_by_role('button', name=re.compile(r'^Clientes')).click()
-    rows = page.locator('.customer').all_inner_texts()
+    page.get_by_role('tab', name=re.compile(r'^Clientes')).click()
+    rows = page.locator('.row').all_inner_texts()
     for r in rows: print('  customer:', ' | '.join(x for x in r.split('\n') if x.strip()))
-    page.locator('.customer').filter(has_text='Laura').click()
+    page.locator('.row').filter(has_text='Laura').click()
     dialog(page).get_by_label('Contacto').fill('@laura.prints')
     dialog(page).get_by_role('button', name='Guardar', exact=True).click()
     page.wait_for_timeout(2500)
@@ -168,10 +168,11 @@ with sync_playwright() as p:
     page = ctx.new_page(); watch(page, 'phone')
     login(page, False)
     page.goto(BASE + '#/ventas')
-    page.locator('.sale').first.wait_for()
+    page.locator('.row').first.wait_for()
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/127-ventas-movil.png', full_page=True)
-    page.locator('.sale').filter(has_text='Laura').first.click()
+    page.get_by_role('button', name='Todas').click()
+    page.locator('.row').filter(has_text='Laura').first.click()
     page.wait_for_timeout(600)
     page.screenshot(path=f'{OUT}/128-venta-movil.png')
     browser.close()

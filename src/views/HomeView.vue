@@ -64,11 +64,12 @@ const aPhases = [
   { iPhase: 1, sTitle: 'Paridad con Notion', sText: 'Impresiones, filamentos, compras, mantenimiento, amortización, cálculos y migración.' },
   { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Placas, imágenes, bobinas propuestas, desglose de purga desde el G-code y reimportación tras volver a laminar.' },
   { iPhase: 3, sTitle: 'Estadísticas', sText: 'Costes, horas, fallos, consumo, purga, stock y amortización; botones rápidos.' },
-  { iPhase: 4, sTitle: 'Galería', sText: 'Fichas con fotos y créditos, publicadas sin costes y listas para compartir.' },
-  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta por tier de cliente, presupuestos y listas de precios por tier.' },
+  { iPhase: 4, sTitle: 'Galería', sText: 'Fichas con fotos y créditos: las piezas de la tienda.' },
+  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio con tu tiempo, la impresora, margen y comisión por tier; presupuestos.' },
   { iPhase: 6, sTitle: 'Ventas', sText: 'Ventas en segundos desde una impresión o pieza, margen real, encargos y cobros.' },
-  { iPhase: 7, sTitle: 'Automatización', sText: 'Menos pasos y más datos propuestos solos. Por plantear.' },
-  { iPhase: 8, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
+  { iPhase: 7, sTitle: 'Tienda privada', sText: 'Catálogo cifrado con invitación personal, carrito, códigos de descuento y pedidos a Ventas.' },
+  { iPhase: 8, sTitle: 'Automatización', sText: 'Menos pasos y más datos propuestos solos. Por plantear.' },
+  { iPhase: 9, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
 ]
 </script>
 

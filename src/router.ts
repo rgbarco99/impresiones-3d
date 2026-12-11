@@ -18,7 +18,7 @@ const StatsView = () => import('./views/StatsView.vue')
 const GalleryView = () => import('./views/GalleryView.vue')
 const CalculatorView = () => import('./views/CalculatorView.vue')
 const SalesView = () => import('./views/SalesView.vue')
-const PublicGalleryView = () => import('./views/PublicGalleryView.vue')
+const ShopView = () => import('./views/ShopView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
@@ -36,9 +36,12 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
 
 const aRoutes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: LoginView, meta: { bPublic: true } },
-  // Public gallery and tier price lists: no sign-in, no app shell
-  { path: '/g/precios/:key', redirect: '/g' }, // old tier price lists, replaced by the private shop
-  { path: '/g/:slug?', name: 'public-gallery', component: PublicGalleryView, meta: { bPublic: true, sTitle: 'Galería' } },
+  // Private shop: no sign-in (the invitation code opens it), no app shell
+  { path: '/tienda/:code?', name: 'shop', component: ShopView, meta: { bPublic: true, sTitle: 'Tienda' } },
+  // Preview of the shop for any tier: signed in, without the app shell
+  { path: '/tienda-vista', name: 'shop-preview', component: ShopView, props: { bPreview: true }, meta: { bBare: true, sTitle: 'Vista previa de la tienda' } },
+  // The old public gallery and price lists now live in the private shop
+  { path: '/g/:rest(.*)*', redirect: '/tienda' },
   ...SECTIONS.map(
     (oSection): RouteRecordRaw => ({
       path: oSection.path,

@@ -1,33 +1,49 @@
-/* What is waiting to go online (gallery cards) and the single "Publicar" action. */
+/* What is waiting to go online in the private shop and the single "Publicar" action. */
 
 import { computed, ref } from 'vue'
 import { useLookups } from './useLookups'
-import { galleryStatus, publicEntry, publicHash, slugify, type GalleryStatus } from '../domain/gallery'
+import { todayIso } from '../domain/calc'
+import { galleryStatus, type GalleryStatus } from '../domain/gallery'
+import { failureRate, pricingOf } from '../domain/pricing'
 import { touch } from '../domain/records'
+import { buildCatalogue, shopHash } from '../domain/shopCatalog'
 import type { GalleryEntry } from '../domain/types'
-import { assignSlugs, publishGallery } from '../lib/galleryPublish'
+import { publishShop } from '../lib/shopPublish'
 import { useDataStore } from '../stores/data'
 
 const bPublishing = ref(false)
 
 export function usePublish() {
   const oDataStore = useDataStore()
-  const { mFilaments } = useLookups()
+  const { mFilaments, mCosts } = useLookups()
 
-  const mSlugs = computed(() => assignSlugs((oDataStore.oData?.gallery ?? []).filter((oEntry) => oEntry.published)))
+  const oCatalogue = computed(() => {
+    const oData = oDataStore.oData
+    if (!oData) return null
+    const oRules = pricingOf(oData.settings)
+    return buildCatalogue(oData, mFilaments.value, mCosts.value, oRules, failureRate(oData.prints, mCosts.value, todayIso(), oRules.failureWindowDays).fRate, '')
+  })
 
   const mEntryStatus = computed(() => {
     const oData = oDataStore.oData
     const mStatus = new Map<string, GalleryStatus>()
-    if (!oData) return mStatus
+    if (!oData || !oCatalogue.value) return mStatus
     for (const oEntry of oData.gallery) {
-      const oPublic = publicEntry(oEntry, oData, mFilaments.value, mSlugs.value.get(oEntry.id) ?? oEntry.slug ?? slugify(oEntry.title))
-      mStatus.set(oEntry.id, galleryStatus(oEntry, publicHash(oPublic)))
+      const oRow = oCatalogue.value.aRows.find((oCandidate) => oCandidate.oEntry.id === oEntry.id)
+      mStatus.set(oEntry.id, galleryStatus(oEntry, oRow?.sHash ?? ''))
     }
     return mStatus
   })
   const isPending = (sStatus: GalleryStatus | undefined) => sStatus === 'changed' || sStatus === 'withdrawing'
-  const iPending = computed(() => [...mEntryStatus.value.values()].filter(isPending).length)
+  const iPendingCards = computed(() => [...mEntryStatus.value.values()].filter(isPending).length)
+  /** Invitations, discount codes, rules or texts changed since the last publish. */
+  const bShopChanged = computed(() => {
+    const oData = oDataStore.oData
+    if (!oData || !oCatalogue.value) return false
+    if (!oData.settings.shop?.publishedHash) return oCatalogue.value.aRows.length > 0 || oData.customers.some((oCustomer) => oCustomer.invite)
+    return shopHash(oCatalogue.value, oData) !== oData.settings.shop.publishedHash
+  })
+  const iPending = computed(() => iPendingCards.value + (bShopChanged.value && iPendingCards.value === 0 ? 1 : 0))
 
   /** Saves what is queued, publishes, and records what went online. Returns a message for the user. */
   async function publish(): Promise<string> {
@@ -35,14 +51,17 @@ export function usePublish() {
     bPublishing.value = true
     try {
       await oDataStore.flush()
-      const oResult = await publishGallery(oDataStore.oData!, mFilaments.value)
+      const oResult = await publishShop(oDataStore.oData!, mFilaments.value, mCosts.value, todayIso())
       for (const oEntry of oResult.aEntries) await oDataStore.upsert('gallery', touch<GalleryEntry>(oEntry))
-      const sCards = oResult.iCards === 1 ? '1 ficha' : `${oResult.iCards} fichas`
-      return `Publicado: ${sCards}. Visible en la web en uno o dos minutos, cuando termine el despliegue.`
+      await oDataStore.saveSettings({ ...oDataStore.oData!.settings, shop: oResult.oShop })
+      await oDataStore.flush()
+      const sItems = oResult.iItems === 1 ? '1 pieza' : `${oResult.iItems} piezas`
+      const sInvites = oResult.iInvites === 1 ? '1 invitación' : `${oResult.iInvites} invitaciones`
+      return `Tienda publicada: ${sItems} y ${sInvites}. Visible en uno o dos minutos, cuando termine el despliegue.`
     } finally {
       bPublishing.value = false
     }
   }
 
-  return { bPublishing, mEntryStatus, iPending, publish }
+  return { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish, oCatalogue }
 }

@@ -15,6 +15,8 @@ export const COLLECTION_FILES: Record<CollectionKey, string> = {
   quotes: 'data/quotes.json',
   customers: 'data/customers.json',
   sales: 'data/sales.json',
+  discounts: 'data/discounts.json',
+  orders: 'data/orders.json',
 }
 
 export const LIST_COLLECTIONS: ListCollectionKey[] = [
@@ -28,6 +30,8 @@ export const LIST_COLLECTIONS: ListCollectionKey[] = [
   'quotes',
   'customers',
   'sales',
+  'discounts',
+  'orders',
 ]
 
 /** Starting values taken from the Notion workspace (Dec 2026). */
@@ -68,6 +72,8 @@ export function emptyDataSet(): DataSet {
     gallery: [],
     customers: [],
     sales: [],
+    discounts: [],
+    orders: [],
   }
 }
 

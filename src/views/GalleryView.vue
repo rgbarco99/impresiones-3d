@@ -1,15 +1,16 @@
 <script setup lang="ts">
-/* Gallery cards: drafts, published ones and changes not online yet. Publishing
-   writes the public copy (no costs) to the app repo in one commit. */
-import { mdiCloudUploadOutline, mdiMagnify, mdiOpenInNew, mdiPlus, mdiShareVariantOutline } from '@mdi/js'
+/* Gallery cards: the pieces of the private shop. Drafts, published ones and
+   changes not online yet; publishing writes the encrypted shop (no costs) to
+   the app repo in one commit. */
+import { mdiCloudUploadOutline, mdiEyeOutline, mdiMagnify, mdiPlus } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import GalleryDialog from '../components/GalleryDialog.vue'
 import GalleryPhoto from '../components/GalleryPhoto.vue'
 import { useLookups } from '../composables/useLookups'
-import { PUBLIC_SITE_URL } from '../config'
 import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, publicEntry, slugify, type GalleryStatus } from '../domain/gallery'
+import { formatEur } from '../lib/format'
 import type { GalleryEntry } from '../domain/types'
 import { usePublish } from '../composables/usePublish'
 import { useDataStore } from '../stores/data'
@@ -35,7 +36,9 @@ const aCards = computed(() => {
       const sSource = oEntry.projectId
         ? oData.projects.find((oProject) => oProject.id === oEntry.projectId)?.name
         : oData.prints.find((oPrint) => oPrint.id === oEntry.printId)?.title
-      return { oEntry, oPublic, sStatus, sSource }
+      const oRow = oCatalogue.value?.aRows.find((oCandidate) => oCandidate.oEntry.id === oEntry.id)
+      const sPrices = oRow?.oPrices ? `${formatEur(oRow.oPrices.friend ?? 0)}–${formatEur(oRow.oPrices.customer ?? 0)}` : ''
+      return { oEntry, oPublic, sStatus, sSource, sPrices, iAvailable: oRow?.oItem.available ?? 0 }
     })
     .sort((oLeft, oRight) => oRight.oEntry.updatedAt.localeCompare(oLeft.oEntry.updatedAt))
 })
@@ -48,7 +51,7 @@ const aVisible = computed(() => {
     return true
   })
 })
-const { bPublishing, mEntryStatus, iPending, publish: runPublish } = usePublish()
+const { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish: runPublish, oCatalogue } = usePublish()
 const iOnline = computed(() => aCards.value.filter(({ oEntry }) => !!oEntry.publishedHash).length)
 
 /* ── Editor (also opened from Impresiones with ?ficha=<id> or ?nueva=<print or piece id>) ── */
@@ -90,22 +93,6 @@ async function publish() {
   }
 }
 
-/* ── Links ──────────────────────────────────────────────────────────── */
-const sGalleryUrl = `${PUBLIC_SITE_URL}galeria/`
-const cardUrl = (sSlug: string) => `${PUBLIC_SITE_URL}galeria/${sSlug}/`
-async function share(oEntry: GalleryEntry) {
-  if (!oEntry.slug) return
-  const sUrl = cardUrl(oEntry.slug)
-  try {
-    if (navigator.share) await navigator.share({ title: oEntry.title, url: sUrl })
-    else {
-      await navigator.clipboard.writeText(sUrl)
-      sMessage.value = 'Enlace copiado.'
-    }
-  } catch {
-    /* share sheet closed */
-  }
-}
 </script>
 
 <template>
@@ -119,9 +106,9 @@ async function share(oEntry: GalleryEntry) {
       </v-btn-toggle>
       <v-spacer />
       <div class="d-flex flex-wrap ga-2">
-        <v-btn variant="text" :prepend-icon="mdiOpenInNew" :href="sGalleryUrl" target="_blank" rel="noopener">{{ xs ? 'Ver' : 'Ver la galería' }}</v-btn>
+        <v-btn variant="text" :prepend-icon="mdiEyeOutline" to="/tienda-vista">{{ xs ? 'Ver' : 'Vista previa' }}</v-btn>
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiCloudUploadOutline" :loading="bPublishing" :disabled="iPending === 0" @click="publish">
-          Publicar<template v-if="iPending">&nbsp;({{ iPending }})</template>
+          {{ xs ? 'Publicar' : 'Publicar tienda' }}<template v-if="iPending">&nbsp;({{ iPending }})</template>
         </v-btn>
         <v-btn variant="flat" color="primary" :prepend-icon="mdiPlus" @click="openEntry(null)">{{ xs ? 'Nueva' : 'Nueva ficha' }}</v-btn>
       </div>
@@ -129,12 +116,12 @@ async function share(oEntry: GalleryEntry) {
 
     <v-alert v-if="sPublishError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="sPublishError = ''">{{ sPublishError }}</v-alert>
     <div class="text-body-2 text-medium-emphasis mb-4">
-      {{ iOnline === 1 ? '1 ficha en la web' : `${iOnline} fichas en la web` }}<template v-if="iPending">; {{ iPending === 1 ? '1 ficha tiene cambios por publicar' : `${iPending} fichas tienen cambios por publicar` }}</template>.
-      La galería pública muestra fotos, descripción, créditos, licencia, materiales, colores y, si se elige, el tiempo de impresión; nunca costes.
+      {{ iOnline === 1 ? '1 ficha en la tienda' : `${iOnline} fichas en la tienda` }}<template v-if="iPendingCards">; {{ iPendingCards === 1 ? '1 ficha tiene cambios por publicar' : `${iPendingCards} fichas tienen cambios por publicar` }}</template><template v-if="bShopChanged && !iPendingCards">; invitaciones, códigos o precios por publicar</template>.
+      La tienda es privada: cada ficha se ve solo con una invitación (Ventas → Clientes), con el precio del tier de esa persona y sin costes.
     </div>
 
     <div v-if="aVisible.length" class="cards">
-      <v-card v-for="{ oEntry, oPublic, sStatus, sSource } in aVisible" :key="oEntry.id" border flat class="card" @click="openEntry(oEntry)">
+      <v-card v-for="{ oEntry, oPublic, sStatus, sSource, sPrices, iAvailable } in aVisible" :key="oEntry.id" border flat class="card" @click="openEntry(oEntry)">
         <div class="card__image">
           <GalleryPhoto v-if="oEntry.photos[0]" :s-photo="oEntry.photos[0]" :s-alt="oEntry.title" />
           <v-chip size="small" variant="flat" :color="GALLERY_STATUS_COLOR[sStatus]" class="card__status">{{ GALLERY_STATUS_TEXT[sStatus] }}</v-chip>
@@ -146,15 +133,9 @@ async function share(oEntry: GalleryEntry) {
             <span class="text-caption text-medium-emphasis flex-grow-1">
               {{ oEntry.photos.length === 1 ? '1 foto' : `${oEntry.photos.length} fotos` }}<template v-if="oPublic.materials.length"> · {{ oPublic.materials.join(', ') }}</template>
             </span>
-            <v-btn
-              v-if="oEntry.slug && oEntry.publishedHash"
-              :icon="mdiShareVariantOutline"
-              size="small"
-              variant="text"
-              aria-label="Compartir"
-              title="Compartir"
-              @click.stop="share(oEntry)"
-            />
+            <span class="text-caption text-tabular" :class="sPrices ? '' : 'text-medium-emphasis'" :title="sPrices ? 'Precio T2 – T4' : ''">{{ sPrices || 'Sin precio' }}</span>
+          </div>
+          <div v-if="sPrices" class="text-caption text-medium-emphasis">{{ iAvailable ? `${iAvailable} listas ya` : 'Por encargo' }}
           </div>
         </div>
       </v-card>

@@ -12,7 +12,9 @@ export const BRANCH = 'main'
 export const AUTH_CONFIG_SOURCE_PATH = 'public/config/auth.json'
 export const AUTH_CONFIG_URL = `${import.meta.env.BASE_URL}config/auth.json`
 
-/* Public gallery: published into APP_REPO under public/galeria/, served by Pages. */
-export const GALLERY_SOURCE_DIR = 'public/galeria'
-export const GALLERY_URL = `${import.meta.env.BASE_URL}galeria/`
+/* Private shop: published encrypted into APP_REPO under public/tienda/, served by Pages.
+   The old public gallery lived in public/galeria/ and is removed on publish. */
+export const SHOP_SOURCE_DIR = 'public/tienda'
+export const OLD_GALLERY_SOURCE_DIR = 'public/galeria'
+export const SHOP_URL = `${import.meta.env.BASE_URL}tienda/`
 export const PUBLIC_SITE_URL = `https://${GITHUB_OWNER}.github.io/${APP_REPO}/`

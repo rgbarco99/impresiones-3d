@@ -200,33 +200,49 @@ export function lineForQuote(oQuote: Quote): SaleLine {
 
 /* ── Figures ────────────────────────────────────────────────────────── */
 
+/** Finished: delivered and paid (a gift needs no payment). */
+export const isDone = (oSale: Sale): boolean => oSale.status === 'Entregada' && (oSale.paid || saleTotals(oSale).fCharged === 0)
+
 export interface SalesFigures {
-  iSales: number
-  fCharged: number
-  fProfit: number
-  fMarginPct: number
-  fGifted: number
-  iUnpaid: number // all time
+  iSales: number // in the period
+  fCharged: number // in the period, finished or not
+  iDone: number // finished in the period
+  fProfit: number // of the finished sales in the period
+  fMarginPct: number // profit / charged, finished sales in the period
+  fGifted: number // in the period
+  iPending: number // not finished, any date
+  fFutureProfit: number // profit still to come from them
+  iUnpaid: number // any date
   fUnpaid: number
-  iToDeliver: number // ready or ordered, all time
+  iToDeliver: number // ordered or ready, any date
 }
 
 export function salesFigures(aSales: Sale[], sFrom?: IsoDate): SalesFigures {
-  const oFigures: SalesFigures = { iSales: 0, fCharged: 0, fProfit: 0, fMarginPct: 0, fGifted: 0, iUnpaid: 0, fUnpaid: 0, iToDeliver: 0 }
+  const oFigures: SalesFigures = { iSales: 0, fCharged: 0, iDone: 0, fProfit: 0, fMarginPct: 0, fGifted: 0, iPending: 0, fFutureProfit: 0, iUnpaid: 0, fUnpaid: 0, iToDeliver: 0 }
+  let fDoneCharged = 0
   for (const oSale of aSales) {
     const oTotals = saleTotals(oSale)
+    const bDone = isDone(oSale)
     if (!oSale.paid && oTotals.fCharged > 0) {
       oFigures.iUnpaid++
       oFigures.fUnpaid += oTotals.fCharged
     }
     if (oSale.status !== 'Entregada') oFigures.iToDeliver++
+    if (!bDone) {
+      oFigures.iPending++
+      oFigures.fFutureProfit += oTotals.fProfit
+    }
     if (sFrom && oSale.date < sFrom) continue
     oFigures.iSales++
     oFigures.fCharged += oTotals.fCharged
-    oFigures.fProfit += oTotals.fProfit
     oFigures.fGifted += oTotals.fGifted
+    if (bDone) {
+      oFigures.iDone++
+      oFigures.fProfit += oTotals.fProfit
+      fDoneCharged += oTotals.fCharged
+    }
   }
-  oFigures.fMarginPct = oFigures.fCharged > 0 ? oFigures.fProfit / oFigures.fCharged : 0
+  oFigures.fMarginPct = fDoneCharged > 0 ? oFigures.fProfit / fDoneCharged : 0
   return oFigures
 }
 

@@ -8,7 +8,8 @@
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "vue-tsc -b"
+    "typecheck": "vue-tsc -b",
+    "build:worker": "vite build --config worker/vite.config.ts && cp worker/dist/buzon.js worker/buzon.js"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",

@@ -13,7 +13,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 6
+export const CURRENT_PHASE = 7
 
 export interface Section {
   path: string
@@ -92,7 +92,7 @@ export const SECTIONS: Section[] = [
     icon: mdiImageMultiple,
     phase: 4,
     ready: true,
-    summary: 'Impresiones con fotos y créditos, publicadas sin costes y listas para compartir.',
+    summary: 'Fichas de las piezas con fotos y créditos; se publican en la tienda privada, sin costes.',
   },
   {
     path: '/calculadora',
@@ -110,7 +110,7 @@ export const SECTIONS: Section[] = [
     icon: mdiCashRegister,
     phase: 6,
     ready: true,
-    summary: 'Ventas enlazadas a impresiones y piezas, con precio según el tier del cliente, margen real y lo pendiente de cobro.',
+    summary: 'Ventas, pedidos de la tienda, clientes con invitación y códigos de descuento; beneficio hecho y a futuro.',
   },
   { path: '/ajustes', name: 'settings', title: 'Ajustes', icon: mdiCog, phase: 0, ready: true, summary: 'Tarifas, consumo, amortización y acceso.' },
 ]

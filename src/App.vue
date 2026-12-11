@@ -25,7 +25,7 @@ watch(mdAndUp, (bWide) => (bDrawer.value = bWide))
 const onNavigate = () => {
   if (!mdAndUp.value) bDrawer.value = false
 }
-const bShowShell = computed(() => oAuth.bLoggedIn && !oRoute.meta.bPublic)
+const bShowShell = computed(() => oAuth.bLoggedIn && !oRoute.meta.bPublic && !oRoute.meta.bBare)
 const sTitle = computed(() => (oRoute.meta.sTitle as string | undefined) ?? 'Impresiones 3D')
 const aMobileTabs = SECTIONS.filter((oSection) => oSection.mobileTab)
 const bDark = computed(() => oTheme.global.current.value.dark)

@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import worker from './index'
+import type { ShopSnapshot } from '../../src/domain/shop'
+
+/* In-memory GitHub contents API: files by path, with a sha that changes on every write */
+function fakeGitHub(oFiles: Record<string, unknown>) {
+  const mFiles = new Map<string, { sText: string; sSha: string }>()
+  let iVersion = 0
+  const put = (sPath: string, sText: string) => mFiles.set(sPath, { sText, sSha: `sha${++iVersion}` })
+  for (const [sPath, oValue] of Object.entries(oFiles)) put(sPath, JSON.stringify(oValue))
+  let iConflicts = 0
+  const fnFetch = vi.fn(async (sUrl: string, oInit: RequestInit = {}) => {
+    const sPath = decodeURIComponent(new URL(sUrl).pathname.replace(/^\/repos\/[^/]+\/[^/]+\/contents\//, ''))
+    expect((oInit.headers as Record<string, string>).Authorization).toBe('Bearer secreto')
+    if (!oInit.method || oInit.method === 'GET') {
+      const oFile = mFiles.get(sPath)
+      if (!oFile) return new Response('{}', { status: 404 })
+      return Response.json({ content: btoa(String.fromCharCode(...new TextEncoder().encode(oFile.sText))), sha: oFile.sSha })
+    }
+    const oBody = JSON.parse(oInit.body as string) as { content: string; sha?: string }
+    if (iConflicts > 0) {
+      iConflicts--
+      put(sPath, mFiles.get(sPath)?.sText ?? '{"schemaVersion":1,"items":[]}') // someone else wrote in between
+      return new Response('{}', { status: 409 })
+    }
+    if (mFiles.get(sPath)?.sSha !== oBody.sha) return new Response('{}', { status: 409 })
+    put(sPath, new TextDecoder().decode(Uint8Array.from(atob(oBody.content), (sChar) => sChar.charCodeAt(0))))
+    return Response.json({ content: { sha: 'x' } }, { status: 200 })
+  })
+  return { fnFetch, mFiles, conflictNext: () => iConflicts++ }
+}
+
+const oSnapshot: ShopSnapshot = { generatedAt: 'ayer', items: { soporte: { title: 'Soporte', prices: { friend: 3.5 } } }, tiers: { friend: { fee: 1.5, minOrder: 0 } } }
+const oSeed = {
+  'data/settings.json': { schemaVersion: 1, shop: { snapshot: oSnapshot } },
+  'data/customers.json': { schemaVersion: 1, items: [{ id: 'ana', createdAt: '', updatedAt: '', name: 'Ana López', circle: 'friend', invite: { code: 'ABCDEFGHJKMN', createdAt: '' } }] },
+  'data/discounts.json': { schemaVersion: 1, items: [{ id: 'd', createdAt: '', updatedAt: '', code: 'GRATIS', pct: 100, maxUses: 1, active: true }] },
+}
+const oEnv = { GITHUB_TOKEN: 'secreto', GITHUB_REPO: 'rgbarco99/impresiones-3d-data', ALLOWED_ORIGINS: 'https://rgbarco99.github.io', GITHUB_API: 'https://api.test' }
+const order = (oBody: unknown, sIp = '1.1.1.1') =>
+  worker.fetch(
+    new Request('https://buzon.test/pedido', { method: 'POST', headers: { Origin: 'https://rgbarco99.github.io', 'CF-Connecting-IP': sIp, 'Content-Type': 'application/json' }, body: JSON.stringify(oBody) }),
+    oEnv,
+  )
+const oValid = { code: 'abcd-efgh-jkmn', items: [{ id: 'soporte', qty: 2 }], name: 'Ana', phone: '600112233', delivery: 'mano', expectedTotal: 8.5 }
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('order inbox', () => {
+  it('saves a valid order in data/orders.json and answers with its number', async () => {
+    const oGitHub = fakeGitHub(oSeed)
+    vi.stubGlobal('fetch', oGitHub.fnFetch)
+    const oResponse = await order(oValid, '10.0.0.1')
+    expect(oResponse.status).toBe(201)
+    expect(oResponse.headers.get('Access-Control-Allow-Origin')).toBe('https://rgbarco99.github.io')
+    const oAnswer = (await oResponse.json()) as { number: string; total: number }
+    expect(oAnswer.total).toBe(8.5)
+    const oSaved = JSON.parse(oGitHub.mFiles.get('data/orders.json')!.sText) as { items: { number: string; customerId: string; total: number }[] }
+    expect(oSaved.items).toHaveLength(1)
+    expect(oSaved.items[0]).toMatchObject({ number: oAnswer.number, customerId: 'ana', total: 8.5 })
+  })
+
+  it('tries again when the file changed while writing', async () => {
+    const oGitHub = fakeGitHub({ ...oSeed, 'data/orders.json': { schemaVersion: 1, items: [] } })
+    vi.stubGlobal('fetch', oGitHub.fnFetch)
+    oGitHub.conflictNext()
+    const oResponse = await order(oValid, '10.0.0.2')
+    expect(oResponse.status).toBe(201)
+    expect(JSON.parse(oGitHub.mFiles.get('data/orders.json')!.sText).items).toHaveLength(1)
+  })
+
+  it('counts a one-use discount code across orders', async () => {
+    const oGitHub = fakeGitHub(oSeed)
+    vi.stubGlobal('fetch', oGitHub.fnFetch)
+    expect((await order({ ...oValid, discount: 'gratis', expectedTotal: 0 }, '10.0.0.3')).status).toBe(201)
+    const oSecond = await order({ ...oValid, discount: 'gratis', expectedTotal: 0 }, '10.0.0.3')
+    expect(oSecond.status).toBe(409)
+    expect(((await oSecond.json()) as { error: string }).error).toBe('El código de descuento ya se ha usado.')
+  })
+
+  it('refuses unknown invitations, bad bodies and too many orders', async () => {
+    vi.stubGlobal('fetch', fakeGitHub(oSeed).fnFetch)
+    expect((await order({ ...oValid, code: 'NOPE-NOPE-NOPE' }, '10.0.0.4')).status).toBe(403)
+    const oBad = await worker.fetch(new Request('https://buzon.test/pedido', { method: 'POST', body: '{nope' }), oEnv)
+    expect(oBad.status).toBe(400)
+    const aStatuses = []
+    for (let iIndex = 0; iIndex < 6; iIndex++) aStatuses.push((await order(oValid, '10.0.0.5')).status)
+    expect(aStatuses.at(-1)).toBe(429)
+  })
+
+  it('answers the preflight and the health check', async () => {
+    vi.stubGlobal('fetch', fakeGitHub(oSeed).fnFetch)
+    const oPreflight = await worker.fetch(new Request('https://buzon.test/pedido', { method: 'OPTIONS', headers: { Origin: 'https://rgbarco99.github.io' } }), oEnv)
+    expect(oPreflight.status).toBe(204)
+    expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
+    const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
+    expect(await oHealth.json()).toEqual({ ok: true, version: '1', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
+    expect(oMissing.status).toBe(500)
+  })
+})

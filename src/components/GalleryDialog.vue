@@ -3,16 +3,19 @@ import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of a gallery card: what it shows (title, description, photos), whose
    design it is and under which licence, and whether it is published. On the
    right, the card as the public will see it: costs never appear there. */
-import { mdiClose, mdiDelete, mdiEyeOutline, mdiImagePlus, mdiLinkVariant, mdiOpenInNew, mdiStarOutline, mdiTextBoxOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCashRegister, mdiClose, mdiDelete, mdiEyeOutline, mdiImagePlus, mdiLinkVariant, mdiOpenInNew, mdiStarOutline, mdiTextBoxOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
 import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, galleryStatus, knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense, publicEntry, publicHash, slugify } from '../domain/gallery'
 import { cloneRecord, createRecord, touch } from '../domain/records'
+import { todayIso } from '../domain/calc'
+import { failureRate, pricingOf } from '../domain/pricing'
+import { entryPrices } from '../domain/shopCatalog'
 import type { GalleryEntry, Print, Project } from '../domain/types'
 import { readThreeMf } from '../lib/threemf'
-import { formatShortDate } from '../lib/format'
+import { formatEur, formatShortDate } from '../lib/format'
 import { savePhoto, usePhotoSrc } from '../lib/photos'
 import { useDataStore } from '../stores/data'
 import GalleryPhoto from './GalleryPhoto.vue'
@@ -22,7 +25,7 @@ const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oEntry: GalleryEntry | null; oDefaults?: Partial<GalleryEntry> }>()
 
 const oDataStore = useDataStore()
-const { mFilaments } = useLookups()
+const { mFilaments, mCosts } = useLookups()
 const { smAndDown } = useDisplay()
 
 type Draft = Omit<GalleryEntry, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<GalleryEntry, 'id' | 'createdAt' | 'updatedAt'>>
@@ -176,8 +179,33 @@ function sanitize(oEntry: Draft): Draft {
     if (sValue) oClean[sKey] = sValue
     else delete oClean[sKey]
   }
+  if (!oClean.quoteId) delete oClean.quoteId
+  if (oClean.forSale !== false) delete oClean.forSale
   return oClean
 }
+/* ── Sale in the shop ──────────────────────────────────────────────── */
+const bForSale = computed({ get: () => oDraft.value.forSale !== false, set: (bValue: boolean) => (oDraft.value.forSale = bValue) })
+const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
+const aQuoteItems = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return []
+  const bSame = (oQuote: (typeof oData.quotes)[number]) =>
+    (oDraft.value.projectId && oQuote.projectId === oDraft.value.projectId) || (oDraft.value.printId && oQuote.printId === oDraft.value.printId)
+  return [
+    { title: 'Según las reglas, con el coste real', value: null as string | null },
+    ...[...oData.quotes]
+      .sort((oLeft, oRight) => Number(bSame(oRight)) - Number(bSame(oLeft)) || oRight.date.localeCompare(oLeft.date))
+      .map((oQuote) => ({ title: `Presupuesto «${oQuote.title}» del ${formatShortDate(oQuote.date)}`, value: oQuote.id as string | null })),
+  ]
+})
+const aShopPrices = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return null
+  const oEntry = { ...oDraft.value, id: oDraft.value.id ?? 'nueva', createdAt: '', updatedAt: '' } as GalleryEntry
+  const oPrices = entryPrices(oEntry, oData, mCosts.value, oRules.value, failureRate(oData.prints, mCosts.value, todayIso(), oRules.value.failureWindowDays).fRate)
+  return oPrices ? oRules.value.circles.map((oCircle) => ({ sTier: oCircle.publicName, fPrice: oPrices[oCircle.key] ?? 0 })) : null
+})
+
 async function save() {
   const oClean = sanitize(oDraft.value)
   if (!oClean.title) return void (sError.value = 'Falta el título.')
@@ -310,10 +338,24 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
             </section>
 
             <section class="form-section">
+              <div class="form-section__title"><v-icon :icon="mdiCashRegister" size="20" color="primary" />Venta en la tienda</div>
+              <v-switch v-model="bForSale" color="primary" label="Se puede pedir" hide-details density="compact" />
+              <template v-if="bForSale">
+                <v-select :model-value="oDraft.quoteId ?? null" :items="aQuoteItems" label="Precio" hide-details class="mt-2" @update:model-value="oDraft.quoteId = $event ?? undefined" />
+                <div v-if="aShopPrices" class="shop-prices mt-2 text-tabular">
+                  <span v-for="oPrice in aShopPrices" :key="oPrice.sTier"><span class="text-medium-emphasis">{{ oPrice.sTier }}</span> {{ formatEur(oPrice.fPrice) }}</span>
+                </div>
+                <div v-else class="text-caption text-warning mt-2">Sin impresión enlazada ni presupuesto no hay precio: la ficha se ve pero no se puede pedir.</div>
+                <div class="text-caption text-medium-emphasis mt-1">Cada persona ve solo el precio de su tier. Un presupuesto aporta el trabajo extra de la pieza y los precios escritos a mano.</div>
+              </template>
+              <div v-if="bForSale && oDraft.commercialUse === false" class="text-caption text-warning mt-1">La licencia del modelo no permite vender sus impresiones.</div>
+            </section>
+
+            <section class="form-section">
               <div class="form-section__title"><v-icon :icon="mdiEyeOutline" size="20" color="primary" />Publicación</div>
               <v-switch v-model="oDraft.showPrintTime" color="primary" label="Mostrar el tiempo de impresión" hide-details density="compact" />
-              <v-switch v-model="oDraft.published" color="primary" label="Publicar en la galería" hide-details density="compact" />
-              <div class="text-caption text-medium-emphasis mt-1">Los cambios salen a la web con «Publicar» en Galería. Nunca se publican costes ni notas.</div>
+              <v-switch v-model="oDraft.published" color="primary" label="Publicar en la tienda" hide-details density="compact" />
+              <div class="text-caption text-medium-emphasis mt-1">Los cambios salen con «Publicar tienda» en Galería. Nunca se publican costes ni notas.</div>
             </section>
             <v-alert v-if="sError" type="error" variant="tonal" density="compact">{{ sError }}</v-alert>
           </div>
@@ -321,7 +363,7 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
           <!-- Public preview -->
           <aside class="editor__side">
             <div class="editor__sticky">
-              <div class="text-body-2 text-medium-emphasis mb-2">Así se verá en la galería</div>
+              <div class="text-body-2 text-medium-emphasis mb-2">Así se verá en la tienda</div>
               <div class="preview">
                 <div class="preview__image">
                   <img v-if="sCoverSrc" :src="sCoverSrc" :alt="oDraft.title" />
@@ -360,6 +402,12 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
 </template>
 
 <style scoped>
+.shop-prices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 0.875rem;
+}
 .flex-none {
   flex: none;
 }

@@ -1,0 +1,300 @@
+"""Tienda privada de punta a punta: fichas publicadas, invitaciones, códigos de descuento, buzón en Ajustes,
+publicación cifrada (sin textos legibles en el repo público), vista previa por tier, tienda abierta con el
+enlace de invitación (código en el #), carrito, código de descuento, pedido al buzón real (worker en Node
+contra el GitHub falso), código de un solo uso, aviso en Inicio, aceptar el pedido como venta, invitación
+retirada, y capturas en escritorio y móvil."""
+import base64, hashlib, json, re, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+OUT = sys.argv[1]
+sys.argv = ['x', OUT]
+exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+PHOTO = '/home/claude/scripts/fixtures/foto-pieza.png'
+APP = '/home/claude/impresiones-3d'
+
+# ── GitHub contents API for the inbox, over HTTP, on the same fake repo ──
+def blob_sha(content):
+    data = content if isinstance(content, bytes) else content.encode('utf-8')
+    return hashlib.sha1(data).hexdigest()
+
+class ContentsApi(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def _send(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(body)
+    def _path(self):
+        m = re.match(r'^/repos/rgbarco99/impresiones-3d-data/contents/(.+)$', urlparse(self.path).path)
+        return m.group(1) if m else None
+    def do_GET(self):
+        path = self._path()
+        content = gh.files('impresiones-3d-data').get(path) if path else None
+        if content is None: return self._send(404, {'message': 'Not Found'})
+        data = content if isinstance(content, bytes) else content.encode('utf-8')
+        self._send(200, {'content': base64.b64encode(data).decode(), 'sha': blob_sha(content), 'encoding': 'base64'})
+    def do_PUT(self):
+        path = self._path()
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        current = gh.files('impresiones-3d-data').get(path)
+        if current is not None and body.get('sha') != blob_sha(current): return self._send(409, {'message': 'sha mismatch'})
+        files = dict(gh.files('impresiones-3d-data'))
+        files[path] = base64.b64decode(body['content']).decode('utf-8')
+        gh.heads['impresiones-3d-data'] = gh._new_commit(files, gh.heads['impresiones-3d-data'])
+        self._send(200, {'content': {'sha': blob_sha(files[path])}})
+
+contents = ThreadingHTTPServer(('127.0.0.1', 4280), ContentsApi)
+threading.Thread(target=contents.serve_forever, daemon=True).start()
+inbox = subprocess.Popen(['node', f'{APP}/scripts/worker_server.mjs', '4281', 'http://127.0.0.1:4280', 'http://localhost:4173'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+time.sleep(1.2)
+
+def shop_route(route):
+    path = urlparse(route.request.url).path.split('/impresiones-3d/tienda/', 1)[1] or 'index.html'
+    content = gh.files('impresiones-3d').get('public/tienda/' + path)
+    if content is None: return route.fulfill(status=404, body='not found')
+    ctype = 'application/json' if path.endswith('.json') else 'text/html' if path.endswith('.html') else 'application/octet-stream'
+    route.fulfill(status=200, body=content, headers={'Content-Type': ctype})
+
+def coll(name):
+    try: return data(name)
+    except KeyError: return []
+
+def customer_page(browser, w, h, tag):
+    ctx = browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if w < 600 else 1, service_workers='block', locale='es-ES')
+    api = []
+    ctx.route('https://api.github.com/**', lambda r: (api.append(r.request.url), r.abort()))
+    ctx.route(re.compile(r'.*/impresiones-3d/tienda/.*'), shop_route)
+    page = ctx.new_page(); watch(page, tag)
+    return ctx, page, api
+
+try:
+  with sync_playwright() as p:
+    browser = p.chromium.launch()
+    ctx = context(browser, 1600, 1000)
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
+    page = ctx.new_page(); watch(page, 'admin')
+    login(page, True)
+
+    # 1. Two pieces: Rubén's own card (two repo photos and a web cover) and a new one with an uploaded photo
+    page.goto(BASE + '#/galeria')
+    page.locator('.card').filter(has_text='Busto Spider-Man').click()
+    d = dialog(page)
+    d.get_by_text('Venta en la tienda').wait_for()
+    print('card prices:', d.locator('.shop-prices').inner_text().replace('\n', ' '))
+    d.get_by_label('Publicar en la tienda').check()
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(1500)
+    page.goto(BASE + '#/impresiones')
+    row = page.locator('tr').filter(has_text=re.compile(r'Llavero Ghostface \(x4\)')).first
+    row.hover()
+    row.get_by_role('button', name='Crear ficha de galería').click()
+    d = dialog(page)
+    d.get_by_label('Descripción').fill('Llavero de Ghostface, impreso en una pieza.')
+    with page.expect_file_chooser() as fc:
+        d.get_by_text('Subir o arrastrar fotos').click()
+    fc.value.set_files(PHOTO)
+    page.wait_for_timeout(1200)
+    d.get_by_label('Publicar en la tienda').check()
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/200-ficha-precio.png')
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(2500)
+
+    # 2. Customers with invitations
+    page.goto(BASE + '#/ventas')
+    page.get_by_role('tab', name=re.compile('^Clientes')).click()
+    links = {}
+    for name, tier in (('Laura Gómez', 'T3'), ('Pablo', 'T4')):
+        page.get_by_role('button', name='Nuevo cliente').click()
+        d = dialog(page)
+        d.get_by_label('Nombre').fill(name)
+        d.get_by_role('radio', name=re.compile(f'^{tier}')).click()
+        d.get_by_role('button', name='Crear invitación').click()
+        links[name] = d.get_by_label('Enlace').input_value()
+        d.get_by_role('button', name='Copiar enlace').click()
+        assert page.evaluate('navigator.clipboard.readText()') == links[name]
+        if name == 'Laura Gómez': page.screenshot(path=f'{OUT}/201-invitacion.png')
+        d.get_by_role('button', name='Guardar').click()
+        page.wait_for_timeout(800)
+    print('links:', links)
+    code_laura = links['Laura Gómez'].split('#')[1]
+
+    # 3. Discount codes: one use only for Laura, and 10 % for anyone
+    page.get_by_role('tab', name=re.compile('^Códigos')).click()
+    laura_id = [c for c in coll('customers') if c['name'] == 'Laura Gómez'][0]['id'] if coll('customers') else None
+    for code, pct, uses, only in (('LAURA50', '50', 'Una vez', 'Laura Gómez'), ('AMIGOS10', '10', 'Sin límite', None)):
+        page.get_by_role('button', name='Nuevo código').click()
+        d = dialog(page)
+        d.get_by_label('Código', exact=True).fill(code)
+        d.get_by_label('Descuento', exact=True).fill(pct)
+        d.get_by_role('button', name=uses, exact=True).click()
+        if only:
+            d.get_by_role('combobox', name='Solo para').click()
+            page.locator('.v-overlay--active .v-list-item').filter(has_text=only).first.click()
+        if code == 'LAURA50': page.screenshot(path=f'{OUT}/202-codigo.png')
+        d.get_by_role('button', name='Guardar').click()
+        page.wait_for_timeout(600)
+    print('codes:', page.locator('.row').all_inner_texts())
+
+    # 4. Inbox address in Ajustes and its check
+    page.goto(BASE + '#/ajustes')
+    page.get_by_label('Nombre de la tienda').fill('Taller de Rubén')
+    page.get_by_label('Buzón de pedidos').fill('http://127.0.0.1:4281/')
+    page.get_by_role('button', name='Guardar', exact=True).first.click()
+    page.wait_for_timeout(2500)
+    page.get_by_role('button', name='Probar').click()
+    page.get_by_text(re.compile('^Buzón en marcha')).wait_for(timeout=10000)
+    print('probe:', page.get_by_text(re.compile('^Buzón en marcha')).inner_text())
+    shop = data('settings').get('shop', {})
+    assert shop.get('endpoint') == 'http://127.0.0.1:4281' and shop.get('name') == 'Taller de Rubén', shop
+
+    # 5. Publish: everything sealed, photos encrypted, old public gallery gone, snapshot saved privately
+    page.goto(BASE + '#/galeria')
+    page.get_by_role('button', name=re.compile('^Publicar tienda')).click()
+    page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
+    print(page.get_by_text(re.compile('^Tienda publicada')).inner_text())
+    page.wait_for_timeout(3000)
+    pub = {k: v for k, v in gh.files('impresiones-3d').items() if k.startswith('public/tienda/') or k.startswith('public/galeria/')}
+    print('public files:', sorted(pub))
+    raw = pub['public/tienda/catalogo.json']
+    for secret in ['Busto', 'Ghostface', 'Laura', 'LAURA50', 'AMIGOS10', '127.0.0.1', 'Taller']:
+        assert secret not in raw, secret
+    assert not any(k.startswith('public/galeria/') for k in pub)
+    assert sum(1 for k in pub if k.endswith('.bin')) == 3, pub.keys()
+    for k, v in pub.items():
+        if k.endswith('.bin'): assert b'WEBP' not in (v if isinstance(v, bytes) else v.encode('latin1'))
+    snap = data('settings')['shop']['snapshot']
+    print('snapshot prices:', {v['title']: v['prices'] for v in snap['items'].values()})
+
+    # 6. Preview for any tier
+    page.get_by_role('link', name='Vista previa').click()
+    page.get_by_text('Vista previa con los precios de').wait_for()
+    page.locator('.card').first.wait_for()
+    t4 = page.locator('.card .price').all_inner_texts()
+    page.get_by_role('button', name='T2', exact=True).click()
+    page.wait_for_timeout(300)
+    t2 = page.locator('.card .price').all_inner_texts()
+    print('preview T4', t4, 'T2', t2)
+    assert t4 != t2
+    page.screenshot(path=f'{OUT}/203-vista-previa.png')
+
+    # 7. Laura opens her link on the phone
+    cctx, cpage, api = customer_page(browser, 390, 844, 'laura')
+    share_url = links['Laura Gómez'].replace('https://rgbarco99.github.io/impresiones-3d/', BASE)
+    cpage.goto(share_url)
+    cpage.get_by_text('Hola, Laura').wait_for(timeout=20000)
+    assert '/tienda' in cpage.url and code_laura.replace('-', '') not in cpage.url.replace('-', ''), cpage.url
+    cpage.wait_for_function("document.querySelectorAll('.card img[src^=\"blob:\"]').length >= 1", timeout=15000)
+    prices = cpage.locator('.card .price').all_inner_texts()
+    print('Laura sees:', cpage.locator('.card__title').all_inner_texts(), prices)
+    cpage.wait_for_timeout(400)
+    cpage.screenshot(path=f'{OUT}/204-tienda-movil.png', full_page=True)
+    cpage.locator('.card').filter(has_text='Ghostface').locator('.card__picture').click()
+    cpage.get_by_role('button', name='Una más').click()
+    cpage.wait_for_timeout(300)
+    cpage.screenshot(path=f'{OUT}/205-detalle-movil.png')
+    cpage.get_by_role('button', name=re.compile('^Añadir al pedido')).click()
+    cpage.locator('.card').filter(has_text='Busto').get_by_role('button', name=re.compile('^Añadir')).click()
+    cpage.get_by_role('button', name=re.compile('Ver pedido')).click()
+    cpage.get_by_placeholder('Código de descuento').fill('laura50')
+    cpage.get_by_role('button', name='Aplicar').click()
+    cpage.get_by_text(re.compile('Código LAURA50: 50 %')).wait_for()
+    cpage.wait_for_timeout(300)
+    cpage.screenshot(path=f'{OUT}/206-pedido-movil.png')
+    total = cpage.locator('.sum--total').inner_text()
+    cpage.get_by_role('button', name='Continuar').click()
+    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    cpage.get_by_role('radio', name='Envío').click()
+    cpage.get_by_label('Dirección').fill('Calle Mayor 1, Madrid')
+    cpage.get_by_label('Comentario').fill('Si puede ser, para el viernes.')
+    cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
+    cpage.get_by_text('Pedido enviado').wait_for(timeout=15000)
+    number = cpage.locator('.sent__number').inner_text()
+    print('order sent:', number, '|', total.replace('\n', ' '))
+    cpage.screenshot(path=f'{OUT}/207-enviado-movil.png')
+    orders = coll('orders')
+    assert len(orders) == 1 and orders[0]['number'] == number and orders[0]['discountCode'] == 'LAURA50' and orders[0]['delivery'] == 'envio', orders
+    print('order stored:', {k: orders[0][k] for k in ('subtotal', 'fee', 'discount', 'total')})
+
+    # 8. The one-use code cannot be used twice
+    cpage.get_by_role('button', name='Seguir viendo piezas').click()
+    cpage.locator('.card').filter(has_text='Busto').get_by_role('button', name=re.compile('^Añadir')).click()
+    cpage.get_by_role('button', name=re.compile('Ver pedido')).click()
+    cpage.get_by_placeholder('Código de descuento').fill('LAURA50')
+    cpage.get_by_role('button', name='Aplicar').click()
+    cpage.get_by_role('button', name='Continuar').click()
+    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
+    cpage.get_by_text('El código de descuento ya se ha usado.').wait_for(timeout=15000)
+    print('second use refused by the inbox')
+    assert not api, api
+    cctx.close()
+
+    # 9. A wrong code, on desktop
+    cctx, cpage, api = customer_page(browser, 1280, 860, 'stranger')
+    cpage.goto(BASE + '#/tienda')
+    cpage.get_by_label('Código de invitación').fill('ABCD-EFGH-JKMN')
+    cpage.get_by_role('button', name='Entrar').click()
+    cpage.get_by_text(re.compile('^Código no válido')).wait_for(timeout=15000)
+    cpage.screenshot(path=f'{OUT}/208-acceso.png')
+    cpage.get_by_label('Código de invitación').fill(links['Pablo'].split('#')[1])
+    cpage.get_by_role('button', name='Entrar').click()
+    cpage.get_by_text('Hola, Pablo').wait_for(timeout=20000)
+    cpage.wait_for_function("document.querySelectorAll('.card img[src^=\"blob:\"]').length >= 1", timeout=15000)
+    print('Pablo sees:', cpage.locator('.card .price').all_inner_texts())
+    cpage.wait_for_timeout(400)
+    cpage.screenshot(path=f'{OUT}/209-tienda-escritorio.png', full_page=True)
+    cpage.locator('.card').filter(has_text='Busto').locator('.card__picture').click()
+    cpage.wait_for_timeout(500)
+    cpage.screenshot(path=f'{OUT}/210-detalle-escritorio.png')
+    cctx.close()
+
+    # 10. The order reaches the admin: alert, Pedidos, accept as a sale
+    page.goto(BASE + '#/')
+    page.reload()
+    try:
+        page.get_by_text('Acceso con contraseña').wait_for(timeout=4000)
+        login(page, False)
+    except Exception:
+        pass
+    page.get_by_text('Pedido nuevo en la tienda').wait_for(timeout=20000)
+    page.get_by_text('Pedido nuevo en la tienda').click()
+    page.wait_for_url(re.compile(r'.*#/ventas\?filtro=pedidos'))
+    page.locator('.row').first.click()
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/211-pedido-admin.png')
+    dialog(page).get_by_role('button', name='Aceptar y crear la venta').click()
+    dialog(page).locator('.head').get_by_text(re.compile('^Venta del')).wait_for()
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/212-venta-del-pedido.png')
+    dialog(page).get_by_role('button', name='Guardar', exact=True).click()
+    page.wait_for_timeout(2500)
+    sale = [s for s in coll('sales') if s.get('orderId') == orders[0]['id']][0]
+    order = [o for o in coll('orders') if o['id'] == orders[0]['id']][0]
+    assert order['status'] == 'Aceptado' and order['saleId'] == sale['id'] and sale['discount'] == orders[0]['discount'] and not sale['paid'], (order, sale)
+    print('sale from order:', sale['status'], [(l['title'], l['units'], l['price'], round(l['unitCost'], 3)) for l in sale['lines']], 'fee', sale['orderFee'], 'discount', sale['discount'])
+    page.get_by_role('tab', name='Ventas').click()
+    page.wait_for_timeout(400)
+    figs = page.locator('.figures').inner_text().replace('\n', ' | ')
+    print('figures:', figs)
+    assert 'Beneficio a futuro' in figs
+    page.screenshot(path=f'{OUT}/213-ventas.png')
+
+    # 11. Withdrawing Pablo's invitation closes the shop to him after publishing
+    page.get_by_role('tab', name=re.compile('^Clientes')).click()
+    page.locator('.row').filter(has_text='Pablo').click()
+    dialog(page).get_by_role('button', name='Retirar').click()
+    dialog(page).get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(1500)
+    page.goto(BASE + '#/galeria')
+    page.get_by_role('button', name=re.compile('^Publicar tienda')).click()
+    page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
+    page.wait_for_timeout(2500)
+    cctx, cpage, api = customer_page(browser, 1280, 860, 'pablo-out')
+    cpage.goto(BASE + '#/tienda/' + links['Pablo'].split('#')[1])
+    cpage.get_by_text(re.compile('^Código no válido')).wait_for(timeout=15000)
+    print('withdrawn invitation refused')
+    cctx.close()
+    browser.close()
+finally:
+    inbox.terminate()
+    contents.shutdown()
+print('console errors:', [e for e in errors if '404' not in e and 'TUNNEL' not in e and 'ERR_FAILED' not in e and '409 (Conflict)' not in e] or 'none')

@@ -1,0 +1,188 @@
+/* What the private shop shows and charges, built from the published gallery
+   cards: each card is a piece with its photos, filaments, units ready now and
+   one price per tier (from the quote linked to the card, or from the rules
+   with the real cost of its print or piece). Costs never leave the app. */
+
+import type { PrintCosts } from './calc'
+import { entryFilaments, entryPrints, hashText, type PublicColor } from './gallery'
+import { basisFromPrint, basisFromProject, orderFee, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
+import { itemStock } from './sales'
+import type { ShopSnapshot, ShopTierTerms } from './shop'
+import type { DataSet, Filament, GalleryEntry, IsoDate } from './types'
+
+/** A photo in the shop: a web address, an encrypted file of the shop, or (preview only) a photo of the data repo. */
+export type ShopPhoto = { url: string } | { file: string; key: string; iv: string } | { local: string }
+
+export interface ShopItem {
+  id: string // gallery entry
+  title: string
+  description?: string
+  photos: ShopPhoto[]
+  designer?: string
+  creditUrl?: string
+  license?: string
+  materials: string[]
+  colors: PublicColor[]
+  printMinutes?: number
+  available: number // ready now; the rest is printed to order
+  date: IsoDate
+}
+
+export interface ShopDiscount {
+  h: string // salted hash of the code
+  pct: number
+}
+
+/** Sealed with the content key: the same for every visitor. */
+export interface ShopContent {
+  name: string
+  welcome?: string
+  endpoint?: string
+  generatedAt: string
+  items: ShopItem[]
+  salt: string
+  discounts: ShopDiscount[] // codes for anyone
+}
+
+/** Sealed with a tier key: only that tier's prices. */
+export interface ShopTier extends ShopTierTerms {
+  prices: Record<string, number>
+}
+
+/** Sealed with the key of an invitation code. */
+export interface ShopAccess {
+  kc: string // content key
+  tier: string // slot of the tier in the catalogue
+  kt: string // tier key
+  name: string // first name, for the greeting
+  discounts: ShopDiscount[] // codes only for this person
+}
+
+export interface ShopSealed {
+  iv: string
+  data: string
+}
+
+/** catalogo.json as published: nothing readable without an invitation. */
+export interface ShopFile {
+  v: 1
+  generatedAt: string
+  content: ShopSealed
+  tiers: Record<string, ShopSealed>
+  invites: Record<string, ShopSealed & { salt: string }>
+}
+
+export const firstName = (sName: string): string => sName.trim().split(/\s+/)[0] ?? ''
+
+/** Cost basis of a card: its quote, or its print or piece. */
+function entryBasis(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | 'projects' | 'quotes'>, mCosts: Map<string, PrintCosts>): CostBasis | null {
+  if (oEntry.projectId) {
+    const oProject = oData.projects.find((oCandidate) => oCandidate.id === oEntry.projectId)
+    return oProject ? basisFromProject(oProject.id, oProject.units || 1, oData.prints, mCosts) : null
+  }
+  const oPrint = oEntry.printId ? oData.prints.find((oCandidate) => oCandidate.id === oEntry.printId) : undefined
+  const oCosts = oPrint ? mCosts.get(oPrint.id) : undefined
+  return oPrint && oCosts ? basisFromPrint(oPrint, oCosts) : null
+}
+
+/** Price per unit of a card for every tier, or null when it is not for sale or has no cost to start from. */
+export function entryPrices(
+  oEntry: GalleryEntry,
+  oData: Pick<DataSet, 'prints' | 'projects' | 'quotes'>,
+  mCosts: Map<string, PrintCosts>,
+  oRules: PricingSettings,
+  fFailureRate: number,
+): Partial<Record<CircleKey, number>> | null {
+  if (oEntry.forSale === false) return null
+  const oQuote = oEntry.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId) : undefined
+  const oItem = oQuote
+    ? { ...oQuote, units: 1 }
+    : (() => {
+        const oBasis = entryBasis(oEntry, oData, mCosts)
+        return oBasis ? { basis: oBasis, units: 1, handMinutes: 0, failureRate: fFailureRate } : null
+      })()
+  if (!oItem) return null
+  return Object.fromEntries(tierPrices(oItem, oRules).map((oTier) => [oTier.oCircle.key, oTier.oQuote.fPrice]))
+}
+
+/** The card as a shop piece, its photos still as repo paths or web addresses. */
+export function shopItem(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | 'projects' | 'sales'>, mFilaments: Map<string, Filament>, mCosts: Map<string, PrintCosts>): ShopItem {
+  const aPrints = entryPrints(oEntry, oData.prints)
+  const { aMaterials, aColors } = entryFilaments(aPrints, mFilaments)
+  const oProject = oEntry.projectId ? oData.projects.find((oCandidate) => oCandidate.id === oEntry.projectId) : undefined
+  const iUnits = oProject ? Math.max(1, oProject.units || 1) : Math.max(1, aPrints[0]?.units || 1)
+  const fMinutes = aPrints.reduce((fSum, oPrint) => fSum + oPrint.minutes, 0) / iUnits
+  const sDate = aPrints.reduce<IsoDate>((sLatest, oPrint) => (oPrint.date > sLatest ? oPrint.date : sLatest), '') || oEntry.createdAt.slice(0, 10)
+  const iAvailable = oEntry.projectId
+    ? itemStock(oData, 'project', oEntry.projectId, mCosts).iAvailable
+    : oEntry.printId
+      ? itemStock(oData, 'print', oEntry.printId, mCosts).iAvailable
+      : 0
+  const oItem: ShopItem = {
+    id: oEntry.id,
+    title: oEntry.title.trim(),
+    photos: oEntry.photos.filter(Boolean).map((sPhoto) => (/^https?:/i.test(sPhoto) ? { url: sPhoto } : { local: sPhoto })),
+    materials: aMaterials,
+    colors: aColors,
+    available: iAvailable,
+    date: sDate,
+  }
+  if (oEntry.description?.trim()) oItem.description = oEntry.description.trim()
+  if (oEntry.designer?.trim()) oItem.designer = oEntry.designer.trim()
+  if (oEntry.creditUrl?.trim()) oItem.creditUrl = oEntry.creditUrl.trim()
+  if (oEntry.license?.trim()) oItem.license = oEntry.license.trim()
+  if (oEntry.showPrintTime && fMinutes > 0) oItem.printMinutes = Math.round(fMinutes)
+  return oItem
+}
+
+export interface CatalogueRow {
+  oEntry: GalleryEntry
+  oItem: ShopItem
+  oPrices: Partial<Record<CircleKey, number>> | null
+  sHash: string // what the card publishes, to spot changes
+}
+
+export interface Catalogue {
+  aRows: CatalogueRow[]
+  oTerms: Record<CircleKey, ShopTierTerms>
+  oSnapshot: ShopSnapshot
+}
+
+/** Every published card with its prices, the order terms of each tier and the snapshot for the inbox. */
+export function buildCatalogue(
+  oData: Pick<DataSet, 'gallery' | 'prints' | 'projects' | 'quotes' | 'sales'>,
+  mFilaments: Map<string, Filament>,
+  mCosts: Map<string, PrintCosts>,
+  oRules: PricingSettings,
+  fFailureRate: number,
+  sNow: string,
+): Catalogue {
+  const aRows = oData.gallery
+    .filter((oEntry) => oEntry.published)
+    .map((oEntry) => {
+      const oItem = shopItem(oEntry, oData, mFilaments, mCosts)
+      const oPrices = entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
+      return { oEntry, oItem, oPrices, sHash: hashText(JSON.stringify({ oItem, oPrices })) }
+    })
+    .sort((oLeft, oRight) => oRight.oItem.date.localeCompare(oLeft.oItem.date) || oLeft.oItem.title.localeCompare(oRight.oItem.title, 'es'))
+  const oTerms = Object.fromEntries(oRules.circles.map((oCircle) => [oCircle.key, { fee: orderFee(oCircle, oRules), minOrder: oCircle.minOrder }])) as Record<CircleKey, ShopTierTerms>
+  const oSnapshot: ShopSnapshot = {
+    generatedAt: sNow,
+    items: Object.fromEntries(aRows.filter((oRow) => oRow.oPrices).map((oRow) => [oRow.oEntry.id, { title: oRow.oItem.title, prices: oRow.oPrices! }])),
+    tiers: oTerms,
+  }
+  return { aRows, oTerms, oSnapshot }
+}
+
+/** Fingerprint of everything a publish depends on besides the cards: invitations, discount codes, terms and texts. */
+export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {
+  const aInvites = oData.customers
+    .filter((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked)
+    .map((oCustomer) => [oCustomer.id, oCustomer.invite!.code, oCustomer.circle, firstName(oCustomer.name)])
+    .sort()
+  const aCodes = oData.discounts.map((oCode) => [oCode.code, oCode.pct, oCode.active, oCode.customerId ?? '', oCode.validUntil ?? '']).sort()
+  const oShop = oData.settings.shop
+  return hashText(
+    JSON.stringify({ aRows: oCatalogue.aRows.map((oRow) => oRow.sHash), oTerms: oCatalogue.oTerms, aInvites, aCodes, sName: oShop?.name ?? '', sWelcome: oShop?.welcome ?? '', sEndpoint: oShop?.endpoint ?? '' }),
+  )
+}

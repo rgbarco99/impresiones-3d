@@ -75,6 +75,7 @@ function blankSale(): Sale {
     circle: 'friend',
     commissionPct: 0,
     status: 'Entregada',
+    deliveredAt: sToday,
     paid: true,
     paidAt: sToday,
     paymentMethod: lastMethod(),
@@ -284,6 +285,15 @@ const addExtra = () => oDraft.value?.extras.push({ label: 'Envío', cost: 0, cha
 const removeExtra = (iIndex: number) => oDraft.value?.extras.splice(iIndex, 1)
 
 /* ── Payment ────────────────────────────────────────────────────────── */
+/* Delivery date follows the status; it can be changed by hand */
+watch(
+  () => oDraft.value?.status,
+  (sStatus, sWas) => {
+    if (!oDraft.value || sWas === undefined) return
+    if (sStatus === 'Entregada') oDraft.value.deliveredAt ||= sToday
+    else delete oDraft.value.deliveredAt
+  },
+)
 watch(
   () => oDraft.value?.paid,
   (bPaid, bWas) => {
@@ -360,7 +370,11 @@ watch(
       if (oQuote) {
         oSale.lines.push(lineForQuote(oQuote))
         const oLine = oSale.lines[0]
-        if (oLine.source === 'quote') Object.assign(oSale, { status: 'Encargada', paid: false, paidAt: undefined })
+        if (oLine.source === 'quote') {
+          Object.assign(oSale, { status: 'Encargada', paid: false })
+          delete oSale.paidAt
+          delete oSale.deliveredAt
+        }
         else oLine.units = Math.max(1, Math.min(oLine.units, availableFor(oLine, oSale.id) || oLine.units))
       }
     } else if (oFrom.printId) {
@@ -409,6 +423,8 @@ async function save() {
     delete oSale.paidAt
     delete oSale.paymentMethod
   }
+  if (oSale.status !== 'Entregada') delete oSale.deliveredAt
+  oSale.orderedAt ||= oSale.date
   const sNotes = oSale.notes?.trim()
   if (sNotes) oSale.notes = sNotes
   else delete oSale.notes
@@ -430,12 +446,16 @@ function duplicate() {
     ...cloneRecord(oDraft.value),
     date: sToday,
     status: 'Entregada',
+    deliveredAt: sToday,
     paid: true,
     paidAt: sToday,
     paymentMethod: lastMethod(),
     lines: oDraft.value.lines.map((oLine) => ({ ...oLine, id: newLineId() })),
   } as Omit<Sale, 'id' | 'createdAt' | 'updatedAt'>)
   delete oCopy.customerId
+  delete oCopy.orderId
+  delete oCopy.orderedAt
+  delete oCopy.discountCode
   oDraft.value = oCopy
   oCustomerPick.value = null
   mPriceText.value = {}
@@ -583,6 +603,7 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             <v-btn-toggle v-model="oDraft.status" mandatory divided variant="outlined" density="comfortable" color="primary">
               <v-btn v-for="sStatus in SALE_STATUSES" :key="sStatus" :value="sStatus">{{ sStatus }}</v-btn>
             </v-btn-toggle>
+            <v-text-field v-if="oDraft.status === 'Entregada'" v-model="oDraft.deliveredAt" type="date" label="Entregada el" hide-details density="compact" class="pay__date mt-3" />
           </v-col>
           <v-col cols="12" md="7">
             <div class="d-flex flex-wrap align-center ga-3">

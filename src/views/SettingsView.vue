@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
+import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiStorefrontOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
 import type { Settings } from '../domain/types'
@@ -75,7 +75,20 @@ const save = async () => {
   if (!oDraft.value || aErrors.value.length > 0) return
   bSaving.value = true
   try {
-    const oToSave = clone(oDraft.value)
+    // Only what this page edits; pricing and the shop snapshot are saved elsewhere and must not go back to an old copy
+    const oFresh = clone(oDataStore.oData!.settings)
+    const oEdited = clone(oDraft.value)
+    const oToSave: Settings = {
+      ...oFresh,
+      electricity: oEdited.electricity,
+      power: oEdited.power,
+      amortization: oEdited.amortization,
+      printerHoursOffset: oEdited.printerHoursOffset,
+      shop: { ...oFresh.shop, name: oEdited.shop?.name?.trim() || undefined, welcome: oEdited.shop?.welcome?.trim() || undefined, endpoint: oEdited.shop?.endpoint?.trim().replace(/\/+$/, '') || undefined },
+    }
+    if (oToSave.printerHoursOffset === undefined) delete oToSave.printerHoursOffset
+    for (const sKey of ['name', 'welcome', 'endpoint'] as const) if (oToSave.shop![sKey] === undefined) delete oToSave.shop![sKey]
+    if (Object.keys(oToSave.shop!).length === 0) delete oToSave.shop
     // Keep histories sorted by date for readable files
     oToSave.electricity.sort((oLeft, oRight) => oLeft.from.localeCompare(oRight.from))
     oToSave.power.sort((oLeft, oRight) => oLeft.from.localeCompare(oRight.from))
@@ -86,6 +99,35 @@ const save = async () => {
     bSaving.value = false
   }
 }
+
+/* ── Shop ───────────────────────────────────────────────────────────── */
+const shopValue = (sKey: 'name' | 'welcome' | 'endpoint') => oDraft.value?.shop?.[sKey] ?? ''
+const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
+  if (!oDraft.value) return
+  oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
+}
+const sProbe = ref('')
+const bProbing = ref(false)
+async function probe() {
+  const sEndpoint = shopValue('endpoint').trim().replace(/\/+$/, '')
+  if (!sEndpoint) return
+  bProbing.value = true
+  sProbe.value = ''
+  try {
+    const oResponse = await fetch(`${sEndpoint}/salud`)
+    const oAnswer = (await oResponse.json()) as { ok?: boolean; repo?: string; published?: string | null; error?: string }
+    sProbe.value = oAnswer.ok
+      ? `Buzón en marcha con ${oAnswer.repo}. ${oAnswer.published ? `Precios de la tienda publicada el ${formatDate(oAnswer.published)}.` : 'La tienda aún no se ha publicado.'}`
+      : `El buzón responde con un error: ${oAnswer.error ?? oResponse.status}.`
+  } catch {
+    sProbe.value = 'Sin respuesta del buzón: comprobar la dirección, que el worker esté desplegado y que ALLOWED_ORIGINS incluya esta web.'
+  } finally {
+    bProbing.value = false
+  }
+}
+const iInvites = computed(() => (oDataStore.oData?.customers ?? []).filter((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked).length)
+const sPublished = computed(() => oDataStore.oData?.settings.shop?.publishedAt)
+const REPO_URL = 'https://github.com/rgbarco99/impresiones-3d/blob/main/worker'
 
 /* ── Row helpers ───────────────────────────────────────────────────── */
 const addRate = () => oDraft.value?.electricity.push({ from: todayIso(), eurPerKwh: oCurrentRate.value?.eurPerKwh ?? 0 })
@@ -268,6 +310,48 @@ const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
       </v-card-text>
     </v-card>
     <PricingRulesDialog v-model="bPricing" />
+
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiStorefrontOutline" title="Tienda" subtitle="Catálogo privado con invitación y buzón de pedidos" />
+      <v-card-text>
+        <v-row dense>
+          <v-col cols="12" md="5"><v-text-field :model-value="shopValue('name')" label="Nombre de la tienda" placeholder="Impresiones 3D" @update:model-value="setShop('name', $event)" /></v-col>
+          <v-col cols="12" md="7">
+            <v-text-field
+              :model-value="shopValue('welcome')"
+              label="Texto de bienvenida"
+              placeholder="Piezas impresas en casa, una a una…"
+              hint="Bajo el saludo, en la portada de la tienda"
+              persistent-hint
+              @update:model-value="setShop('welcome', $event)"
+            />
+          </v-col>
+          <v-col cols="12">
+            <div class="d-flex flex-wrap align-start ga-2">
+              <v-text-field
+                :model-value="shopValue('endpoint')"
+                label="Buzón de pedidos"
+                placeholder="https://buzon-impresiones.<cuenta>.workers.dev"
+                hint="Dirección del worker de Cloudflare que recibe los pedidos"
+                persistent-hint
+                class="flex-grow-1"
+                @update:model-value="setShop('endpoint', $event)"
+              />
+              <v-btn variant="tonal" class="mt-2" :loading="bProbing" :disabled="!shopValue('endpoint').trim()" @click="probe">Probar</v-btn>
+            </div>
+            <div v-if="sProbe" class="text-body-2 mt-2">{{ sProbe }}</div>
+          </v-col>
+        </v-row>
+        <div class="text-body-2 text-medium-emphasis mt-2">
+          {{ sPublished ? `Publicada el ${formatDate(sPublished)}` : 'Sin publicar' }} · {{ iInvites === 1 ? '1 invitación activa' : `${iInvites} invitaciones activas` }}.
+          Los cambios de nombre, texto o buzón llegan a la tienda al publicarla en Galería.
+        </div>
+        <div class="d-flex flex-wrap ga-2 mt-3">
+          <v-btn variant="text" size="small" :href="`${REPO_URL}/README.md`" target="_blank" rel="noopener">Cómo crear el buzón</v-btn>
+          <v-btn variant="text" size="small" :href="`${REPO_URL}/buzon.js`" target="_blank" rel="noopener">Código del buzón</v-btn>
+        </div>
+      </v-card-text>
+    </v-card>
 
     <v-card border flat class="mb-4">
       <v-card-item :prepend-icon="mdiLock" title="Acceso" subtitle="Token de GitHub cifrado con la contraseña de la app" />

@@ -77,6 +77,18 @@ export function useAlerts() {
     }
 
     if (oData) {
+      // Orders from the shop waiting for an answer
+      const aNew = oData.orders.filter((oOrder) => oOrder.status === 'Nuevo')
+      if (aNew.length) {
+        const aNames = [...new Set(aNew.map((oOrder) => customerName(oData.customers, oOrder.customerId)))]
+        aResult.push({
+          id: 'orders-new',
+          level: 'warning',
+          title: aNew.length === 1 ? 'Pedido nuevo en la tienda' : `${aNew.length} pedidos nuevos en la tienda`,
+          text: `${aNames.slice(0, 3).join(', ')}${aNames.length > 3 ? ` y ${aNames.length - 3} más` : ''}: ${formatEur(aNew.reduce((fSum, oOrder) => fSum + oOrder.total, 0))}. Pendiente de aceptar.`,
+          to: '/ventas?filtro=pedidos',
+        })
+      }
       // Sales left to collect and to deliver
       const aUnpaid = oData.sales.filter((oSale) => !oSale.paid && saleTotals(oSale).fCharged > 0)
       if (aUnpaid.length) {
