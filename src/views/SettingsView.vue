@@ -184,6 +184,8 @@ const changePassword = () => {
 /* Sale price rules (Calculadora, Ventas) */
 const bPricing = ref(false)
 const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
+
+const sBuild = `${__APP_BUILD__.sha}, compilada el ${new Date(__APP_BUILD__.date).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}`
 </script>
 
 <template>
@@ -372,6 +374,8 @@ const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
         </v-alert>
       </v-card-text>
     </v-card>
+
+    <p class="text-caption text-medium-emphasis mb-4">Versión de la app {{ sBuild }}.</p>
 
     <!-- Sticky save bar -->
     <v-slide-y-reverse-transition>

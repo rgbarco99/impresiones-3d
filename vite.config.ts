@@ -1,17 +1,32 @@
 /// <reference types="vitest/config" />
 import vue from '@vitejs/plugin-vue'
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import vuetify from 'vite-plugin-vuetify'
 
+/** Commit of this build: GitHub Actions gives it; locally it comes from git. */
+function buildSha(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7)
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+  } catch {
+    return 'local'
+  }
+}
+
 // Served from https://rgbarco99.github.io/impresiones-3d/
 export default defineConfig({
   base: '/impresiones-3d/',
+  define: {
+    __APP_BUILD__: JSON.stringify({ sha: buildSha(), date: new Date().toISOString() }),
+  },
   plugins: [
     vue(),
     vuetify({ autoImport: true }),
     VitePWA({
-      registerType: 'autoUpdate',
+      // A new version waits until it is accepted (UpdateBanner): an open editor is never reloaded under the user
+      registerType: 'prompt',
       includeAssets: ['icons/favicon.svg', 'icons/apple-touch-icon.png'],
       manifest: {
         name: 'Impresiones 3D',

@@ -7,6 +7,7 @@ import PhotoLightbox from './components/PhotoLightbox.vue'
 import QuickActionsHost from './components/QuickActionsHost.vue'
 import ThumbPreview from './components/ThumbPreview.vue'
 import SyncIndicator from './components/SyncIndicator.vue'
+import UpdateBanner from './components/UpdateBanner.vue'
 import { THEME_STORAGE_KEY } from './plugins/vuetify'
 import { SECTIONS } from './sections'
 import { useAuthStore } from './stores/auth'
@@ -100,6 +101,7 @@ watch(
       </v-main>
 
       <QuickActionsHost />
+      <UpdateBanner />
 
       <v-bottom-navigation v-if="!mdAndUp" grow>
         <v-btn v-for="oTab in aMobileTabs" :key="oTab.path" :to="oTab.path" :exact="oTab.path === '/'">
