@@ -36,6 +36,10 @@ export interface ThreeMfFile {
   sFileName: string
   sPrinterModel?: string
   sSlicerVersion?: string
+  // Model metadata written by MakerWorld / Bambu Studio in 3D/3dmodel.model
+  sTitle?: string
+  sDesigner?: string
+  sLicense?: string // as written in the file, e.g. "BY-NC-SA" or "Standard Digital File License"
   aPlates: ThreeMfPlate[]
 }
 
@@ -61,8 +65,13 @@ const PRINTER_MODELS: Record<string, string> = {
 export const OWN_PRINTER_MODEL = 'N6' // Bambu Lab X2D
 export const printerName = (sModelId: string): string => PRINTER_MODELS[sModelId] ?? sModelId
 
-const WANTED = /^Metadata\/(model_settings\.config|slice_info\.config|plate_\d+\.png)$/
+const WANTED = /^(Metadata\/(model_settings\.config|slice_info\.config|plate_\d+\.png)|3D\/3dmodel\.model)$/
 const GCODE = /^Metadata\/plate_(\d+)\.gcode$/
+
+const decodeXml = (sText: string) =>
+  sText.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (_sEntity, sName: string) =>
+    sName === 'amp' ? '&' : sName === 'lt' ? '<' : sName === 'gt' ? '>' : sName === 'quot' ? '"' : sName === 'apos' ? "'" : String.fromCharCode(Number(sName.slice(1))),
+  )
 
 /** Decompresses the entries the filter accepts; aSeen collects every entry name. */
 function unzipSome(aBytes: Uint8Array, fnWanted: (sName: string) => boolean, aSeen?: string[]): Promise<Record<string, Uint8Array>> {
@@ -106,6 +115,14 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
     return oPlate
   }
   const aGcodePlates = aNames.map((sName) => GCODE.exec(sName)?.[1]).filter((sIndex): sIndex is string => !!sIndex).map(Number)
+
+  // Model metadata: it sits at the top of the model file, before any mesh
+  const oModelMeta: Record<string, string> = {}
+  const aModelBytes = mFiles['3D/3dmodel.model']
+  if (aModelBytes) {
+    const sHead = new TextDecoder().decode(aModelBytes.subarray(0, 262_144))
+    for (const oMatch of sHead.matchAll(/<metadata\s+name="([^"]+)"[^>]*>([^<]*)<\/metadata>/g)) oModelMeta[oMatch[1]] = decodeXml(oMatch[2]).trim()
+  }
 
   // Plate names and the objects on each plate
   const oSettings = parseXml(mFiles['Metadata/model_settings.config'])
@@ -174,7 +191,16 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
     .filter((oPlate) => oPlate.oImage || oPlate.objects.length > 0 || oPlate.bGcode)
     .sort((oLeft, oRight) => oLeft.index - oRight.index)
   if (aPlates.length === 0) throw new Error('El .3mf no contiene placas con imagen. Guardarlo desde Bambu Studio las incluye.')
-  return { oSource: oFile, sFileName: oFile.name, sPrinterModel, sSlicerVersion, aPlates }
+  return {
+    oSource: oFile,
+    sFileName: oFile.name,
+    sPrinterModel,
+    sSlicerVersion,
+    ...(oModelMeta.Title ? { sTitle: oModelMeta.Title } : {}),
+    ...(oModelMeta.Designer ? { sDesigner: oModelMeta.Designer } : {}),
+    ...(oModelMeta.License ? { sLicense: oModelMeta.License } : {}),
+    aPlates,
+  }
 }
 
 /**

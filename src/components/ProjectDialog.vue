@@ -33,6 +33,7 @@ import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
 import { plateSplit, printerName, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { sourceKey } from '../domain/reimport'
+import { licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { useDataStore } from '../stores/data'
 
@@ -211,6 +212,11 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
   oDraft.value.sourceFile = oFile.sFileName
   if (oFile.sSlicerVersion) oDraft.value.slicerVersion = oFile.sSlicerVersion
   if (oFile.sPrinterModel) oDraft.value.slicedForPrinter = printerName(oFile.sPrinterModel)
+  if (oFile.sDesigner && !oDraft.value.designer) oDraft.value.designer = oFile.sDesigner
+  if (oFile.sLicense && !oDraft.value.license) {
+    oDraft.value.license = normalizeLicense(oFile.sLicense)
+    oDraft.value.commercialUse ??= licenseAllowsSelling(oDraft.value.license)
+  }
   // Keep what the .3mf says about each plate: time and grams per filament
   const mPlates = new Map((oDraft.value.plates ?? []).map((oPlate) => [oPlate.index, oPlate]))
   for (const oPlate of aPlates) mPlates.set(oPlate.index, toPlate(oPlate))

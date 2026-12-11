@@ -15,6 +15,7 @@ import { formatNumber } from '../lib/format'
 import { savePhoto } from '../lib/photos'
 import { analyzePlates, OWN_PRINTER_MODEL, printerName, readThreeMf, toPlate, type ThreeMfFile } from '../lib/threemf'
 import { useDataStore } from '../stores/data'
+import { normalizeLicense } from '../domain/gallery'
 
 const bOpen = defineModel<boolean>({ required: true })
 const oProps = defineProps<{ oProject: Project | null; oInitialFile?: File | null }>()
@@ -209,6 +210,8 @@ async function apply() {
         sourceFile: oSource.sFileName,
         ...(oSource.sSlicerVersion ? { slicerVersion: oSource.sSlicerVersion } : {}),
         ...(oSource.sPrinterModel ? { slicedForPrinter: printerName(oSource.sPrinterModel) } : {}),
+        ...(!oProject.designer && oSource.sDesigner ? { designer: oSource.sDesigner } : {}),
+        ...(!oProject.license && oSource.sLicense ? { license: normalizeLicense(oSource.sLicense) } : {}),
       }),
     )
     emit('done')

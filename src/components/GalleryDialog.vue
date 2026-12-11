@@ -7,9 +7,10 @@ import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
-import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, galleryStatus, LICENSES, licenseAllowsSelling, publicEntry, publicHash, slugify } from '../domain/gallery'
+import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, galleryStatus, knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense, publicEntry, publicHash, slugify } from '../domain/gallery'
 import { cloneRecord, createRecord, touch } from '../domain/records'
-import type { GalleryEntry } from '../domain/types'
+import type { GalleryEntry, Print, Project } from '../domain/types'
+import { readThreeMf } from '../lib/threemf'
 import { formatShortDate } from '../lib/format'
 import { savePhoto, usePhotoSrc } from '../lib/photos'
 import { useDataStore } from '../stores/data'
@@ -65,8 +66,10 @@ function fillFromSource(sId: string) {
   if (!oDraftValue.title.trim()) oDraftValue.title = oProject?.name ?? oPrint!.title
   const sUrl = oProject?.modelUrl ?? oPrint?.modelUrl
   if (!oDraftValue.creditUrl && sUrl) oDraftValue.creditUrl = sUrl.split('#')[0]
-  if (oProject?.designer && !oDraftValue.designer) oDraftValue.designer = oProject.designer
-  if (oProject?.license && !oDraftValue.license) oDraftValue.license = oProject.license
+  // Author and licence: from the print or piece, or from anything else with the same model link
+  const oCredits = knownCredits(oProject ?? oPrint!, oData)
+  if (oCredits.designer && !oDraftValue.designer) oDraftValue.designer = oCredits.designer
+  if (oCredits.license && !oDraftValue.license) oDraftValue.license = oCredits.license
   if (oDraftValue.commercialUse === undefined && oProject?.commercialUse !== undefined) oDraftValue.commercialUse = oProject.commercialUse
   if (oDraftValue.photos.length === 0 && sSourcePhoto.value) oDraftValue.photos.push(sSourcePhoto.value)
 }
@@ -129,6 +132,28 @@ watch(
   },
 )
 
+/* Author and licence from the model's .3mf (MakerWorld writes them in it) */
+const oCreditsInput = ref<HTMLInputElement | null>(null)
+const bReadingCredits = ref(false)
+const sCreditsNote = ref('')
+async function onCreditsFile(oEvent: Event) {
+  const oFile = (oEvent.target as HTMLInputElement).files?.[0]
+  ;(oEvent.target as HTMLInputElement).value = ''
+  if (!oFile) return
+  bReadingCredits.value = true
+  sCreditsNote.value = ''
+  try {
+    const oRead = await readThreeMf(oFile)
+    if (oRead.sDesigner) oDraft.value.designer = oRead.sDesigner
+    if (oRead.sLicense) oDraft.value.license = normalizeLicense(oRead.sLicense)
+    sCreditsNote.value = oRead.sDesigner || oRead.sLicense ? '' : 'El fichero no trae autor ni licencia.'
+  } catch (oError) {
+    sCreditsNote.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bReadingCredits.value = false
+  }
+}
+
 /* ── Public preview ─────────────────────────────────────────────────── */
 const sSlug = computed(() => oDraft.value.slug ?? slugify(oDraft.value.title || 'ficha'))
 const oPublic = computed(() => {
@@ -157,8 +182,25 @@ async function save() {
   if (oClean.published && oClean.photos.length === 0) return void (sError.value = 'Una ficha publicada necesita al menos una foto.')
   const oRecord = oClean.id ? touch(oClean as GalleryEntry) : createRecord<GalleryEntry>(oClean)
   await oDataStore.upsert('gallery', oRecord)
+  await rememberCredits(oClean)
   bOpen.value = false
 }
+/** The linked print or piece keeps author and licence it did not have, for the next card or sale. */
+async function rememberCredits(oEntry: Draft) {
+  const oData = oDataStore.oData
+  if (!oData || (!oEntry.designer && !oEntry.license)) return
+  const oProject = oEntry.projectId ? oData.projects.find((oCandidate) => oCandidate.id === oEntry.projectId) : undefined
+  const oPrint = !oProject && oEntry.printId ? oData.prints.find((oCandidate) => oCandidate.id === oEntry.printId) : undefined
+  const oTarget = oProject ?? oPrint
+  if (!oTarget) return
+  const oPatch: { designer?: string; license?: string } = {}
+  if (oEntry.designer && !oTarget.designer) oPatch.designer = oEntry.designer
+  if (oEntry.license && !oTarget.license) oPatch.license = oEntry.license
+  if (!oPatch.designer && !oPatch.license) return
+  if (oProject) await oDataStore.upsert('projects', touch<Project>({ ...oProject, ...oPatch }))
+  else await oDataStore.upsert('prints', touch<Print>({ ...oPrint!, ...oPatch }))
+}
+
 async function remove() {
   if (!oDraft.value.id) return
   await oDataStore.remove('gallery', oDraft.value.id)
@@ -240,7 +282,11 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
             </section>
 
             <section class="form-section">
-              <div class="form-section__title"><v-icon :icon="mdiLinkVariant" size="20" color="primary" />Créditos y licencia</div>
+              <div class="form-section__title flex-wrap">
+                <v-icon :icon="mdiLinkVariant" size="20" color="primary" />Créditos y licencia
+                <v-btn size="small" variant="text" class="ms-auto" :loading="bReadingCredits" @click="oCreditsInput?.click()">Leer del .3mf</v-btn>
+              </div>
+              <input ref="oCreditsInput" type="file" accept=".3mf" hidden @change="onCreditsFile" />
               <v-row dense>
                 <v-col cols="12" sm="5"><v-text-field v-model="oDraft.designer" label="Diseño de" /></v-col>
                 <v-col cols="12" sm="7">
@@ -254,7 +300,10 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
                 <v-col cols="12" sm="5" class="d-flex align-center">
                   <v-switch v-model="oDraft.commercialUse" color="primary" label="Se puede vender" hide-details density="compact" />
                 </v-col>
-                <v-col cols="12" class="text-caption text-medium-emphasis pt-0">«Se puede vender» no se publica: sirve para las ventas. Se marca solo según la licencia elegida.</v-col>
+                <v-col cols="12" class="text-caption text-medium-emphasis pt-0">
+                  <span v-if="sCreditsNote" class="text-warning">{{ sCreditsNote }} </span>
+                  Autor y licencia salen de la impresión o de otra con el mismo enlace; si faltan, «Leer del .3mf» los toma del fichero del modelo y quedan guardados también en la impresión. «Se puede vender» no se publica y se marca solo según la licencia.
+                </v-col>
               </v-row>
             </section>
 

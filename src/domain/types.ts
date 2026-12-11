@@ -91,6 +91,8 @@ export interface Print extends BaseRecord {
   usageEstimated?: boolean // split not measured (e.g. migrated from Notion, equal parts)
   failureCause?: FailureCause
   modelUrl?: string
+  designer?: string // author of the model (from its .3mf or typed)
+  license?: string
   colors?: string[]
   notes?: string
   projectId?: string // part of a print in several parts

@@ -13,6 +13,7 @@ import { finishPrint, oQuick, runQuick } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
 import { usageFromSlice } from '../domain/colors'
 import { finishPatch, repeatedUnits } from '../domain/finish'
+import { normalizeLicense } from '../domain/gallery'
 import type { Print } from '../domain/types'
 import { savePhoto } from '../lib/photos'
 import { plateSplit, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
@@ -78,6 +79,8 @@ async function onPlate(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
     ...(plateSplit(oPlate) ?? {}),
     ...(sPhoto ? { photo: sPhoto } : {}),
     ...(oPlate.objects.length ? { notes: `Objetos: ${oPlate.objects.join(', ')}` } : {}),
+    ...(oFile.sDesigner ? { designer: oFile.sDesigner } : {}),
+    ...(oFile.sLicense ? { license: normalizeLicense(oFile.sLicense) } : {}),
   }
   bPrint.value = true
 }

@@ -148,6 +148,20 @@ export const LICENSES: { sName: string; bCommercial: boolean }[] = [
   { sName: 'Standard Digital File License (MakerWorld)', bCommercial: false },
   { sName: 'Diseño propio', bCommercial: true },
 ]
+/**
+ * Licence as written in a .3mf (MakerWorld writes "BY-NC-SA",
+ * "Standard Digital File License"…) → the name used in the app.
+ */
+export function normalizeLicense(sRaw: string | undefined): string | undefined {
+  const sText = sRaw?.trim()
+  if (!sText) return undefined
+  if (/standard digital file/i.test(sText)) return 'Standard Digital File License (MakerWorld)'
+  if (/^(cc\s*0|cc0|public domain|dominio p[uú]blico)/i.test(sText)) return 'CC0 (dominio público)'
+  const oMatch = /^(?:cc[\s-]*)?(by(?:-nc)?(?:-sa|-nd)?)(?:\s*(\d\.\d))?$/i.exec(sText)
+  if (oMatch) return `CC ${oMatch[1].toUpperCase()} ${oMatch[2] ?? '4.0'}`
+  return sText
+}
+
 export const licenseAllowsSelling = (sLicense: string | undefined): boolean | undefined =>
   LICENSES.find((oLicense) => oLicense.sName === sLicense)?.bCommercial ?? (sLicense && /\bNC\b/.test(sLicense) ? false : undefined)
 
@@ -185,4 +199,39 @@ ${sImageUrl ? `<meta property="og:image" content="${escapeHtml(sImageUrl)}">\n<m
 </body>
 </html>
 `
+}
+
+/** Same model regardless of language prefix, query or #profile: makerworld.com/es/models/123-x#p → makerworld.com/models/123-x */
+export function modelKey(sUrl: string | undefined): string {
+  if (!sUrl) return ''
+  return sUrl
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?/, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/(es|en|de|fr|it|pt|ja|ko|zh)(-[a-z]+)?\//, '/')
+    .replace(/\/+$/, '')
+}
+
+/**
+ * Author and licence known for a model: the record itself first, then any
+ * print, piece or gallery card with the same model link.
+ */
+export function knownCredits(
+  oOwn: { designer?: string; license?: string; modelUrl?: string },
+  oData: Pick<DataSet, 'prints' | 'projects' | 'gallery'>,
+): { designer?: string; license?: string } {
+  let sDesigner = oOwn.designer?.trim() || undefined
+  let sLicense = oOwn.license?.trim() || undefined
+  const sKey = modelKey(oOwn.modelUrl)
+  if (sKey && (!sDesigner || !sLicense)) {
+    const aOthers = [
+      ...oData.projects.map((oProject) => ({ designer: oProject.designer, license: oProject.license, sUrl: oProject.modelUrl })),
+      ...oData.prints.map((oPrint) => ({ designer: oPrint.designer, license: oPrint.license, sUrl: oPrint.modelUrl })),
+      ...oData.gallery.map((oEntry) => ({ designer: oEntry.designer, license: oEntry.license, sUrl: oEntry.creditUrl })),
+    ].filter((oOther) => modelKey(oOther.sUrl) === sKey)
+    sDesigner ??= aOthers.find((oOther) => oOther.designer?.trim())?.designer?.trim()
+    sLicense ??= aOthers.find((oOther) => oOther.license?.trim())?.license?.trim()
+  }
+  return { ...(sDesigner ? { designer: sDesigner } : {}), ...(sLicense ? { license: sLicense } : {}) }
 }

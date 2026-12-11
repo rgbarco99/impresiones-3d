@@ -24,7 +24,8 @@ import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, res
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus } from '../domain/types'
-import { plateSplit, type ThreeMfPlate } from '../lib/threemf'
+import { plateSplit, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { LICENSES, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -177,7 +178,7 @@ function sanitize(oPrint: PrintDraft): PrintDraft {
     delete oClean.completedPct
     delete oClean.failureCause
   }
-  for (const sKey of ['icon', 'photo', 'modelUrl', 'notes', 'failureCause', 'projectId'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  for (const sKey of ['icon', 'photo', 'modelUrl', 'designer', 'license', 'notes', 'failureCause', 'projectId'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
   if (!(Number(oClean.plateIndex) > 0)) delete oClean.plateIndex
   if (!oClean.usageEstimated) delete oClean.usageEstimated
   // Re-opened prints lose their frozen rates; they are frozen again when closed
@@ -219,7 +220,12 @@ const aProjectItems = computed(() =>
 const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => oCandidate.id === oDraft.value.projectId))
 
 /** A plate picked from a .3mf: its image is already set; fill what is still empty. */
-const onPlate = (oPlate: ThreeMfPlate) => {
+const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
+
+const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
+  // Author and licence of the model, when the file has them
+  if (oFile?.sDesigner && !oDraft.value.designer) oDraft.value.designer = oFile.sDesigner
+  if (oFile?.sLicense && !oDraft.value.license) oDraft.value.license = normalizeLicense(oFile.sLicense)
   oDraft.value.plateIndex = oPlate.index
   if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || `Placa ${oPlate.index}`
   if (!Number(oDraft.value.minutes) && oPlate.iPredictedMinutes) oDraft.value.minutes = oPlate.iPredictedMinutes
@@ -366,6 +372,12 @@ const onPlate = (oPlate: ThreeMfPlate) => {
                       <v-btn :icon="mdiOpenInNew" size="small" variant="text" aria-label="Abrir enlace" @mousedown.stop @click.stop="openModel" />
                     </template>
                   </v-text-field>
+                </v-col>
+                <v-col cols="12" sm="6" md="5">
+                  <v-text-field v-model="oDraft.designer" label="Diseño de" />
+                </v-col>
+                <v-col cols="12" sm="6" md="7">
+                  <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
                 </v-col>
                 <v-col cols="12" md="5">
                   <ColorTagsField v-model="aColors" :a-filaments="oDataStore.oData?.filaments ?? []" :a-used-names="aColorItems" :a-spool-colors="aSpoolColors" />

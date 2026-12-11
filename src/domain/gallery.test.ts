@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { galleryStatus, licenseAllowsSelling, publicEntry, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
+import { galleryStatus, knownCredits, licenseAllowsSelling, modelKey, normalizeLicense, publicEntry, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
 import type { Filament, GalleryEntry, Print, Project } from './types'
 
 const oBlack: Filament = {
@@ -65,5 +65,27 @@ describe('licences and share page', () => {
     expect(sHtml).toContain('Gato &lt;&quot;raro&quot;&gt;')
     expect(sHtml).toContain('og:image" content="https://x.github.io/app/galeria/fotos/a.og.jpg"')
     expect(sHtml).toContain('location.replace("../../#/g/gato")')
+  })
+})
+
+describe('credits from the model', () => {
+  it('normalises the licence written in a .3mf', () => {
+    expect(normalizeLicense('Standard Digital File License')).toBe('Standard Digital File License (MakerWorld)')
+    expect(normalizeLicense('BY-NC-SA')).toBe('CC BY-NC-SA 4.0')
+    expect(normalizeLicense('CC BY 3.0')).toBe('CC BY 3.0')
+    expect(normalizeLicense('cc0')).toBe('CC0 (dominio público)')
+    expect(normalizeLicense('Licencia rara')).toBe('Licencia rara')
+  })
+  it('recognises the same model link', () => {
+    expect(modelKey('https://makerworld.com/es/models/3339362-cat#profileId-1')).toBe(modelKey('https://www.makerworld.com/models/3339362-cat?from=x'))
+  })
+  it('finds author and licence in other records with the same link', () => {
+    const oData = {
+      prints: [{ ...aPrints[0], id: 'other', modelUrl: 'https://makerworld.com/en/models/1-x', designer: 'Studio Wymr' }],
+      projects: [{ ...oProject, modelUrl: 'https://makerworld.com/models/1-x#p', license: 'CC BY 4.0' }],
+      gallery: [],
+    }
+    expect(knownCredits({ modelUrl: 'https://makerworld.com/es/models/1-x' }, oData)).toEqual({ designer: 'Studio Wymr', license: 'CC BY 4.0' })
+    expect(knownCredits({ modelUrl: 'https://makerworld.com/es/models/2-y', designer: 'Propio' }, oData)).toEqual({ designer: 'Propio' })
   })
 })
