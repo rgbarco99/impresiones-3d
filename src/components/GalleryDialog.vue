@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of a gallery card: what it shows (title, description, photos), whose
    design it is and under which licence, and whether it is published. On the
    right, the card as the public will see it: costs never appear there. */
@@ -17,6 +18,7 @@ import { useDataStore } from '../stores/data'
 import GalleryPhoto from './GalleryPhoto.vue'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oEntry: GalleryEntry | null; oDefaults?: Partial<GalleryEntry> }>()
 
 const oDataStore = useDataStore()
@@ -224,7 +226,7 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="1240" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="1240" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <div class="editor__head">
         <PrintThumb :o-print="{ photo: oDraft.photos[0], usage: [], title: oDraft.title }" :i-size="56" />

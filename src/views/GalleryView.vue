@@ -9,14 +9,15 @@ import GalleryDialog from '../components/GalleryDialog.vue'
 import GalleryPhoto from '../components/GalleryPhoto.vue'
 import { useLookups } from '../composables/useLookups'
 import { PUBLIC_SITE_URL } from '../config'
-import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, galleryStatus, publicEntry, publicHash, slugify, type GalleryStatus } from '../domain/gallery'
-import { touch } from '../domain/records'
+import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, publicEntry, slugify, type GalleryStatus } from '../domain/gallery'
 import type { GalleryEntry } from '../domain/types'
-import { publishGallery } from '../lib/galleryPublish'
+import { usePublish } from '../composables/usePublish'
+import SharePricesMenu from '../components/SharePricesMenu.vue'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
 const { mFilaments } = useLookups()
+// Status of every card comes from the shared publish state (declared below)
 const oRoute = useRoute()
 const oRouter = useRouter()
 const { xs } = useDisplay()
@@ -31,7 +32,7 @@ const aCards = computed(() => {
   return oData.gallery
     .map((oEntry) => {
       const oPublic = publicEntry(oEntry, oData, mFilaments.value, oEntry.slug ?? slugify(oEntry.title))
-      const sStatus: GalleryStatus = galleryStatus(oEntry, publicHash(oPublic))
+      const sStatus: GalleryStatus = mEntryStatus.value.get(oEntry.id) ?? 'draft'
       const sSource = oEntry.projectId
         ? oData.projects.find((oProject) => oProject.id === oEntry.projectId)?.name
         : oData.prints.find((oPrint) => oPrint.id === oEntry.printId)?.title
@@ -48,7 +49,7 @@ const aVisible = computed(() => {
     return true
   })
 })
-const iPending = computed(() => aCards.value.filter(({ sStatus }) => sStatus === 'changed' || sStatus === 'withdrawing').length)
+const { bPublishing, mEntryStatus, iPending, iPendingCards, iPendingQuotes, publish: runPublish } = usePublish()
 const iOnline = computed(() => aCards.value.filter(({ oEntry }) => !!oEntry.publishedHash).length)
 
 /* ── Editor (also opened from Impresiones with ?ficha=<id> or ?nueva=<print or piece id>) ── */
@@ -76,27 +77,17 @@ watch(
   { immediate: true },
 )
 
-/* ── Publishing ─────────────────────────────────────────────────────── */
-const bPublishing = ref(false)
+/* ── Publishing (gallery and price lists together) ───────────────── */
 const sMessage = ref('')
 const bMessage = computed({ get: () => !!sMessage.value, set: (bValue: boolean) => void (bValue || (sMessage.value = '')) })
 const sPublishError = ref('')
 
 async function publish() {
-  const oData = oDataStore.oData
-  if (!oData) return
-  bPublishing.value = true
   sPublishError.value = ''
   try {
-    // Pending edits first, so what goes online matches what is saved
-    await oDataStore.flush()
-    const oResult = await publishGallery(oDataStore.oData ?? oData, mFilaments.value)
-    for (const oEntry of oResult.aEntries) await oDataStore.upsert('gallery', touch(oEntry))
-    sMessage.value = `Galería publicada: ${oResult.iCards === 1 ? '1 ficha' : `${oResult.iCards} fichas`}. Visible en la web en uno o dos minutos, cuando termine el despliegue.`
+    sMessage.value = await runPublish()
   } catch (oError) {
     sPublishError.value = oError instanceof Error ? oError.message : String(oError)
-  } finally {
-    bPublishing.value = false
   }
 }
 
@@ -130,6 +121,7 @@ async function share(oEntry: GalleryEntry) {
       <v-spacer />
       <div class="d-flex flex-wrap ga-2">
         <v-btn variant="text" :prepend-icon="mdiOpenInNew" :href="sGalleryUrl" target="_blank" rel="noopener">{{ xs ? 'Ver' : 'Ver la galería' }}</v-btn>
+        <SharePricesMenu @copied="sMessage = $event" />
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiCloudUploadOutline" :loading="bPublishing" :disabled="iPending === 0" @click="publish">
           Publicar<template v-if="iPending">&nbsp;({{ iPending }})</template>
         </v-btn>
@@ -139,7 +131,7 @@ async function share(oEntry: GalleryEntry) {
 
     <v-alert v-if="sPublishError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="sPublishError = ''">{{ sPublishError }}</v-alert>
     <div class="text-body-2 text-medium-emphasis mb-4">
-      {{ iOnline === 1 ? '1 ficha en la web' : `${iOnline} fichas en la web` }}<template v-if="iPending">; {{ iPending === 1 ? '1 ficha tiene cambios por publicar' : `${iPending} fichas tienen cambios por publicar` }}</template>.
+      {{ iOnline === 1 ? '1 ficha en la web' : `${iOnline} fichas en la web` }}<template v-if="iPendingCards">; {{ iPendingCards === 1 ? '1 ficha tiene cambios por publicar' : `${iPendingCards} fichas tienen cambios por publicar` }}</template><template v-if="iPendingQuotes">; {{ iPendingQuotes === 1 ? '1 presupuesto por publicar' : `${iPendingQuotes} presupuestos por publicar` }}</template>.
       La galería pública muestra fotos, descripción, créditos, licencia, materiales, colores y, si se elige, el tiempo de impresión; nunca costes.
     </div>
 

@@ -1,87 +1,103 @@
 <script setup lang="ts">
-/* A quote: price offered for a cost frozen when it was made. Changing the
-   circle proposes its price again with the rules in force; the profit follows
-   the price typed. */
-import { mdiClose, mdiDelete } from '@mdi/js'
+/* A saved quote: its cost is frozen; each tier takes the price of its rule
+   unless one is typed. Published quotes appear in the tier price lists. */
+import { mdiCashRegister, mdiClose, mdiDelete } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
-import { pricingOf, quoteCircle, type CircleKey } from '../domain/pricing'
+import { useOpenGuard } from '../composables/useOpenGuard'
+import { usePublish } from '../composables/usePublish'
+import { GALLERY_STATUS_COLOR, QUOTE_STATUS_TEXT } from '../domain/gallery'
+import { tierLabel, tierPrices, type CircleKey } from '../domain/pricing'
 import { cloneRecord, touch } from '../domain/records'
-import type { Quote, QuoteStatus } from '../domain/types'
+import type { Quote } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oQuote: Quote | null }>()
+const emit = defineEmits<{ sell: [oQuote: Quote] }>()
 const oDataStore = useDataStore()
-const { xs } = useDisplay()
+const { smAndDown } = useDisplay()
+const { mQuoteStatus, oRules } = usePublish()
 
 const oDraft = ref<Quote | null>(null)
 const bConfirm = ref(false)
-const bExisting = computed(() => !!oDataStore.oData?.quotes.some((oQuote) => oQuote.id === oDraft.value?.id))
+const mTyped = ref<Partial<Record<CircleKey, string>>>({})
 watch(
   bOpen,
   (bIsOpen) => {
     if (!bIsOpen || !oProps.oQuote) return
     oDraft.value = cloneRecord(oProps.oQuote)
+    mTyped.value = Object.fromEntries(Object.entries(oProps.oQuote.prices ?? {}).map(([sKey, fValue]) => [sKey, String(fValue).replace('.', ',')]))
     bConfirm.value = false
   },
   { immediate: true },
 )
 
-const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
-const aCircles = computed(() => oRules.value.circles.map((oCircle) => ({ value: oCircle.key, title: oCircle.name })))
-const oCircleQuote = computed(() => {
-  const oQuote = oDraft.value
-  const oCircle = oRules.value.circles.find((oCandidate) => oCandidate.key === oQuote?.circle)
-  if (!oQuote || !oCircle) return null
-  return quoteCircle(oCircle, { oBasis: oQuote.basis, iUnits: oQuote.units, fFinishingHours: oQuote.finishingHours, fFailureRate: oQuote.failureRate }, oRules.value)
-})
-const changeCircle = (sKey: CircleKey) => {
-  if (!oDraft.value) return
-  oDraft.value.circle = sKey
-  if (oCircleQuote.value) {
-    oDraft.value.suggestedPrice = oCircleQuote.value.fPrice
-    oDraft.value.price = oCircleQuote.value.fPrice
-  }
+/* Prices typed by hand (empty = the rule of the tier) */
+const parsePrice = (sValue: string | undefined) => {
+  if (sValue === undefined || sValue.trim() === '') return undefined
+  const fValue = Number(sValue.replace(',', '.'))
+  return Number.isFinite(fValue) && fValue >= 0 ? Math.round(fValue * 100) / 100 : undefined
 }
-/* Profit of the price typed: commission of the circle and the same real cost */
-const oResult = computed(() => {
-  const oQuote = oDraft.value
-  const oCircle = oCircleQuote.value
-  if (!oQuote || !oCircle) return null
-  const fPrice = Math.max(0, Number(oQuote.price) || 0)
-  const fCommission = (fPrice * oCircle.oCircle.commissionPct) / 100
-  const fProfit = fPrice - fCommission - oCircle.fRealCost
-  return { fPrice, fTotal: fPrice * oQuote.units, fProfit, fProfitTotal: fProfit * oQuote.units, fMarginPct: fPrice > 0 ? fProfit / fPrice : 0 }
+const oPrices = computed(() => {
+  const oResult: Partial<Record<CircleKey, number>> = {}
+  for (const [sKey, sValue] of Object.entries(mTyped.value)) {
+    const fValue = parsePrice(sValue)
+    if (fValue !== undefined) oResult[sKey as CircleKey] = fValue
+  }
+  return oResult
 })
+const aTiers = computed(() =>
+  oDraft.value
+    ? tierPrices(
+        { ...oDraft.value, units: Math.max(1, Number(oDraft.value.units) || 1), finishingHours: Math.max(0, Number(oDraft.value.finishingHours) || 0), prices: oPrices.value },
+        oRules.value,
+      )
+    : [],
+)
 const fMachine = computed(() => (oDraft.value ? oDraft.value.basis.fFilament + oDraft.value.basis.fElectricity + oDraft.value.basis.fAmortization : 0))
 const sSource = computed(() => {
   const oQuote = oDraft.value
   if (!oQuote) return ''
   if (oQuote.source === 'file') return `${oQuote.sourceFile ?? 'Fichero'}${oQuote.plates?.length ? `, ${oQuote.plates.length === 1 ? '1 placa' : `${oQuote.plates.length} placas`}` : ''}`
-  if (oQuote.source === 'manual') return 'Valores a mano'
-  if (oQuote.source === 'project') return 'Pieza por partes (coste real con sus fallos)'
-  return 'Impresión (coste real)'
+  if (oQuote.source === 'manual') return 'valores a mano'
+  if (oQuote.source === 'project') return 'pieza por partes, coste real con sus fallos'
+  return 'impresión, coste real'
 })
-const STATUSES: QuoteStatus[] = ['Pendiente', 'Aceptado', 'Rechazado']
+const sStatus = computed(() => (oDraft.value ? (mQuoteStatus.value.get(oDraft.value.id) ?? (oDraft.value.published ? 'changed' : 'draft')) : 'draft'))
+const bExisting = computed(() => !!oDataStore.oData?.quotes.some((oQuote) => oQuote.id === oDraft.value?.id))
+const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
 
-async function save() {
+function clean(): Quote | null {
   const oQuote = oDraft.value
-  if (!oQuote) return
+  if (!oQuote) return null
   const oClean: Quote = {
     ...oQuote,
     title: oQuote.title.trim() || 'Presupuesto',
     units: Math.max(1, Math.round(Number(oQuote.units) || 1)),
-    price: Math.max(0, Math.round((Number(oQuote.price) || 0) * 100) / 100),
+    finishingHours: Math.max(0, Number(oQuote.finishingHours) || 0),
   }
-  for (const sKey of ['customer', 'notes'] as const) {
-    const sValue = oClean[sKey]?.trim()
-    if (sValue) oClean[sKey] = sValue
-    else delete oClean[sKey]
-  }
+  if (Object.keys(oPrices.value).length) oClean.prices = oPrices.value
+  else delete oClean.prices
+  const sNotes = oClean.notes?.trim()
+  if (sNotes) oClean.notes = sNotes
+  else delete oClean.notes
+  return oClean
+}
+async function save() {
+  const oClean = clean()
+  if (!oClean) return
   await oDataStore.upsert('quotes', bExisting.value ? touch(oClean) : oClean)
   bOpen.value = false
+}
+async function sell() {
+  const oClean = clean()
+  if (!oClean) return
+  await oDataStore.upsert('quotes', bExisting.value ? touch(oClean) : oClean)
+  bOpen.value = false
+  emit('sell', oClean)
 }
 async function remove() {
   if (!oDraft.value) return
@@ -91,50 +107,69 @@ async function remove() {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="640" :fullscreen="xs" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="860" :fullscreen="smAndDown" scrollable>
     <v-card v-if="oDraft">
-      <v-card-item :title="bExisting ? 'Presupuesto' : 'Guardar presupuesto'" :subtitle="`${formatDate(oDraft.date)} · ${sSource}`">
-        <template #append><v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bOpen = false" /></template>
-      </v-card-item>
+      <div class="head">
+        <div class="flex-grow-1 min-w-0">
+          <div class="text-caption text-medium-emphasis">Presupuesto del {{ formatDate(oDraft.date) }} · {{ sSource }}</div>
+          <input v-model="oDraft.title" class="head__title" aria-label="Título del presupuesto" placeholder="Título" />
+        </div>
+        <v-chip variant="tonal" :color="GALLERY_STATUS_COLOR[sStatus]" class="flex-none">{{ QUOTE_STATUS_TEXT[sStatus] }}</v-chip>
+        <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bOpen = false" />
+      </div>
       <v-divider />
       <v-card-text>
         <v-row dense>
-          <v-col cols="12"><v-text-field v-model="oDraft.title" label="Título" /></v-col>
-          <v-col cols="12" sm="7"><v-text-field v-model="oDraft.customer" label="Para" hint="Nombre de quien lo pide" persistent-hint /></v-col>
-          <v-col cols="12" sm="5"><v-select :model-value="oDraft.circle" :items="aCircles" label="Círculo" @update:model-value="changeCircle" /></v-col>
-          <v-col cols="4"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades" /></v-col>
-          <v-col cols="8">
-            <v-text-field v-model.number="oDraft.price" type="number" min="0" step="0.5" label="Precio por unidad" suffix="€" :hint="`Sugerido para el círculo: ${formatEur(oDraft.suggestedPrice)}`" persistent-hint />
+          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades" /></v-col>
+          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.finishingHours" type="number" min="0" step="0.25" label="Acabado" suffix="h/ud" /></v-col>
+          <v-col cols="12" sm="6" class="d-flex align-center text-body-2 text-medium-emphasis">
+            Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar.
           </v-col>
-          <v-col cols="12" sm="5"><v-select v-model="oDraft.status" :items="STATUSES" label="Estado" /></v-col>
-          <v-col cols="12"><v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow /></v-col>
         </v-row>
 
-        <div v-if="oResult" class="summary text-tabular">
-          <div>
-            <div class="summary__label">Total</div>
-            <div class="summary__value">{{ formatEur(oResult.fTotal) }}</div>
+        <div class="text-subtitle-2 mt-2 mb-1">Precio por tier</div>
+        <div class="text-caption text-medium-emphasis mb-2">En blanco, el precio sigue la regla de su tier; escrito, queda fijo.</div>
+        <div class="tiers">
+          <div v-if="!smAndDown" class="tier tier--head text-caption text-medium-emphasis">
+            <span>Tier</span>
+            <span>Precio por unidad</span>
+            <span class="text-right">Total</span>
+            <span class="text-right">Beneficio/ud</span>
+            <span class="text-right">Margen</span>
           </div>
-          <div>
-            <div class="summary__label">Beneficio</div>
-            <div class="summary__value" :class="{ 'text-error': oResult.fProfitTotal < -0.004 }">{{ formatEur(oResult.fProfitTotal) }}</div>
-            <div class="text-caption text-medium-emphasis">{{ formatEur(oResult.fProfit) }} por unidad, {{ formatNumber(Math.round(oResult.fMarginPct * 100)) }} %</div>
+          <div v-for="oTier in aTiers" :key="oTier.oCircle.key" class="tier" :class="{ 'tier--fixed': oTier.bFixed }">
+            <span class="font-weight-medium">{{ tierLabel(oTier.oCircle) }}</span>
+            <v-text-field
+              v-model="mTyped[oTier.oCircle.key]"
+              :placeholder="formatNumber(oTier.fSuggested)"
+              persistent-placeholder
+              suffix="€"
+              density="compact"
+              hide-details
+              inputmode="decimal"
+              :aria-label="`Precio ${oTier.oCircle.publicName}`"
+            />
+            <span class="text-right text-tabular">{{ formatEur(oTier.oQuote.fTotal) }}</span>
+            <span class="text-right text-tabular" :class="{ 'text-error': oTier.oQuote.fProfit < -0.004 }">{{ sSigned(oTier.oQuote.fProfit) }}</span>
+            <span class="text-right text-tabular text-medium-emphasis">{{ oTier.oQuote.fPrice > 0 ? `${formatNumber(Math.round(oTier.oQuote.fMarginPct * 100))} %` : '—' }}</span>
           </div>
-          <div>
-            <div class="summary__label">Coste por unidad</div>
-            <div class="summary__value">{{ formatEur(fMachine) }}</div>
-            <div class="text-caption text-medium-emphasis">congelado el {{ formatDate(oDraft.date) }}</div>
-          </div>
+        </div>
+
+        <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow class="mt-4" />
+        <v-switch v-model="oDraft.published" color="primary" label="Publicar en las listas de precios" hide-details density="compact" />
+        <div class="text-caption text-medium-emphasis">
+          Sale en la lista de cada tier con su precio, la foto de su ficha de galería si la tiene y sin costes. Se sube con «Publicar».
         </div>
       </v-card-text>
       <v-divider />
-      <v-card-actions class="ga-2">
+      <v-card-actions class="ga-2 flex-wrap">
         <template v-if="bExisting">
           <v-btn v-if="!bConfirm" :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirm = true">Eliminar</v-btn>
           <v-btn v-else color="error" variant="flat" @click="remove">Confirmar eliminación</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
+        <v-btn variant="tonal" color="primary" :prepend-icon="mdiCashRegister" @click="sell">Vender</v-btn>
         <v-btn color="primary" variant="flat" @click="save">Guardar</v-btn>
       </v-card-actions>
     </v-card>
@@ -142,26 +177,54 @@ async function remove() {
 </template>
 
 <style scoped>
-.summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.head {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  margin-top: 16px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: rgba(var(--v-theme-on-surface), 0.04);
+  padding: 14px 12px 12px 20px;
 }
-.summary__label {
-  font-size: 0.8125rem;
-  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
-}
-.summary__value {
+.head__title {
+  width: 100%;
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 650;
+  color: inherit;
+  background: transparent;
+  border: none;
+  outline: none;
+  border-bottom: 1px dashed transparent;
 }
-@media (max-width: 599px) {
-  .summary {
-    grid-template-columns: 1fr 1fr;
+.head__title:focus {
+  border-bottom-color: rgba(var(--v-theme-primary), 0.6);
+}
+.min-w-0 {
+  min-width: 0;
+}
+.flex-none {
+  flex: none;
+}
+.tiers {
+  display: grid;
+  gap: 4px;
+}
+.tier {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) 130px 90px 100px 64px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.tier--fixed {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+@media (max-width: 959px) {
+  .tier {
+    grid-template-columns: minmax(0, 1fr) 120px;
+    row-gap: 2px;
+  }
+  .tier > :nth-child(n + 3) {
+    text-align: left !important;
+    font-size: 0.8125rem;
   }
 }
 </style>

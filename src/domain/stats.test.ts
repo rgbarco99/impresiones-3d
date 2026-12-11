@@ -56,6 +56,8 @@ const oData: DataSet = {
   ],
   gallery: [],
   quotes: [],
+  customers: [],
+  sales: [],
 }
 const mFilaments = new Map(oData.filaments.map((oFilament) => [oFilament.id, oFilament]))
 const mCosts = new Map(aPrints.map((oPrint) => [oPrint.id, printCosts(oPrint, oData, mFilaments)]))

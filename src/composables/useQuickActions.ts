@@ -3,9 +3,16 @@
    callers only say what to open. */
 
 import { reactive } from 'vue'
-import type { Print, PrintStatus } from '../domain/types'
+import type { Print, PrintStatus, Sale } from '../domain/types'
 
-export type QuickAction = 'newPrint' | 'fromSliced' | 'weigh' | 'loadSpool' | 'finish'
+export type QuickAction = 'newPrint' | 'fromSliced' | 'weigh' | 'loadSpool' | 'finish' | 'sell'
+
+/** What a new sale starts from: a print, a piece in parts or a quote (nothing = choose in the dialog). */
+export interface SellFrom {
+  printId?: string
+  projectId?: string
+  quoteId?: string
+}
 
 export const oQuick = reactive({
   sAction: '' as QuickAction | '',
@@ -13,11 +20,15 @@ export const oQuick = reactive({
   oPrint: null as Print | null,
   sStatus: 'OK' as PrintStatus,
   sFilamentId: '',
+  oSale: null as Sale | null, // sale to edit
+  oSellFrom: null as SellFrom | null,
 })
 
 export function runQuick(sAction: Exclude<QuickAction, 'finish'>, sFilamentId = ''): void {
   oQuick.sAction = sAction
   oQuick.oPrint = null
+  oQuick.oSale = null
+  oQuick.oSellFrom = null
   oQuick.sFilamentId = sFilamentId
   oQuick.iRequest++
 }
@@ -27,5 +38,21 @@ export function finishPrint(oPrint: Print, sStatus: PrintStatus): void {
   oQuick.sAction = 'finish'
   oQuick.oPrint = oPrint
   oQuick.sStatus = sStatus
+  oQuick.iRequest++
+}
+
+/** New sale, optionally of a print, a piece or a quote, from any screen. */
+export function sell(oFrom: SellFrom = {}): void {
+  oQuick.sAction = 'sell'
+  oQuick.oSale = null
+  oQuick.oSellFrom = oFrom
+  oQuick.iRequest++
+}
+
+/** Opens a saved sale (or a copy of one, with no id yet). */
+export function editSale(oSale: Sale): void {
+  oQuick.sAction = 'sell'
+  oQuick.oSale = oSale
+  oQuick.oSellFrom = null
   oQuick.iRequest++
 }

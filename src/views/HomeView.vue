@@ -8,13 +8,14 @@ import {
   mdiPlus,
   mdiPrinter3dNozzle,
   mdiScaleBalance,
+  mdiCashRegister,
   mdiTrayArrowDown,
 } from '@mdi/js'
 import { computed } from 'vue'
 import { useDisplay } from 'vuetify'
 import PrintThumb from '../components/PrintThumb.vue'
 import { useAlerts } from '../composables/useAlerts'
-import { finishPrint, runQuick } from '../composables/useQuickActions'
+import { finishPrint, runQuick, sell } from '../composables/useQuickActions'
 import { amortizationSummary } from '../domain/amortization'
 import { amortizationBase, effectiveAt, eurPerHour, resolveActiveScenario, todayIso } from '../domain/calc'
 import { formatDate, formatEur, formatNumber, formatRate, formatShortDate } from '../lib/format'
@@ -64,7 +65,7 @@ const aPhases = [
   { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Placas, imágenes, bobinas propuestas, desglose de purga desde el G-code y reimportación tras volver a laminar.' },
   { iPhase: 3, sTitle: 'Estadísticas', sText: 'Costes, horas, fallos, consumo, purga, stock y amortización; botones rápidos.' },
   { iPhase: 4, sTitle: 'Galería', sText: 'Fichas con fotos y créditos, publicadas sin costes y listas para compartir.' },
-  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta por círculo de cliente y presupuestos desde un .gcode.3mf.' },
+  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta por tier de cliente, presupuestos y listas de precios por tier.' },
   { iPhase: 6, sTitle: 'Ventas', sText: 'Ventas en segundos desde una impresión o pieza, margen real, encargos y cobros.' },
   { iPhase: 7, sTitle: 'Automatización', sText: 'Menos pasos y más datos propuestos solos. Por plantear.' },
   { iPhase: 8, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
@@ -97,6 +98,7 @@ const aPhases = [
             <v-btn variant="tonal" :prepend-icon="mdiCubeOutline" @click="runQuick('fromSliced')">{{ xs ? 'Desde .3mf' : 'Desde un .3mf laminado' }}</v-btn>
             <v-btn variant="tonal" :prepend-icon="mdiScaleBalance" @click="runQuick('weigh')">Pesar bobina</v-btn>
             <v-btn variant="tonal" :prepend-icon="mdiTrayArrowDown" @click="runQuick('loadSpool')">{{ xs ? 'Cargar AMS' : 'Cargar en el AMS' }}</v-btn>
+            <v-btn variant="tonal" :prepend-icon="mdiCashRegister" @click="sell()">Nueva venta</v-btn>
           </div>
         </v-card-text>
       </v-card>

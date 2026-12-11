@@ -43,6 +43,7 @@ async function save() {
     circles: oDraft.value.circles.map((oCircle) => ({
       ...oCircle,
       name: oCircle.name.trim() || DEFAULT_PRICING.circles.find((oDefault) => oDefault.key === oCircle.key)!.name,
+      publicName: oCircle.publicName.trim() || DEFAULT_PRICING.circles.find((oDefault) => oDefault.key === oCircle.key)!.publicName,
       marginPct: num(oCircle.marginPct),
       commissionPct: Math.min(90, num(oCircle.commissionPct)),
       minPrice: num(oCircle.minPrice),
@@ -56,7 +57,7 @@ async function save() {
 <template>
   <v-dialog v-model="bOpen" max-width="1180" :fullscreen="smAndDown" scrollable>
     <v-card>
-      <v-card-item title="Reglas de precio" subtitle="El filamento se repercute siempre; el resto, según el círculo del cliente">
+      <v-card-item title="Reglas de precio" subtitle="El filamento se repercute siempre; el resto, según el tier del cliente">
         <template #append><v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bOpen = false" /></template>
       </v-card-item>
       <v-divider />
@@ -71,7 +72,10 @@ async function save() {
 
         <div class="circles">
           <div v-for="oCircle in oDraft.circles" :key="oCircle.key" class="circle">
-            <v-text-field v-model="oCircle.name" label="Círculo" density="compact" hide-details class="circle__name" />
+            <div class="circle__names">
+              <v-text-field v-model="oCircle.publicName" label="Tier" density="compact" hide-details class="circle__tier" />
+              <v-text-field v-model="oCircle.name" label="Para quién (privado)" density="compact" hide-details />
+            </div>
             <div class="circle__switches">
               <v-checkbox v-for="oSwitch in SWITCHES" :key="oSwitch.sKey" v-model="oCircle[oSwitch.sKey]" :label="oSwitch.sLabel" density="compact" hide-details color="primary" />
             </div>
@@ -84,7 +88,9 @@ async function save() {
           </div>
         </div>
         <div class="text-caption text-medium-emphasis mt-3">
+          <strong>Margen</strong>: lo que se suma al coste repercutido y queda para uno (60 % sobre 5 € → 8 €). <strong>Comisión</strong>: la parte del precio final que se queda la tienda o plataforma; el precio sube lo justo para que, tras pagarla, quede lo mismo (8 € con un 12 % → 9,09 €).
           Precio = (coste repercutido × (1 + margen)) / (1 − comisión), como poco el mínimo y redondeado hacia arriba. El beneficio descuenta el coste real (filamento, luz, amortización, fallos esperados y embalaje si se usa); las horas de acabado son la paga del trabajo.
+          Las listas de precios compartidas muestran solo el nombre del tier.
         </div>
       </v-card-text>
       <v-divider />
@@ -105,12 +111,17 @@ async function save() {
 }
 .circle {
   display: grid;
-  grid-template-columns: minmax(150px, 200px) minmax(0, 1fr) minmax(0, 460px);
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(0, 440px);
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 12px;
+}
+.circle__names {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
 }
 .circle__switches {
   display: flex;

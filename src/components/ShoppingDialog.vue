@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of one shopping list item. Spares of the printer add their real cost
    to the value being amortized. */
 import { mdiCartOutline, mdiClose, mdiDelete, mdiNoteTextOutline, mdiOpenInNew, mdiPrinter3dNozzleOutline, mdiTagOutline } from '@mdi/js'
@@ -11,6 +12,7 @@ import { formatEur } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oItem: ShoppingItem | null; oPatch?: Partial<ShoppingItem>; sDefaultBlock?: string }>()
 
 const oDataStore = useDataStore()
@@ -88,7 +90,7 @@ const remove = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="820" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="820" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <div class="editor__head">
         <v-icon :icon="mdiCartOutline" size="28" color="primary" />

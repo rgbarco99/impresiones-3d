@@ -1,15 +1,16 @@
 <script setup lang="ts">
 /* Dialogs of the quick actions, mounted once, and the floating button that
    offers them on the phone from any screen. */
-import { mdiAlertOctagonOutline, mdiCheck, mdiCubeOutline, mdiPlus, mdiPrinter3dNozzle, mdiScaleBalance, mdiTrayArrowDown } from '@mdi/js'
+import { mdiAlertOctagonOutline, mdiCashRegister, mdiCheck, mdiCubeOutline, mdiPlus, mdiPrinter3dNozzle, mdiScaleBalance, mdiTrayArrowDown } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import LoadSpoolDialog from './LoadSpoolDialog.vue'
 import PlatePickerDialog from './PlatePickerDialog.vue'
 import PrintDialog from './PrintDialog.vue'
+import SaleDialog from './SaleDialog.vue'
 import WeighDialog from './WeighDialog.vue'
-import { finishPrint, oQuick, runQuick } from '../composables/useQuickActions'
+import { finishPrint, oQuick, runQuick, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
 import { usageFromSlice } from '../domain/colors'
 import { finishPatch, repeatedUnits } from '../domain/finish'
@@ -30,6 +31,7 @@ const oPatch = ref<Partial<Print> | undefined>(undefined)
 const bPicker = ref(false)
 const bWeigh = ref(false)
 const bLoad = ref(false)
+const bSale = ref(false)
 const sError = ref('')
 const bError = computed({ get: () => !!sError.value, set: (bValue: boolean) => void (bValue || (sError.value = '')) })
 
@@ -46,6 +48,7 @@ watch(
     } else if (oQuick.sAction === 'fromSliced') bPicker.value = true
     else if (oQuick.sAction === 'weigh') bWeigh.value = true
     else if (oQuick.sAction === 'loadSpool') bLoad.value = true
+    else if (oQuick.sAction === 'sell') bSale.value = true
     else if (oQuick.sAction === 'finish' && oQuick.oPrint) {
       oPrint.value = oQuick.oPrint
       oDefaults.value = {}
@@ -95,6 +98,7 @@ const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oCandid
   <PlatePickerDialog v-model="bPicker" @picked="onPlate" />
   <WeighDialog v-model="bWeigh" :s-filament-id="oQuick.sFilamentId" />
   <LoadSpoolDialog v-model="bLoad" />
+  <SaleDialog v-model="bSale" :o-sale="oQuick.oSale" :o-from="oQuick.oSellFrom" :i-request="oQuick.iRequest" />
   <v-snackbar v-model="bError" color="error" :timeout="5000">{{ sError }}</v-snackbar>
 
   <v-menu v-if="bFab" location="top end" offset="8" :close-on-content-click="true">
@@ -116,6 +120,7 @@ const aRunning = computed(() => (oDataStore.oData?.prints ?? []).filter((oCandid
       <v-list-item :prepend-icon="mdiCubeOutline" title="Desde un .3mf laminado" @click="runQuick('fromSliced')" />
       <v-list-item :prepend-icon="mdiScaleBalance" title="Pesar bobina" @click="runQuick('weigh')" />
       <v-list-item :prepend-icon="mdiTrayArrowDown" title="Cargar bobina en el AMS" @click="runQuick('loadSpool')" />
+      <v-list-item :prepend-icon="mdiCashRegister" title="Nueva venta" @click="sell()" />
     </v-list>
   </v-menu>
 </template>

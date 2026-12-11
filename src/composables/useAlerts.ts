@@ -3,7 +3,8 @@
 import { computed } from 'vue'
 import { lowStockFilaments, todayIso } from '../domain/calc'
 import { maintenanceStates } from '../domain/maintenance'
-import { daysUntil, formatDate, formatNumber } from '../lib/format'
+import { customerName, saleTotals } from '../domain/sales'
+import { daysUntil, formatDate, formatEur, formatNumber } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
 
@@ -72,6 +73,30 @@ export function useAlerts() {
           text: aBits.join(' '),
           to: '/mantenimiento',
         })
+      }
+    }
+
+    if (oData) {
+      // Sales left to collect and to deliver
+      const aUnpaid = oData.sales.filter((oSale) => !oSale.paid && saleTotals(oSale).fCharged > 0)
+      if (aUnpaid.length) {
+        const fUnpaid = aUnpaid.reduce((fSum, oSale) => fSum + saleTotals(oSale).fCharged, 0)
+        const aNames = [...new Set(aUnpaid.map((oSale) => customerName(oData.customers, oSale.customerId)))]
+        aResult.push({
+          id: 'sales-unpaid',
+          level: 'info',
+          title: `${formatEur(fUnpaid)} por cobrar`,
+          text: `${aUnpaid.length === 1 ? '1 venta' : `${aUnpaid.length} ventas`}: ${aNames.slice(0, 3).join(', ')}${aNames.length > 3 ? ` y ${aNames.length - 3} más` : ''}.`,
+          to: '/ventas?filtro=cobrar',
+        })
+      }
+      const aReady = oData.sales.filter((oSale) => oSale.status === 'Lista')
+      const aOrdered = oData.sales.filter((oSale) => oSale.status === 'Encargada')
+      if (aReady.length || aOrdered.length) {
+        const aBits: string[] = []
+        if (aReady.length) aBits.push(aReady.length === 1 ? '1 lista para entregar' : `${aReady.length} listas para entregar`)
+        if (aOrdered.length) aBits.push(aOrdered.length === 1 ? '1 encargo por hacer' : `${aOrdered.length} encargos por hacer`)
+        aResult.push({ id: 'sales-deliver', level: 'info', title: 'Entregas pendientes', text: `${aBits.join(' y ')}.`, to: '/ventas?filtro=entregar' })
       }
     }
 

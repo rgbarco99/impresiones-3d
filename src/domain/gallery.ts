@@ -110,16 +110,8 @@ export function publicEntry(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' 
   return oPublic
 }
 
-/** Short fingerprint (FNV-1a) of what a card publishes. */
-export function publicHash(oPublic: PublicGalleryEntry): string {
-  const sText = JSON.stringify(oPublic)
-  let iHash = 0x811c9dc5
-  for (let iIndex = 0; iIndex < sText.length; iIndex++) {
-    iHash ^= sText.charCodeAt(iIndex)
-    iHash = Math.imul(iHash, 0x01000193)
-  }
-  return (iHash >>> 0).toString(16).padStart(8, '0')
-}
+/** Short fingerprint of what a card publishes. */
+export const publicHash = (oPublic: PublicGalleryEntry): string => hashText(JSON.stringify(oPublic))
 
 export type GalleryStatus = 'published' | 'changed' | 'draft' | 'withdrawing'
 
@@ -129,6 +121,8 @@ export const GALLERY_STATUS_TEXT: Record<GalleryStatus, string> = {
   draft: 'Borrador',
   withdrawing: 'Se retira al publicar',
 }
+/** Same states for a quote (masculine in Spanish) */
+export const QUOTE_STATUS_TEXT: Record<GalleryStatus, string> = { ...GALLERY_STATUS_TEXT, published: 'Publicado' }
 export const GALLERY_STATUS_COLOR: Record<GalleryStatus, string> = { published: 'success', changed: 'warning', draft: 'pending', withdrawing: 'error' }
 
 export function galleryStatus(oEntry: Pick<GalleryEntry, 'published' | 'publishedHash'>, sCurrentHash: string): GalleryStatus {
@@ -167,38 +161,74 @@ export const licenseAllowsSelling = (sLicense: string | undefined): boolean | un
 
 const escapeHtml = (sText: string) => sText.replace(/[&<>"']/g, (sChar) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[sChar]!)
 
-/**
- * Small page per card at galeria/<slug>/: messaging apps read its preview
- * (title, text, picture) and browsers go on to the card in the app.
- */
-export function sharePage(oPublic: Pick<PublicGalleryEntry, 'slug' | 'title' | 'description' | 'materials'> | null, sSiteUrl: string, sImageUrl?: string): string {
-  const sTitle = oPublic ? `${oPublic.title} · Galería de impresiones 3D` : 'Galería de impresiones 3D'
-  const sText = oPublic
-    ? (oPublic.description ?? '').replace(/\s+/g, ' ').slice(0, 180) || (oPublic.materials.length ? `Impresa en ${oPublic.materials.join(', ')}.` : 'Impresión 3D.')
-    : 'Piezas impresas en 3D con una Bambu Lab X2D.'
-  const sTarget = oPublic ? `../../#/g/${oPublic.slug}` : '../#/g'
-  const sUrl = oPublic ? `${sSiteUrl}galeria/${oPublic.slug}/` : `${sSiteUrl}galeria/`
+export interface SharePageMeta {
+  sTitle: string // page title
+  sHeading: string // og:title
+  sText: string
+  sUrl: string // canonical address of the page
+  sTarget: string // where browsers go (relative)
+  sImageUrl?: string
+}
+
+/** Small static page: messaging apps read its preview (title, text, picture) and browsers go on to the app. */
+export function buildSharePage(oMeta: SharePageMeta): string {
   return `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(sTitle)}</title>
-<meta name="description" content="${escapeHtml(sText)}">
+<title>${escapeHtml(oMeta.sTitle)}</title>
+<meta name="description" content="${escapeHtml(oMeta.sText)}">
 <meta property="og:type" content="website">
-<meta property="og:title" content="${escapeHtml(oPublic?.title ?? 'Galería de impresiones 3D')}">
-<meta property="og:description" content="${escapeHtml(sText)}">
-<meta property="og:url" content="${escapeHtml(sUrl)}">
-${sImageUrl ? `<meta property="og:image" content="${escapeHtml(sImageUrl)}">\n<meta name="twitter:card" content="summary_large_image">` : '<meta name="twitter:card" content="summary">'}
-<meta http-equiv="refresh" content="0; url=${escapeHtml(sTarget)}">
-<link rel="canonical" href="${escapeHtml(sUrl)}">
+<meta property="og:title" content="${escapeHtml(oMeta.sHeading)}">
+<meta property="og:description" content="${escapeHtml(oMeta.sText)}">
+<meta property="og:url" content="${escapeHtml(oMeta.sUrl)}">
+${oMeta.sImageUrl ? `<meta property="og:image" content="${escapeHtml(oMeta.sImageUrl)}">\n<meta name="twitter:card" content="summary_large_image">` : '<meta name="twitter:card" content="summary">'}
+<meta http-equiv="refresh" content="0; url=${escapeHtml(oMeta.sTarget)}">
+<link rel="canonical" href="${escapeHtml(oMeta.sUrl)}">
 </head>
 <body>
-<script>location.replace(${JSON.stringify(sTarget)})</script>
-<a href="${escapeHtml(sTarget)}">${escapeHtml(oPublic?.title ?? 'Galería de impresiones 3D')}</a>
+<script>location.replace(${JSON.stringify(oMeta.sTarget)})</script>
+<a href="${escapeHtml(oMeta.sTarget)}">${escapeHtml(oMeta.sHeading)}</a>
 </body>
 </html>
 `
+}
+
+/** Page per card at galeria/<slug>/, or the gallery page itself when oPublic is null. */
+export function sharePage(oPublic: Pick<PublicGalleryEntry, 'slug' | 'title' | 'description' | 'materials'> | null, sSiteUrl: string, sImageUrl?: string): string {
+  const sText = oPublic
+    ? (oPublic.description ?? '').replace(/\s+/g, ' ').slice(0, 180) || (oPublic.materials.length ? `Impresa en ${oPublic.materials.join(', ')}.` : 'Impresión 3D.')
+    : 'Piezas impresas en 3D con una Bambu Lab X2D.'
+  return buildSharePage({
+    sTitle: oPublic ? `${oPublic.title} · Galería de impresiones 3D` : 'Galería de impresiones 3D',
+    sHeading: oPublic?.title ?? 'Galería de impresiones 3D',
+    sText,
+    sUrl: oPublic ? `${sSiteUrl}galeria/${oPublic.slug}/` : `${sSiteUrl}galeria/`,
+    sTarget: oPublic ? `../../#/g/${oPublic.slug}` : '../#/g',
+    sImageUrl,
+  })
+}
+
+/** Page of a tier price list at galeria/precios/<key>/. */
+export const priceSharePage = (sTier: string, sKey: string, iItems: number, sSiteUrl: string, sImageUrl?: string): string =>
+  buildSharePage({
+    sTitle: `Precios ${sTier} · Galería de impresiones 3D`,
+    sHeading: `Precios ${sTier}`,
+    sText: iItems === 1 ? '1 pieza impresa en 3D con su precio.' : `${iItems} piezas impresas en 3D con su precio.`,
+    sUrl: `${sSiteUrl}galeria/precios/${sKey}/`,
+    sTarget: `../../../#/g/precios/${sKey}`,
+    sImageUrl,
+  })
+
+/** Short fingerprint (FNV-1a) of any published content. */
+export function hashText(sText: string): string {
+  let iHash = 0x811c9dc5
+  for (let iIndex = 0; iIndex < sText.length; iIndex++) {
+    iHash ^= sText.charCodeAt(iIndex)
+    iHash = Math.imul(iHash, 0x01000193)
+  }
+  return (iHash >>> 0).toString(16).padStart(8, '0')
 }
 
 /** Same model regardless of language prefix, query or #profile: makerworld.com/es/models/123-x#p → makerworld.com/models/123-x */

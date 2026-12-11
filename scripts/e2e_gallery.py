@@ -5,6 +5,9 @@ OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
 PHOTO = '/home/claude/scripts/fixtures/foto-pieza.png'
+# Start without the gallery cards of the real data
+seed.pop('data/gallery.json', None)
+gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
 
 def app_files():
     return {k: v for k, v in gh.files('impresiones-3d').items() if k.startswith('public/galeria/')}
@@ -54,7 +57,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(500)
     page.screenshot(path=f'{OUT}/81-galeria-privada.png')
     page.get_by_role('button', name=re.compile(r'^Publicar')).click()
-    page.get_by_text('Galería publicada').wait_for(timeout=20000)
+    page.get_by_text(re.compile(r'^Publicado:')).wait_for(timeout=20000)
     page.wait_for_timeout(2500)
     files = app_files()
     gal = json.loads(files['public/galeria/galeria.json'])
@@ -106,7 +109,7 @@ with sync_playwright() as p:
     dialog(page).get_by_role('button', name='Guardar').click()
     page.get_by_text('Se retira al publicar').wait_for()
     page.get_by_role('button', name=re.compile(r'^Publicar')).click()
-    page.get_by_text('Galería publicada').wait_for(timeout=20000)
+    page.get_by_text(re.compile(r'^Publicado:')).wait_for(timeout=20000)
     page.wait_for_timeout(2500)
     files = app_files()
     gal = json.loads(files['public/galeria/galeria.json'])

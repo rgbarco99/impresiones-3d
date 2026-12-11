@@ -196,9 +196,9 @@ with sync_playwright() as p:
     print('actual scenario: selectable, saved, shown on Inicio')
     print('second device: login ok, sees the value saved from the phone')
 
-    page2.goto(BASE + '#/estadisticas')
-    page2.get_by_text('Disponible en la fase 3').wait_for()
-    page2.screenshot(path=f'{OUT}/07-placeholder-escritorio.png')
+    page2.goto(BASE + '#/ventas')
+    page2.get_by_role('button', name='Nueva venta').wait_for()
+    page2.screenshot(path=f'{OUT}/07-ventas-escritorio.png')
     browser.close()
 
 print('console errors:', errors if errors else 'none')

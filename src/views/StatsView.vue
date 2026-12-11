@@ -5,12 +5,14 @@ import {
   mdiAlertOctagonOutline,
   mdiAlbum,
   mdiCart,
+  mdiCashRegister,
   mdiChartBar,
   mdiCheckDecagramOutline,
   mdiPodium,
   mdiPuzzleOutline,
   mdiRecycle,
   mdiScaleBalance,
+  mdiTrendingUp,
   mdiWrench,
 } from '@mdi/js'
 import { computed, ref } from 'vue'
@@ -18,6 +20,8 @@ import { useDisplay } from 'vuetify'
 import ChartCard from '../components/charts/ChartCard.vue'
 import ColumnChart, { type ColumnDatum, type ColumnSeries } from '../components/charts/ColumnChart.vue'
 import RankedBars, { type RankedRow } from '../components/charts/RankedBars.vue'
+import { pricingOf, tierLabel } from '../domain/pricing'
+import { salesBreakdown, salesFigures } from '../domain/sales'
 import { useLookups } from '../composables/useLookups'
 import { amortizationSummary } from '../domain/amortization'
 import { STOCK_LEVEL_COLOR, stockLevel, todayIso } from '../domain/calc'
@@ -229,6 +233,40 @@ const aTopRows = computed<RankedRow[]>(() => {
     ],
   }))
 })
+/* ── Sales ──────────────────────────────────────────────────────────── */
+const bSales = computed(() => (oDataStore.oData?.sales.length ?? 0) > 0)
+const oSalesBreakdown = computed(() => salesBreakdown(oDataStore.oData?.sales ?? [], oStats.value?.oRange.sFrom ?? undefined))
+const oSalesFigures = computed(() => salesFigures(oDataStore.oData?.sales ?? [], oStats.value?.oRange.sFrom ?? undefined))
+const aTierRows = computed<RankedRow[]>(() => {
+  const oRules = pricingOf(oDataStore.oData?.settings ?? {})
+  return oRules.circles
+    .map((oCircle) => ({ oCircle, oRow: oSalesBreakdown.value.mByCircle.get(oCircle.key) }))
+    .filter(({ oRow }) => oRow)
+    .map(({ oCircle, oRow }) => ({
+      sKey: oCircle.key,
+      sLabel: tierLabel(oCircle),
+      fValue: oRow!.fCharged,
+      sValue: formatEur(oRow!.fCharged),
+      aTip: [
+        { sLabel: 'de beneficio', sValue: formatEur(oRow!.fProfit) },
+        { sLabel: oRow!.iSales === 1 ? 'venta' : 'ventas', sValue: String(oRow!.iSales) },
+      ],
+      sTo: '/ventas',
+    }))
+})
+const aProductRows = computed<RankedRow[]>(() =>
+  oSalesBreakdown.value.aProducts.slice(0, 10).map((oRow, iIndex) => ({
+    sKey: `${iIndex}-${oRow.sTitle}`,
+    sLabel: oRow.sTitle,
+    fValue: Math.max(0, oRow.fProfit),
+    sValue: `${oRow.fProfit < -0.004 ? '−' : ''}${formatEur(Math.abs(oRow.fProfit))}`,
+    aTip: [
+      { sLabel: 'cobrado', sValue: formatEur(oRow.fCharged) },
+      { sLabel: oRow.iUnits === 1 ? 'unidad' : 'unidades', sValue: String(oRow.iUnits) },
+    ],
+  })),
+)
+
 const rowsToTable = (aRows: RankedRow[], sName: string, sValue: string) => ({
   aColumns: [
     { sKey: 'sLabel', sTitle: sName },
@@ -428,6 +466,25 @@ function dueOf(oState: NonNullable<typeof oMaintenance.value>['aNext'][number]):
           <RankedBars :a-rows="aTopRows" s-color="var(--chart-filament)" :i-limit="10" />
         </ChartCard>
       </v-col>
+
+      <!-- Sales -->
+      <template v-if="bSales">
+        <v-col cols="12" md="6">
+          <ChartCard
+            :s-icon="mdiCashRegister"
+            s-title="Ventas por tier"
+            :s-subtitle="`${formatEur(oSalesFigures.fCharged)} cobrados, ${formatEur(oSalesFigures.fProfit)} de beneficio${oSalesFigures.fGifted > 0.004 ? `, ${formatEur(oSalesFigures.fGifted)} regalados` : ''}`"
+            v-bind="rowsToTable(aTierRows, 'Tier', 'Cobrado')"
+          >
+            <RankedBars :a-rows="aTierRows" s-color="var(--chart-filament)" s-empty="Sin ventas en el periodo." />
+          </ChartCard>
+        </v-col>
+        <v-col cols="12" md="6">
+          <ChartCard :s-icon="mdiTrendingUp" s-title="Productos más rentables" s-subtitle="Beneficio del periodo; descuentos, extras y comisiones repartidos" v-bind="rowsToTable(aProductRows, 'Producto', 'Beneficio')">
+            <RankedBars :a-rows="aProductRows" s-color="var(--chart-filament)" :i-limit="10" s-empty="Sin ventas en el periodo." />
+          </ChartCard>
+        </v-col>
+      </template>
     </v-row>
 
     <!-- Today -->

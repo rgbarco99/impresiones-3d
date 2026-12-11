@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of a print in several parts: the piece (name, complete units, link,
    colours, notes, picture) and its parts, each one a regular print. Parts are
    saved as they are edited; the piece is saved with Guardar. */
@@ -38,6 +39,7 @@ import { usageFromSlice } from '../domain/colors'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oProject: Project | null }>()
 
 const oDataStore = useDataStore()
@@ -270,7 +272,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="1240" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="1240" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <div class="editor__head">
         <PrintThumb :o-print="{ photo: oDraft.photo || sFallbackPhoto, usage: aAllUsage, title: oDraft.name }" :i-size="56" />

@@ -7,7 +7,7 @@ import { daysUntil, formatDate, formatEur, formatNumber, formatRate } from '../l
 import { useAuthStore } from '../stores/auth'
 import { useDataStore } from '../stores/data'
 import PricingRulesDialog from '../components/PricingRulesDialog.vue'
-import { pricingOf } from '../domain/pricing'
+import { pricingOf, tierLabel } from '../domain/pricing'
 
 const oAuth = useAuthStore()
 const oDataStore = useDataStore()
@@ -253,10 +253,10 @@ const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 
     <!-- Access -->
     <v-card border flat class="mb-4">
-      <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada círculo de cliente; lo usan la Calculadora y, más adelante, Ventas" />
+      <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada tier de cliente; lo usan la Calculadora y Ventas" />
       <v-card-text>
         <div v-for="oCircle in oPricing.circles" :key="oCircle.key" class="d-flex ga-3 py-1 text-body-2">
-          <span class="font-weight-medium" style="min-width: 150px">{{ oCircle.name }}</span>
+          <span class="font-weight-medium" style="min-width: 210px">{{ tierLabel(oCircle) }}</span>
           <span class="text-medium-emphasis">
             {{ ['Filamento', oCircle.electricity && 'luz', oCircle.amortization && 'amortización', oCircle.failures && 'fallos', oCircle.finishing && 'acabado', oCircle.packaging && 'embalaje'].filter(Boolean).join(', ') }}<template v-if="oCircle.marginPct">; margen {{ oCircle.marginPct }} %</template><template v-if="oCircle.commissionPct">; comisión {{ oCircle.commissionPct }} %</template><template v-if="oCircle.minPrice">; mínimo {{ oCircle.minPrice }} €</template>
           </span>

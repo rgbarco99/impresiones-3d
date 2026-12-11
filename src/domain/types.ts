@@ -253,9 +253,11 @@ export interface Settings {
 /* ── Quotes (Calculadora) ─────────────────────────────────────────── */
 
 export type QuoteSource = 'print' | 'project' | 'file' | 'manual'
-export type QuoteStatus = 'Pendiente' | 'Aceptado' | 'Rechazado'
 
-/** Saved quote: the cost basis is frozen when it is made, so later prices or rates do not change it. */
+/**
+ * Quote: the price of an item for every tier, from a cost frozen when it was
+ * made. Saved as a draft; published ones appear in the shared price lists.
+ */
 export interface Quote extends BaseRecord {
   title: string
   date: IsoDate
@@ -265,15 +267,65 @@ export interface Quote extends BaseRecord {
   sourceFile?: string
   plates?: { index: number; name: string; minutes: number; grams: number }[] // plates used from the file
   manual?: { grams: number; pricePerKg: number; minutes: number; plates: number }
-  units: number
+  units: number // pieces the cost is shared between (file or typed) or units of the order
   finishingHours: number // per unit
   basis: CostBasis
   failureRate: number
-  circle: CircleKey
-  suggestedPrice: number // per unit, from the circle rule when saved
-  price: number // per unit, as offered
-  customer?: string // free text until Ventas has customers
-  status: QuoteStatus
+  prices?: Partial<Record<CircleKey, number>> // per unit, fixed by hand; the other tiers follow the rules
+  notes?: string
+  published: boolean
+  publishedHash?: string
+  publishedAt?: IsoDateTime
+}
+
+/* ── Sales (phase 6) ──────────────────────────────────────────────── */
+
+export type SaleStatus = 'Encargada' | 'Lista' | 'Entregada'
+export type PaymentMethod = 'Bizum' | 'Efectivo' | 'Transferencia' | 'Plataforma' | 'Otro'
+
+export interface Customer extends BaseRecord {
+  name: string
+  circle: CircleKey // tier whose rule prices their sales
+  referredBy?: string // customer who introduced them
+  contact?: string
+  notes?: string
+}
+
+/** What a line sells: a finished print, a piece in parts, a quote not printed yet or anything else. */
+export type SaleLineSource = 'print' | 'project' | 'quote' | 'custom'
+
+export interface SaleLine {
+  id: string
+  source: SaleLineSource
+  printId?: string
+  projectId?: string
+  quoteId?: string
+  title: string
+  units: number
+  price: number // charged per unit; 0 = gift
+  suggestedPrice: number // per unit, by the tier rule when the line was set
+  unitCost: number // real cost per unit, frozen when the line was set
+  finishingHours: number // per unit
+}
+
+export interface SaleExtra {
+  label: string // shipping, packaging…
+  cost: number
+  charged: number
+}
+
+export interface Sale extends BaseRecord {
+  date: IsoDate
+  customerId?: string
+  circle: CircleKey // tier the prices came from
+  commissionPct: number // platform commission of that tier, frozen
+  status: SaleStatus
+  paid: boolean
+  paidAt?: IsoDate
+  paymentMethod?: PaymentMethod
+  lines: SaleLine[]
+  extras: SaleExtra[]
+  discount: number // € off the total
   notes?: string
 }
 
@@ -287,6 +339,8 @@ export interface DataSet {
   shopping: ShoppingItem[]
   gallery: GalleryEntry[]
   quotes: Quote[]
+  customers: Customer[]
+  sales: Sale[]
 }
 
 export type CollectionKey = keyof DataSet

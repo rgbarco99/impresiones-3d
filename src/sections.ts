@@ -13,7 +13,7 @@ import {
 } from '@mdi/js'
 
 /** Phase in progress (Inicio shows it as "Ahora"). */
-export const CURRENT_PHASE = 5
+export const CURRENT_PHASE = 6
 
 export interface Section {
   path: string
@@ -109,8 +109,8 @@ export const SECTIONS: Section[] = [
     title: 'Ventas',
     icon: mdiCashRegister,
     phase: 6,
-    ready: false,
-    summary: 'Ventas enlazadas a impresiones y piezas, con precio según el círculo del cliente, margen real y lo pendiente de cobro.',
+    ready: true,
+    summary: 'Ventas enlazadas a impresiones y piezas, con precio según el tier del cliente, margen real y lo pendiente de cobro.',
   },
   { path: '/ajustes', name: 'settings', title: 'Ajustes', icon: mdiCog, phase: 0, ready: true, summary: 'Tarifas, consumo, amortización y acceso.' },
 ]

@@ -17,7 +17,9 @@ const MaintenanceView = () => import('./views/MaintenanceView.vue')
 const StatsView = () => import('./views/StatsView.vue')
 const GalleryView = () => import('./views/GalleryView.vue')
 const CalculatorView = () => import('./views/CalculatorView.vue')
+const SalesView = () => import('./views/SalesView.vue')
 const PublicGalleryView = () => import('./views/PublicGalleryView.vue')
+const PublicPricesView = () => import('./views/PublicPricesView.vue')
 
 const mImplemented: Record<string, RouteRecordRaw['component']> = {
   home: HomeView,
@@ -30,11 +32,13 @@ const mImplemented: Record<string, RouteRecordRaw['component']> = {
   stats: StatsView,
   gallery: GalleryView,
   calculator: CalculatorView,
+  sales: SalesView,
 }
 
 const aRoutes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: LoginView, meta: { bPublic: true } },
-  // Public gallery: no sign-in, no app shell
+  // Public gallery and tier price lists: no sign-in, no app shell
+  { path: '/g/precios/:key', name: 'public-prices', component: PublicPricesView, meta: { bPublic: true, sTitle: 'Precios' } },
   { path: '/g/:slug?', name: 'public-gallery', component: PublicGalleryView, meta: { bPublic: true, sTitle: 'Galería' } },
   ...SECTIONS.map(
     (oSection): RouteRecordRaw => ({

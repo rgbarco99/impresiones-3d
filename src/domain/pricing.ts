@@ -11,7 +11,9 @@ export type CircleKey = 'family' | 'friend' | 'friendOfFriend' | 'customer' | 'p
 
 export interface PricingCircle {
   key: CircleKey
-  name: string
+  name: string // private name (Familia, Amigo…)
+  publicName: string // what shared price lists show (T1, T2…)
+  shareKey?: string // random part of the shared price list address, created on first publish
   electricity: boolean
   amortization: boolean
   failures: boolean // surcharge for the failure rate of the recent period
@@ -35,11 +37,11 @@ export const DEFAULT_PRICING: PricingSettings = {
   packagingCost: 0.5,
   failureWindowDays: 90,
   circles: [
-    { key: 'family', name: 'Familia', electricity: false, amortization: false, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.1 },
-    { key: 'friend', name: 'Amigo', electricity: true, amortization: true, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.5 },
-    { key: 'friendOfFriend', name: 'Amigo de un amigo', electricity: true, amortization: true, failures: true, finishing: true, packaging: false, marginPct: 30, commissionPct: 0, minPrice: 2, rounding: 0.5 },
-    { key: 'customer', name: 'Cliente', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 0, minPrice: 5, rounding: 1 },
-    { key: 'platform', name: 'Tienda o plataforma', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 12, minPrice: 6, rounding: 1 },
+    { key: 'family', name: 'Familia', publicName: 'T1', electricity: false, amortization: false, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.1 },
+    { key: 'friend', name: 'Amigo', publicName: 'T2', electricity: true, amortization: true, failures: false, finishing: false, packaging: false, marginPct: 0, commissionPct: 0, minPrice: 0, rounding: 0.5 },
+    { key: 'friendOfFriend', name: 'Amigo de un amigo', publicName: 'T3', electricity: true, amortization: true, failures: true, finishing: true, packaging: false, marginPct: 30, commissionPct: 0, minPrice: 2, rounding: 0.5 },
+    { key: 'customer', name: 'Cliente', publicName: 'T4', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 0, minPrice: 5, rounding: 1 },
+    { key: 'platform', name: 'Tienda o plataforma', publicName: 'T5', electricity: true, amortization: true, failures: true, finishing: true, packaging: true, marginPct: 60, commissionPct: 12, minPrice: 6, rounding: 1 },
   ],
 }
 
@@ -259,4 +261,54 @@ export function quoteCircle(oCircle: PricingCircle, oInput: QuoteInput, oRules: 
 }
 
 export const quoteAll = (oRules: PricingSettings, oInput: QuoteInput): CircleQuote[] => oRules.circles.map((oCircle) => quoteCircle(oCircle, oInput, oRules))
+
+/** "T3 · Amigo de un amigo": the tier as seen in the app. */
+export const tierLabel = (oCircle: Pick<PricingCircle, 'name' | 'publicName'>): string =>
+  oCircle.publicName && oCircle.publicName !== oCircle.name ? `${oCircle.publicName} · ${oCircle.name}` : oCircle.name
+
+/** Same rule with a price fixed by hand: commission and profit follow that price. */
+export function withPrice(oQuote: CircleQuote, fPrice: number, iUnits: number): CircleQuote {
+  const fCommissionShare = Math.min(0.95, Math.max(0, oQuote.oCircle.commissionPct / 100))
+  const fCommission = fPrice * fCommissionShare
+  const fProfit = fPrice - fCommission - oQuote.fRealCost
+  return { ...oQuote, fPrice, fTotal: Math.round(fPrice * Math.max(1, iUnits) * 100) / 100, fCommission, fProfit, fMarginPct: fPrice > 0 ? fProfit / fPrice : 0, bAtMinimum: false }
+}
+
+/** Saved inputs of a quote, enough to price it again with the rules in force. */
+export interface PricedItem {
+  basis: CostBasis
+  units: number
+  finishingHours: number
+  failureRate: number
+  prices?: Partial<Record<CircleKey, number>> // per unit, fixed by hand
+}
+
+export interface TierPrice {
+  oCircle: PricingCircle
+  fSuggested: number
+  bFixed: boolean // price typed by hand
+  oQuote: CircleQuote // with the price in force
+}
+
+export function tierPrices(oItem: PricedItem, oRules: PricingSettings): TierPrice[] {
+  const oInput: QuoteInput = { oBasis: oItem.basis, iUnits: oItem.units, fFinishingHours: oItem.finishingHours, fFailureRate: oItem.failureRate }
+  return oRules.circles.map((oCircle) => {
+    const oSuggested = quoteCircle(oCircle, oInput, oRules)
+    const fFixed = oItem.prices?.[oCircle.key]
+    const bFixed = fFixed !== undefined && Number.isFinite(fFixed)
+    return { oCircle, fSuggested: oSuggested.fPrice, bFixed, oQuote: bFixed ? withPrice(oSuggested, fFixed, oItem.units) : oSuggested }
+  })
+}
+
+/** Random part of a shared price list address: hard to guess, not secret (the app repo is public). */
+export function newShareKey(): string {
+  const aBytes = crypto.getRandomValues(new Uint8Array(6))
+  return Array.from(aBytes, (iByte) => (iByte % 36).toString(36)).join('')
+}
+
+/** Rules with a share key for every tier; returns null when nothing had to be added. */
+export function withShareKeys(oRules: PricingSettings): PricingSettings | null {
+  if (oRules.circles.every((oCircle) => oCircle.shareKey)) return null
+  return { ...oRules, circles: oRules.circles.map((oCircle) => (oCircle.shareKey ? oCircle : { ...oCircle, shareKey: newShareKey() })) }
+}
 

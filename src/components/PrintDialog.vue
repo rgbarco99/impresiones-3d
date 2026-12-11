@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 import {
   mdiAlertOctagonOutline,
   mdiCalendarClock,
@@ -21,6 +22,8 @@ import ColorTagsField from './ColorTagsField.vue'
 import PhotoField from './PhotoField.vue'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
+import { sell } from '../composables/useQuickActions'
+import { itemStock } from '../domain/sales'
 import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
@@ -32,11 +35,12 @@ import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 /* oPatch: changes proposed on opening (e.g. "mark as printed"); nothing is saved until Guardar */
 const oProps = defineProps<{ oPrint: Print | null; oDefaults?: Partial<Print>; oPatch?: Partial<Print> }>()
 
 const oDataStore = useDataStore()
-const { mFilaments, mStock, filamentLabel } = useLookups()
+const { mFilaments, mStock, mCosts: mAllCosts, filamentLabel } = useLookups()
 const { smAndDown, xs } = useDisplay()
 
 type PrintDraft = Omit<Print, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<Print, 'id' | 'createdAt' | 'updatedAt'>>
@@ -229,6 +233,17 @@ const goToPrice = () => {
   bOpen.value = false
   if (sId) void oRouter.push({ path: '/calculadora', query: { impresion: sId } })
 }
+/* Sold units of a saved correct print, and selling it from here */
+const oStock = computed(() => {
+  const oData = oDataStore.oData
+  const oSaved = oData?.prints.find((oPrint) => oPrint.id === oDraft.value.id)
+  return oData && oSaved?.status === 'OK' && !oSaved.projectId ? itemStock(oData, 'print', oSaved.id, mAllCosts.value) : null
+})
+const sellThis = () => {
+  const sId = oDraft.value.id
+  bOpen.value = false
+  if (sId) sell({ printId: sId })
+}
 
 const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
   // Author and licence of the model, when the file has them
@@ -247,7 +262,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="1240" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="1240" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <!-- Header: picture, name and status -->
       <div class="editor__head">
@@ -440,7 +455,13 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Horas de máquina</span><span>{{ formatNumber(Math.round(oCosts.fHours * 100) / 100) }} h</span></div>
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Filamento gastado</span><span>{{ formatNumber(Math.round(oCosts.fGrams * 100) / 100) }} g</span></div>
 
-                <v-btn v-if="oDraft.id && oDraft.status === 'OK' && !oDraft.projectId" size="small" variant="text" class="mt-2 px-0 d-block" @click="goToPrice">Calcular precio de venta</v-btn>
+                <template v-if="oDraft.id && oDraft.status === 'OK' && !oDraft.projectId">
+                  <v-btn size="small" variant="text" class="mt-2 px-0 d-block" @click="goToPrice">Calcular precio de venta</v-btn>
+                  <div v-if="oStock" class="d-flex align-center ga-2">
+                    <v-btn size="small" variant="text" class="px-0" :disabled="oStock.iAvailable === 0" @click="sellThis">Vender</v-btn>
+                    <span class="text-caption text-medium-emphasis">{{ oStock.iSold }} de {{ oStock.iMade }} {{ oStock.iMade === 1 ? 'vendida' : 'vendidas' }}</span>
+                  </div>
+                </template>
                 <v-btn size="small" variant="text" class="mt-1 px-0" @click="bCompare = !bCompare">
                   {{ bCompare ? 'Ocultar escenarios' : 'Comparar escenarios de amortización' }}
                 </v-btn>

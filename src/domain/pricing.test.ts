@@ -12,6 +12,9 @@ import {
   quoteAll,
   quoteCircle,
   roundUp,
+  tierLabel,
+  tierPrices,
+  withShareKeys,
   type CostBasis,
 } from './pricing'
 import type { Filament, Print } from './types'
@@ -119,5 +122,45 @@ describe('cost basis', () => {
     expect(oPiece.bFailuresIncluded).toBe(true)
     expect(failureRate(aPrints, mCosts, TODAY, 90).iFailed).toBe(1)
     expect(failureRate(aPrints, mCosts, TODAY, 90).fRate).toBeCloseTo(mCosts.get('b')!.fTotal / mCosts.get('a')!.fTotal, 6)
+  })
+})
+
+describe('tiers', () => {
+  const oItem = { basis: oBasis, units: 2, finishingHours: 0, failureRate: 0 }
+
+  it('labels tiers with their public and private names', () => {
+    expect(tierLabel(DEFAULT_PRICING.circles[2])).toBe('T3 · Amigo de un amigo')
+    expect(tierLabel({ name: 'T1', publicName: 'T1' })).toBe('T1')
+  })
+
+  it('uses the rule unless a price was typed for that tier', () => {
+    const aRule = tierPrices(oItem, DEFAULT_PRICING)
+    const aTyped = tierPrices({ ...oItem, prices: { friend: 4 } }, DEFAULT_PRICING)
+    const oFriend = aTyped.find((oTier) => oTier.oCircle.key === 'friend')!
+    expect(oFriend.bFixed).toBe(true)
+    expect(oFriend.oQuote.fPrice).toBe(4)
+    expect(oFriend.oQuote.fTotal).toBe(8)
+    expect(oFriend.oQuote.fProfit).toBeCloseTo(4 - oFriend.oQuote.fRealCost, 6)
+    expect(oFriend.fSuggested).toBe(aRule.find((oTier) => oTier.oCircle.key === 'friend')!.oQuote.fPrice)
+    // the other tiers are untouched
+    expect(aTyped.filter((oTier) => oTier.oCircle.key !== 'friend').map((oTier) => oTier.oQuote.fPrice)).toEqual(
+      aRule.filter((oTier) => oTier.oCircle.key !== 'friend').map((oTier) => oTier.oQuote.fPrice),
+    )
+  })
+
+  it('takes the commission out of a typed price', () => {
+    const oPlatform = tierPrices({ ...oItem, prices: { platform: 10 } }, DEFAULT_PRICING).find((oTier) => oTier.oCircle.key === 'platform')!
+    expect(oPlatform.oQuote.fCommission).toBeCloseTo(10 * (oPlatform.oCircle.commissionPct / 100), 6)
+  })
+
+  it('adds share keys only where missing', () => {
+    const oWithKeys = withShareKeys(DEFAULT_PRICING)!
+    expect(oWithKeys.circles.every((oCircle) => /^[a-z0-9]{6}$/.test(oCircle.shareKey!))).toBe(true)
+    expect(new Set(oWithKeys.circles.map((oCircle) => oCircle.shareKey)).size).toBe(oWithKeys.circles.length)
+    expect(withShareKeys(oWithKeys)).toBeNull()
+    const oOneMissing = { ...oWithKeys, circles: oWithKeys.circles.map((oCircle, iIndex) => (iIndex === 0 ? { ...oCircle, shareKey: undefined } : oCircle)) }
+    const oFixed = withShareKeys(oOneMissing)!
+    expect(oFixed.circles.slice(1).map((oCircle) => oCircle.shareKey)).toEqual(oWithKeys.circles.slice(1).map((oCircle) => oCircle.shareKey))
+    expect(oFixed.circles[0].shareKey).toMatch(/^[a-z0-9]{6}$/)
   })
 })

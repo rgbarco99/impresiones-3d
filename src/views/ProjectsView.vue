@@ -10,6 +10,7 @@ import {
   mdiMagnify,
   mdiPencilOutline,
   mdiCalculatorVariantOutline,
+  mdiCashRegister,
   mdiPlay,
   mdiPuzzleOutline,
   mdiReplay,
@@ -21,6 +22,8 @@ import PrintDialog from '../components/PrintDialog.vue'
 import PrintThumb from '../components/PrintThumb.vue'
 import ProjectDialog from '../components/ProjectDialog.vue'
 import { useLookups } from '../composables/useLookups'
+import { sell } from '../composables/useQuickActions'
+import { itemStock } from '../domain/sales'
 import { isClosed, projectSummary, todayIso } from '../domain/calc'
 import { finishPatch, plateOf, proposedUsage } from '../domain/finish'
 import { PRINT_STATUS_COLOR } from '../domain/options'
@@ -63,6 +66,7 @@ const iOpenCount = computed(() => {
   }).length
 })
 
+const stockOf = (sProjectId: string) => itemStock(oDataStore.oData!, 'project', sProjectId, mCosts.value)
 const progressOf = (iDone: number, iOpen: number) => (iDone + iOpen === 0 ? 0 : (iDone / (iDone + iOpen)) * 100)
 const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 10) / 10)} h`
 const thumbOf = (oProject: Project, aParts: Print[]) => ({
@@ -166,6 +170,15 @@ const sLostOf = (aParts: Print[]) =>
           aria-label="Calcular precio de venta"
           title="Calcular precio de venta"
           @click="$router.push({ path: '/calculadora', query: { impresion: oProject.id } })"
+        />
+        <v-btn
+          v-if="stockOf(oProject.id).iMade > 0"
+          :icon="mdiCashRegister"
+          variant="text"
+          :disabled="stockOf(oProject.id).iAvailable === 0"
+          :aria-label="`Vender ${oProject.name}: ${stockOf(oProject.id).iSold} de ${stockOf(oProject.id).iMade} vendidas`"
+          :title="`Vender · ${stockOf(oProject.id).iSold} de ${stockOf(oProject.id).iMade} vendidas`"
+          @click="sell({ projectId: oProject.id })"
         />
         <v-btn :icon="mdiPencilOutline" variant="text" aria-label="Editar pieza" title="Editar pieza" @click="openProject(oProject)" />
       </div>

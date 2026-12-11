@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of a maintenance task: what it is, how often (days and/or printer
    hours, whichever comes first), how it is done and every time it was done. */
 import {
@@ -24,6 +25,7 @@ import { renderMarkdown } from '../lib/markdown'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oTask: MaintenanceTask | null }>()
 
 const oDataStore = useDataStore()
@@ -128,7 +130,7 @@ const remove = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="1180" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="1180" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <div class="editor__head">
         <v-icon :icon="mdiWrenchOutline" size="28" :color="DUE_LEVEL_COLOR[oState.sLevel]" />

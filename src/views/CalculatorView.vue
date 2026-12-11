@@ -3,12 +3,16 @@
    piece (real cost), from a sliced .3mf (estimate at today's rates) or from
    typed values; each customer circle turns it into a price. A result can be
    saved as a quote with its cost frozen. */
-import { mdiCalculatorVariantOutline, mdiCubeOutline, mdiFileUploadOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiRadioboxBlank, mdiRadioboxMarked, mdiTune } from '@mdi/js'
+import { mdiCloudUploadOutline, mdiContentSaveOutline, mdiCubeOutline, mdiFileUploadOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTune } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import PricingRulesDialog from '../components/PricingRulesDialog.vue'
 import QuoteDialog from '../components/QuoteDialog.vue'
+import SharePricesMenu from '../components/SharePricesMenu.vue'
+import { usePublish } from '../composables/usePublish'
+import { sell } from '../composables/useQuickActions'
+import { GALLERY_STATUS_COLOR, QUOTE_STATUS_TEXT } from '../domain/gallery'
 import { useLookups } from '../composables/useLookups'
 import { todayIso } from '../domain/calc'
 import { repeatedUnits } from '../domain/finish'
@@ -20,13 +24,13 @@ import {
   basisFromPrint,
   basisFromProject,
   failureRate,
-  pricingOf,
   quoteAll,
-  type CircleKey,
+  tierLabel,
+  tierPrices,
   type CostBasis,
 } from '../domain/pricing'
-import { createRecord, touch } from '../domain/records'
-import type { Quote, QuoteSource, QuoteStatus } from '../domain/types'
+import { createRecord } from '../domain/records'
+import type { Quote, QuoteSource } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile } from '../lib/threemf'
 import { useDataStore } from '../stores/data'
@@ -36,6 +40,7 @@ const { mCosts } = useLookups()
 const { xs, smAndDown } = useDisplay()
 const oRoute = useRoute()
 const sToday = todayIso()
+const { bPublishing, mQuoteStatus, iPending, publish, oRules } = usePublish()
 
 type SourceTab = 'print' | 'file' | 'manual'
 const sTab = ref<SourceTab>('print')
@@ -155,12 +160,10 @@ const aCostBar = computed(() =>
 )
 
 /* ── Prices per circle ──────────────────────────────────────────────── */
-const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 const oFailures = computed(() => failureRate(oDataStore.oData?.prints ?? [], mCosts.value, sToday, oRules.value.failureWindowDays))
 const aQuotes = computed(() =>
   oBasis.value ? quoteAll(oRules.value, { oBasis: oBasis.value, iUnits: Math.max(1, iUnits.value || 1), fFinishingHours: Math.max(0, Number(fFinishingHours.value) || 0), fFailureRate: oFailures.value.fRate }) : [],
 )
-const sCircle = ref<CircleKey>('friendOfFriend')
 const LINE_SHORT: Record<string, string> = { filament: 'Filamento', electricity: 'Luz', amortization: 'Amort.', failures: 'Fallos', finishing: 'Acabado', packaging: 'Embalaje' }
 const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
 
@@ -183,46 +186,89 @@ const sSourceTitle = computed(() => {
 })
 const bQuote = ref(false)
 const oQuoteToEdit = ref<Quote | null>(null)
-function newQuote() {
-  const oSelected = aQuotes.value.find((oQuote) => oQuote.oCircle.key === sCircle.value)
-  if (!oBasis.value || !oSelected) return
-  const sSource: QuoteSource = sTab.value === 'print' ? (oProject.value ? 'project' : 'print') : sTab.value
-  oQuoteToEdit.value = createRecord<Quote>({
-    title: sSourceTitle.value,
-    date: sToday,
-    source: sSource,
-    ...(oProject.value && sTab.value === 'print' ? { projectId: oProject.value.id } : {}),
-    ...(oPrint.value && sTab.value === 'print' ? { printId: oPrint.value.id } : {}),
-    ...(sTab.value === 'file' && oFile.value
-      ? {
-          sourceFile: oFile.value.sFileName,
-          plates: aChosenPlates.value.map((oPlate) => ({ index: oPlate.index, name: oPlate.name, minutes: oPlate.iPredictedMinutes ?? 0, grams: oPlate.aFilaments.reduce((fSum, oFilament) => fSum + oFilament.grams, 0) })),
-        }
-      : {}),
-    ...(sTab.value === 'manual'
-      ? { manual: { grams: Number(oManual.value.fGrams) || 0, pricePerKg: Number(oManual.value.fPricePerKg) || 0, minutes: (Number(oManual.value.iHours) || 0) * 60 + (Number(oManual.value.iMinutes) || 0), plates: Number(oManual.value.iPlates) || 1 } }
-      : {}),
-    units: Math.max(1, iUnits.value || 1),
-    finishingHours: Math.max(0, Number(fFinishingHours.value) || 0),
-    basis: { ...oBasis.value },
-    failureRate: oFailures.value.fRate,
-    circle: sCircle.value,
-    suggestedPrice: oSelected.fPrice,
-    price: oSelected.fPrice,
-    status: 'Pendiente',
-  })
-  bQuote.value = true
+const sToast = ref('')
+const oToastQuote = ref<Quote | null>(null)
+const bToast = computed({ get: () => !!sToast.value, set: (bValue: boolean) => void (bValue || (sToast.value = '')) })
+const bSaving = ref(false)
+
+/** Same source and same numbers as an existing quote: saving again would only duplicate it. */
+const sameQuote = (oLeft: Pick<Quote, 'source' | 'printId' | 'projectId' | 'sourceFile' | 'units' | 'finishingHours' | 'basis'>, oRight: Quote) =>
+  oLeft.source === oRight.source &&
+  oLeft.printId === oRight.printId &&
+  oLeft.projectId === oRight.projectId &&
+  oLeft.sourceFile === oRight.sourceFile &&
+  oLeft.units === oRight.units &&
+  oLeft.finishingHours === oRight.finishingHours &&
+  Math.abs(oLeft.basis.fFilament + oLeft.basis.fElectricity + oLeft.basis.fAmortization - (oRight.basis.fFilament + oRight.basis.fElectricity + oRight.basis.fAmortization)) < 0.005
+
+/** Saves the result as a draft at once; it is edited and published from the list. */
+async function saveDraft() {
+  if (!oBasis.value || bSaving.value) return
+  bSaving.value = true
+  try {
+    const sSource: QuoteSource = sTab.value === 'print' ? (oProject.value ? 'project' : 'print') : sTab.value
+    const oQuote = createRecord<Quote>({
+      title: sSourceTitle.value,
+      date: sToday,
+      source: sSource,
+      ...(oProject.value && sTab.value === 'print' ? { projectId: oProject.value.id } : {}),
+      ...(oPrint.value && sTab.value === 'print' ? { printId: oPrint.value.id } : {}),
+      ...(sTab.value === 'file' && oFile.value
+        ? {
+            sourceFile: oFile.value.sFileName,
+            plates: aChosenPlates.value.map((oPlate) => ({ index: oPlate.index, name: oPlate.name, minutes: oPlate.iPredictedMinutes ?? 0, grams: oPlate.aFilaments.reduce((fSum, oFilament) => fSum + oFilament.grams, 0) })),
+          }
+        : {}),
+      ...(sTab.value === 'manual'
+        ? { manual: { grams: Number(oManual.value.fGrams) || 0, pricePerKg: Number(oManual.value.fPricePerKg) || 0, minutes: (Number(oManual.value.iHours) || 0) * 60 + (Number(oManual.value.iMinutes) || 0), plates: Number(oManual.value.iPlates) || 1 } }
+        : {}),
+      units: Math.max(1, iUnits.value || 1),
+      finishingHours: Math.max(0, Number(fFinishingHours.value) || 0),
+      basis: { ...oBasis.value },
+      failureRate: oFailures.value.fRate,
+      published: false,
+    })
+    const oTwin = oDataStore.oData?.quotes.find((oCandidate) => sameQuote(oQuote, oCandidate))
+    if (oTwin) {
+      oToastQuote.value = oTwin
+      sToast.value = `Ya existe un presupuesto igual: «${oTwin.title}».`
+      return
+    }
+    await oDataStore.upsert('quotes', oQuote)
+    oToastQuote.value = oQuote
+    sToast.value = `Borrador guardado: «${oQuote.title}».`
+  } finally {
+    bSaving.value = false
+  }
 }
 const openQuote = (oQuote: Quote) => {
   oQuoteToEdit.value = oQuote
   bQuote.value = true
 }
+const openToastQuote = () => {
+  const oQuote = oDataStore.oData?.quotes.find((oCandidate) => oCandidate.id === oToastQuote.value?.id)
+  sToast.value = ''
+  if (oQuote) openQuote(oQuote)
+}
+/* Selling a quote opens the sale dialog with it */
+const sellQuote = (oQuote: Quote) => sell({ quoteId: oQuote.id })
+
+async function runPublish() {
+  try {
+    sToast.value = await publish()
+  } catch (oError) {
+    sToast.value = oError instanceof Error ? oError.message : String(oError)
+  }
+  oToastQuote.value = null
+}
 
 /* ── Saved quotes ───────────────────────────────────────────────────── */
 const aSaved = computed(() => [...(oDataStore.oData?.quotes ?? [])].sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt)))
-const STATUS_COLOR: Record<QuoteStatus, string> = { Pendiente: 'info', Aceptado: 'success', Rechazado: 'pending' }
-const circleName = (sKey: CircleKey) => oRules.value.circles.find((oCircle) => oCircle.key === sKey)?.name ?? sKey
-const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('quotes', touch<Quote>({ ...oQuote, status: sStatus }))
+const tierSummary = (oQuote: Quote) =>
+  tierPrices(oQuote, oRules.value)
+    .map((oTier) => `${oTier.oCircle.publicName} ${formatEur(oTier.oQuote.fPrice)}`)
+    .join(' · ')
+const statusOf = (oQuote: Quote) => mQuoteStatus.value.get(oQuote.id) ?? (oQuote.published ? 'changed' : 'draft')
 </script>
 
 <template>
@@ -299,7 +345,7 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
               />
             </v-col>
             <v-col cols="6">
-              <v-text-field v-model.number="fFinishingHours" type="number" min="0" step="0.25" label="Acabado o pintura" suffix="h/ud" :hint="`A ${formatNumber(oRules.finishingRate)} €/h, según el círculo`" persistent-hint />
+              <v-text-field v-model.number="fFinishingHours" type="number" min="0" step="0.25" label="Acabado o pintura" suffix="h/ud" :hint="`A ${formatNumber(oRules.finishingRate)} €/h, según el tier`" persistent-hint />
             </v-col>
           </v-row>
           <div class="text-caption text-medium-emphasis mt-3">
@@ -333,31 +379,18 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
             text="No permite vender las impresiones del modelo. Los precios valen como referencia de coste."
           />
 
-          <div class="text-subtitle-2 mt-5 mb-2">Precio por círculo</div>
-          <div class="circles" role="radiogroup" aria-label="Círculo del cliente">
+          <div class="text-subtitle-2 mt-5 mb-2">Precio por tier</div>
+          <div class="circles" aria-label="Precio por tier">
             <div v-if="!smAndDown" class="circle circle--head text-caption text-medium-emphasis">
-              <span />
-              <span>Círculo</span>
+              <span>Tier</span>
               <span class="text-right">Por unidad</span>
               <span class="text-right">Total</span>
               <span class="text-right">Beneficio/ud</span>
               <span class="text-right">Margen</span>
             </div>
-            <div
-              v-for="oQuote in aQuotes"
-              :key="oQuote.oCircle.key"
-              class="circle"
-              :class="{ 'circle--active': sCircle === oQuote.oCircle.key }"
-              role="radio"
-              :aria-checked="sCircle === oQuote.oCircle.key"
-              tabindex="0"
-              @click="sCircle = oQuote.oCircle.key"
-              @keydown.enter.prevent="sCircle = oQuote.oCircle.key"
-              @keydown.space.prevent="sCircle = oQuote.oCircle.key"
-            >
-              <v-icon :icon="sCircle === oQuote.oCircle.key ? mdiRadioboxMarked : mdiRadioboxBlank" :color="sCircle === oQuote.oCircle.key ? 'primary' : undefined" size="22" class="justify-self-center" />
+            <div v-for="oQuote in aQuotes" :key="oQuote.oCircle.key" class="circle">
               <span class="circle__name">
-                <span class="font-weight-medium">{{ oQuote.oCircle.name }}</span>
+                <span class="font-weight-medium">{{ tierLabel(oQuote.oCircle) }}</span>
                 <span class="circle__parts">{{ oQuote.aLines.map((oLine) => LINE_SHORT[oLine.sKey]).join(' · ') }}<template v-if="oQuote.oCircle.marginPct"> · +{{ oQuote.oCircle.marginPct }} %</template><template v-if="oQuote.oCircle.commissionPct"> · comisión {{ oQuote.oCircle.commissionPct }} %</template><template v-if="oQuote.bAtMinimum"> · mínimo</template></span>
                 <span v-if="smAndDown" class="circle__parts text-tabular">
                   Total {{ formatEur(oQuote.fTotal) }} · beneficio <span :class="{ 'text-error': oQuote.fProfit < -0.004 }">{{ sSigned(oQuote.fProfit) }}</span>/ud
@@ -374,8 +407,9 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
           <div class="text-caption text-medium-emphasis mt-2">
             El beneficio descuenta filamento, luz, amortización, fallos esperados, embalaje y comisión; el acabado cuenta como paga del trabajo.
           </div>
-          <div class="d-flex justify-end mt-4">
-            <v-btn color="primary" variant="flat" :prepend-icon="mdiCalculatorVariantOutline" @click="newQuote">Guardar presupuesto</v-btn>
+          <div class="d-flex flex-wrap align-center justify-end ga-3 mt-4">
+            <span class="text-caption text-medium-emphasis">Se guarda como borrador con el precio de cada tier.</span>
+            <v-btn color="primary" variant="flat" :prepend-icon="mdiContentSaveOutline" :loading="bSaving" @click="saveDraft">Guardar presupuesto</v-btn>
           </div>
         </v-card>
         <v-card v-else border flat class="pa-8 text-center text-medium-emphasis">
@@ -385,33 +419,34 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
     </v-row>
 
     <!-- Saved quotes -->
-    <div class="text-h6 mt-8 mb-3">Presupuestos</div>
+    <div class="d-flex flex-wrap align-center ga-2 mt-8 mb-3">
+      <div class="text-h6">Presupuestos</div>
+      <v-spacer />
+      <SharePricesMenu @copied="sToast = $event" />
+      <v-btn variant="tonal" color="primary" :prepend-icon="mdiCloudUploadOutline" :loading="bPublishing" :disabled="iPending === 0" @click="runPublish">
+        Publicar<template v-if="iPending">&nbsp;({{ iPending }})</template>
+      </v-btn>
+    </div>
     <v-card v-if="aSaved.length" border flat>
       <div v-for="oQuote in aSaved" :key="oQuote.id" class="saved" role="button" tabindex="0" @click="openQuote(oQuote)" @keydown.enter="openQuote(oQuote)">
         <div class="saved__main">
           <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
-          <div class="text-caption text-medium-emphasis text-truncate">
-            {{ formatDate(oQuote.date) }} · {{ circleName(oQuote.circle) }}<template v-if="oQuote.customer"> · {{ oQuote.customer }}</template>
-          </div>
+          <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ tierSummary(oQuote) }}</div>
         </div>
-        <div class="saved__price text-tabular">
-          <strong>{{ formatEur(oQuote.price * oQuote.units) }}</strong>
-          <span class="text-caption text-medium-emphasis text-no-wrap">{{ oQuote.units === 1 ? 'una unidad' : `${oQuote.units} × ${formatEur(oQuote.price)}` }}</span>
-        </div>
-        <v-menu>
-          <template #activator="{ props: oMenuProps }">
-            <v-chip v-bind="oMenuProps" size="small" variant="tonal" :color="STATUS_COLOR[oQuote.status]" @click.stop>{{ oQuote.status }}</v-chip>
-          </template>
-          <v-list density="compact">
-            <v-list-item v-for="sStatus in ['Pendiente', 'Aceptado', 'Rechazado'] as QuoteStatus[]" :key="sStatus" :title="sStatus" @click="setStatus(oQuote, sStatus)" />
-          </v-list>
-        </v-menu>
+        <v-chip size="small" variant="tonal" :color="GALLERY_STATUS_COLOR[statusOf(oQuote)]" class="flex-none">{{ QUOTE_STATUS_TEXT[statusOf(oQuote)] }}</v-chip>
       </div>
     </v-card>
     <v-card v-else border flat class="pa-6 text-center text-medium-emphasis">Sin presupuestos guardados.</v-card>
+    <div class="text-caption text-medium-emphasis mt-2">
+      Los borradores solo se ven aquí. Los publicados salen en las listas de precios de la galería, una por tier, que se comparten con «Compartir precios».
+    </div>
 
     <PricingRulesDialog v-model="bRules" />
-    <QuoteDialog v-model="bQuote" :o-quote="oQuoteToEdit" />
+    <QuoteDialog v-model="bQuote" :o-quote="oQuoteToEdit" @sell="sellQuote" />
+    <v-snackbar v-model="bToast" :timeout="6000">
+      {{ sToast }}
+      <template v-if="oToastQuote" #actions><v-btn variant="text" color="primary" @click="openToastQuote">Abrir</v-btn></template>
+    </v-snackbar>
   </div>
   <v-skeleton-loader v-else type="card" />
 </template>
@@ -483,12 +518,11 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
 }
 .circle {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 96px 96px 104px 64px;
+  grid-template-columns: minmax(0, 1fr) 96px 96px 104px 64px;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 2px;
+  padding: 6px 10px;
   border-radius: 10px;
-  cursor: pointer;
 }
 .circle--head {
   cursor: default;
@@ -497,14 +531,6 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
 }
 .circle + .circle:not(.circle--head) {
   margin-top: 2px;
-}
-.circle:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 1px;
-}
-.circle--active {
-  background: rgba(var(--v-theme-primary), 0.1);
-  box-shadow: inset 0 0 0 1px rgba(var(--v-theme-primary), 0.45);
 }
 .circle__name {
   display: flex;
@@ -542,6 +568,9 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
   flex: 1 1 auto;
   min-width: 0;
 }
+.flex-none {
+  flex: none;
+}
 .saved__price {
   display: flex;
   flex-direction: column;
@@ -550,7 +579,7 @@ const setStatus = (oQuote: Quote, sStatus: QuoteStatus) => oDataStore.upsert('qu
 }
 @media (max-width: 959px) {
   .circle {
-    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 </style>

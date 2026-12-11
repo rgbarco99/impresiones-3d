@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useOpenGuard } from '../composables/useOpenGuard'
 import {
   mdiBellOutline,
   mdiCartOutline,
@@ -24,6 +25,7 @@ import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const bOpenGuard = useOpenGuard(bOpen)
 const oProps = defineProps<{ oFilament: Filament | null }>()
 
 const oDataStore = useDataStore()
@@ -168,7 +170,7 @@ const addWeighing = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="bOpen" max-width="1180" :fullscreen="smAndDown" scrollable>
+  <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="1180" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <!-- Header: spool, name and status -->
       <div class="editor__head">
