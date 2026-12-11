@@ -1,6 +1,7 @@
 import {
   mdiAlbum,
   mdiCalculator,
+  mdiCashRegister,
   mdiCart,
   mdiChartBar,
   mdiCog,
@@ -101,6 +102,15 @@ export const SECTIONS: Section[] = [
     phase: 5,
     ready: false,
     summary: 'Precio de venta a partir del coste real, fallos, acabado, embalaje, margen y comisión.',
+  },
+  {
+    path: '/ventas',
+    name: 'sales',
+    title: 'Ventas',
+    icon: mdiCashRegister,
+    phase: 6,
+    ready: false,
+    summary: 'Ventas enlazadas a impresiones y piezas, con precio según el círculo del cliente, margen real y lo pendiente de cobro.',
   },
   { path: '/ajustes', name: 'settings', title: 'Ajustes', icon: mdiCog, phase: 0, ready: true, summary: 'Tarifas, consumo, amortización y acceso.' },
 ]

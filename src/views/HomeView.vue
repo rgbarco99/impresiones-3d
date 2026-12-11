@@ -64,7 +64,10 @@ const aPhases = [
   { iPhase: 2, sTitle: 'Importador .3mf', sText: 'Placas, imágenes, bobinas propuestas, desglose de purga desde el G-code y reimportación tras volver a laminar.' },
   { iPhase: 3, sTitle: 'Estadísticas', sText: 'Costes, horas, fallos, consumo, purga, stock y amortización; botones rápidos.' },
   { iPhase: 4, sTitle: 'Galería', sText: 'Publicación sin costes y compartir.' },
-  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta y presupuestos.' },
+  { iPhase: 5, sTitle: 'Calculadora', sText: 'Precio de venta por círculo de cliente y presupuestos desde un .gcode.3mf.' },
+  { iPhase: 6, sTitle: 'Ventas', sText: 'Ventas en segundos desde una impresión o pieza, margen real, encargos y cobros.' },
+  { iPhase: 7, sTitle: 'Automatización', sText: 'Menos pasos y más datos propuestos solos. Por plantear.' },
+  { iPhase: 8, sTitle: 'Bambu Studio y Bambu Lab', sText: 'Hasta dónde enlazar con Bambu Studio y la cuenta de Bambu Lab. Por investigar.' },
 ]
 </script>
 

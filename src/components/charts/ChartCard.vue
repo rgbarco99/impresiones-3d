@@ -10,19 +10,23 @@ export interface TableColumn {
   bNumeric?: boolean
 }
 
-defineProps<{
-  sTitle: string
-  sSubtitle?: string
-  sIcon?: string
-  aColumns?: TableColumn[]
-  aRows?: Record<string, string | number>[]
-}>()
+withDefaults(
+  defineProps<{
+    sTitle: string
+    sSubtitle?: string
+    sIcon?: string
+    aColumns?: TableColumn[]
+    aRows?: Record<string, string | number>[]
+    bFill?: boolean // fill the grid cell; off for cards stacked in one column, which grow with their content
+  }>(),
+  { bFill: true },
+)
 
 const bTable = ref(false)
 </script>
 
 <template>
-  <v-card border flat class="chart-card">
+  <v-card border flat class="chart-card" :class="{ 'chart-card--fill': bFill }">
     <div class="chart-card__head">
       <v-icon v-if="sIcon" :icon="sIcon" size="20" color="primary" class="mt-1" />
       <div class="chart-card__titles">
@@ -64,6 +68,9 @@ const bTable = ref(false)
 .chart-card {
   display: flex;
   flex-direction: column;
+  flex: none;
+}
+.chart-card--fill {
   height: 100%;
 }
 .chart-card__head {

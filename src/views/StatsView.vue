@@ -492,7 +492,7 @@ function dueOf(oState: NonNullable<typeof oMaintenance.value>['aNext'][number]):
       </v-col>
 
       <v-col cols="12" lg="5" class="d-flex flex-column ga-4">
-        <ChartCard v-if="oAmortization" :s-icon="mdiScaleBalance" s-title="Amortización" :s-subtitle="`Valor a amortizar: ${formatEur(oAmortization.fBase)}`">
+        <ChartCard :b-fill="false" v-if="oAmortization" :s-icon="mdiScaleBalance" s-title="Amortización" :s-subtitle="`Valor a amortizar: ${formatEur(oAmortization.fBase)}`">
           <div class="d-flex align-baseline ga-2 text-tabular">
             <span class="mini-figures__value">{{ formatEur(oAmortization.fCharged) }}</span>
             <span class="text-body-2 text-medium-emphasis">cubiertos ({{ sPct(oAmortization.fCoveredPct, 1) }}); faltan {{ formatEur(Math.max(0, oAmortization.fBase - oAmortization.fCharged)) }}</span>
@@ -509,7 +509,7 @@ function dueOf(oState: NonNullable<typeof oMaintenance.value>['aNext'][number]):
           </div>
         </ChartCard>
 
-        <ChartCard v-if="oMaintenance" :s-icon="mdiWrench" s-title="Mantenimiento" :s-subtitle="oMaintenance.iScheduled ? `${oMaintenance.iOnTime} de ${oMaintenance.iScheduled} tareas periódicas al día` : 'Sin tareas periódicas'">
+        <ChartCard :b-fill="false" v-if="oMaintenance" :s-icon="mdiWrench" s-title="Mantenimiento" :s-subtitle="oMaintenance.iScheduled ? `${oMaintenance.iOnTime} de ${oMaintenance.iScheduled} tareas periódicas al día` : 'Sin tareas periódicas'">
           <div v-if="oMaintenance.iScheduled" class="meter meter--wide mb-3" style="--meter-color: rgb(var(--v-theme-success))" role="img" :aria-label="`${sPct(oMaintenance.fCompliance)} de cumplimiento`">
             <span :style="{ width: `${Math.max(1, oMaintenance.fCompliance * 100)}%` }" />
           </div>
@@ -522,6 +522,7 @@ function dueOf(oState: NonNullable<typeof oMaintenance.value>['aNext'][number]):
 
         <ChartCard
           v-if="oShopping"
+          :b-fill="false"
           :s-icon="mdiCart"
           s-title="Compras"
           :s-subtitle="oShopping.fComparedMax > 0 ? `Lo comprado con precio previsto costó ${formatEur(oShopping.fComparedActual)} frente a un máximo de ${formatEur(oShopping.fComparedMax)}` : undefined"
