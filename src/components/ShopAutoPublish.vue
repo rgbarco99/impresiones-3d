@@ -1,21 +1,22 @@
 <script setup lang="ts">
-/* Publishes the shop by itself when what opens it changes: invitations (code,
-   tier, name), discount codes or the shop texts. Only after a sync with GitHub
+/* Publishes the shop by itself when what opens it changes (invitations with
+   their tier and name, discount codes, the shop texts) or the units ready of a
+   published piece (set aside in its quote, less the ones sold). Only after a sync with GitHub
    (never from an old local copy), only if the shop is in use, and a failed
    publish is not retried until something changes again. Cards still wait for
    «Publicar tienda» in Galería. Also checks once what is online. */
 import { computed, watch } from 'vue'
 import { oShopLive, watchDeploy } from '../composables/shopLive'
 import { usePublish } from '../composables/usePublish'
-import { accessHash } from '../domain/shopCatalog'
+import { liveHash } from '../domain/shopCatalog'
 import { useDataStore } from '../stores/data'
 
 const PUBLISH_DELAY_MS = 2500
 
 const oDataStore = useDataStore()
 const { publish, bPublishing } = usePublish()
-const sCurrent = computed(() => (oDataStore.oData ? accessHash(oDataStore.oData) : ''))
-const sPublished = computed(() => oDataStore.oData?.settings.shop?.accessHash ?? '')
+const sCurrent = computed(() => (oDataStore.oData ? liveHash(oDataStore.oData) : ''))
+const sPublished = computed(() => oDataStore.oData?.settings.shop?.liveHash ?? '')
 const bInUse = computed(() => {
   const oData = oDataStore.oData
   return !!oData && (!!oData.settings.shop?.publishedAt || oData.customers.some((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked))

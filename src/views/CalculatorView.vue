@@ -38,6 +38,7 @@ import {
 } from '../domain/pricing'
 import { QUOTE_SHOP_TEXT, quoteShopState, quotesToPublish, type QuoteShopState } from '../domain/quoteShop'
 import { createRecord } from '../domain/records'
+import { itemStock, quoteStock } from '../domain/sales'
 import type { Print, Quote, QuoteSource } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile } from '../lib/threemf'
@@ -54,6 +55,7 @@ type SourceTab = 'print' | 'file' | 'manual'
 const sTab = ref<SourceTab>('print')
 const iUnits = ref(1)
 const fHandMinutes = ref(0)
+const iForSale = ref<number | null>(null) // units made and set aside for sale (the rest are kept)
 const bRules = ref(false)
 const sTier = ref<CircleKey>('customer')
 
@@ -103,7 +105,17 @@ const oProjectSummary = computed(() => (oProject.value && oDataStore.oData ? pro
 watch(sItemId, () => {
   iUnits.value = 1
   fHandMinutes.value = 0
+  iForSale.value = null
 })
+/** Made and not sold yet: the ceiling for the units set aside for sale (some may be kept). */
+const iUnsold = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return 0
+  if (oProject.value) return itemStock(oData, 'project', oProject.value.id, mCosts.value).iAvailable
+  if (oPrint.value) return itemStock(oData, 'print', oPrint.value.id, mCosts.value).iAvailable
+  return 0
+})
+const iForSaleClean = computed(() => Math.max(0, Math.round(Number(iForSale.value) || 0)))
 // ?impresion=<id> opens the calculator on a print or piece
 watch(
   () => [oRoute.query.impresion, oDataStore.oData] as const,
@@ -345,6 +357,7 @@ const sameQuote = (oLeft: Quote, oRight: Quote) =>
   oLeft.sourceFile === oRight.sourceFile &&
   oLeft.units === oRight.units &&
   oLeft.handMinutes === oRight.handMinutes &&
+  (oLeft.forSale ?? 0) === (oRight.forSale ?? 0) &&
   JSON.stringify(oLeft.prices ?? {}) === JSON.stringify(oRight.prices ?? {}) &&
   Math.abs(oLeft.basis.fFilament + oLeft.basis.fElectricity + oLeft.basis.fAmortization - (oRight.basis.fFilament + oRight.basis.fElectricity + oRight.basis.fAmortization)) < 0.005
 
@@ -374,6 +387,7 @@ async function saveDraft() {
       basis: { ...oBasis.value },
       failureRate: oFailures.value.fRate,
       ...(Object.keys(oTypedPrices.value).length ? { prices: { ...oTypedPrices.value } } : {}),
+      ...(sTab.value === 'print' && iForSaleClean.value > 0 ? { forSale: iForSaleClean.value, forSaleAt: new Date().toISOString() } : {}),
     })
     const oTwin = oDataStore.oData?.quotes.find((oCandidate) => sameQuote(oQuote, oCandidate))
     if (oTwin) {
@@ -428,6 +442,7 @@ function resetCalculator() {
   mTyped.value = {}
   iUnits.value = 1
   fHandMinutes.value = 0
+  iForSale.value = null
 }
 
 /* The step-by-step breakdown stays folded unless it was left open */
@@ -484,7 +499,8 @@ const tierSummary = (oQuote: Quote) =>
   tierPrices(oQuote, oRules.value)
     .map((oTier) => `${oTier.oCircle.publicName} ${formatEur(oTier.oQuote.fPrice)}`)
     .join(' · ')
-const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.units} uds`)
+const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud por pedido' : `${oQuote.units} uds por pedido`)
+const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ?? [])
 </script>
 
 <template>
@@ -625,17 +641,29 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
             <v-divider class="my-4" />
             <div class="text-subtitle-2 mb-3 d-flex align-center ga-2"><v-icon :icon="mdiHandBackRightOutline" size="18" />Pedido y tu tiempo</div>
             <v-row dense>
-              <v-col cols="6">
+              <v-col cols="6" :md="sTab === 'print' ? 4 : 6">
                 <v-text-field
                   v-model.number="iUnits"
                   type="number"
                   min="1"
-                  :label="sTab === 'print' ? 'Unidades del pedido' : 'Piezas que salen'"
-                  :hint="sTab === 'print' ? 'La preparación se reparte entre ellas' : 'El coste del fichero se reparte entre ellas'"
+                  :label="sTab === 'print' ? 'Unidades por pedido' : 'Piezas que salen'"
+                  :hint="sTab === 'print' ? 'Se piden juntas: la preparación se reparte' : 'El coste del fichero se reparte entre ellas'"
                 />
               </v-col>
-              <v-col cols="6">
-                <v-text-field v-model.number="fHandMinutes" type="number" min="0" step="1" label="Trabajo extra en esta pieza" suffix="min/ud" hint="Montaje, pegado, lijado, pintura…" />
+              <v-col cols="6" :md="sTab === 'print' ? 4 : 6">
+                <v-text-field v-model.number="fHandMinutes" type="number" min="0" step="1" label="Trabajo extra" suffix="min/ud" hint="Montaje, pegado, pintura…" />
+              </v-col>
+              <v-col v-if="sTab === 'print'" cols="12" md="4">
+                <v-text-field
+                  v-model.number="iForSale"
+                  type="number"
+                  min="0"
+                  :max="iUnsold || undefined"
+                  label="Listas para vender"
+                  placeholder="0"
+                  :hint="`De ${iUnsold} sin vender. En la tienda: «Lista ya»`"
+                  :error-messages="iForSaleClean > iUnsold ? `Solo hay ${iUnsold} sin vender` : undefined"
+                />
               </v-col>
             </v-row>
             <div class="hands mt-3 text-tabular">
@@ -828,7 +856,7 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
           <PrintThumb :o-print="thumbOfQuote(oQuote)" :i-size="44" />
           <div class="saved__main">
             <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
-            <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }} · {{ tierSummary(oQuote) }}</div>
+            <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }}<template v-if="readyOf(oQuote)"> · {{ readyOf(oQuote) === 1 ? '1 lista' : `${readyOf(oQuote)} listas` }}</template> · {{ tierSummary(oQuote) }}</div>
             <div v-if="stateOf(oQuote) === 'changed'" class="text-caption text-medium-emphasis">{{ QUOTE_SHOP_TEXT.changed }}</div>
           </div>
           <div class="saved__action" @click.stop @keydown.enter.stop>
@@ -1137,7 +1165,6 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
   background: var(--chart-cost);
 }
 .ladder__bar--labor,
-.ladder__bar--machine,
 .ladder__bar--margin {
   background: var(--chart-earn);
 }

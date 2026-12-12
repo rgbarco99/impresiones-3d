@@ -50,6 +50,13 @@ describe.skipIf(!sDir || !existsSync(sDir))('readSliceShot with real screenshots
     expect(oShot?.modelG).toBe(196.12)
   }, 60_000)
 
+  it('Bambu Studio, one black filament, only the Modelo column', async () => {
+    const oShot = await readSliceShot(load('studio4.png'), oEngine)
+    console.log(JSON.stringify(oShot))
+    expect(oShot).toMatchObject({ kind: 'studio', minutes: 34, modelG: 15.8, purgeG: 0, warnings: [] })
+    expect(oShot?.filaments[0]).toMatchObject({ grams: 15.8, colorHex: '#000000' })
+  }, 60_000)
+
   it('Bambu Studio, three filaments, long print', async () => {
     const oShot = await readSliceShot(load('studio3.png'), oEngine)
     console.log(JSON.stringify(oShot))

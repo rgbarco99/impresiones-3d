@@ -261,7 +261,8 @@ export interface ShopSettings {
   secret?: string // derives the photo keys; never published
   publishedAt?: IsoDateTime
   publishedHash?: string // fingerprint of the published catalogue
-  accessHash?: string // fingerprint of invitations, tiers, codes and texts when published
+  accessHash?: string // fingerprint of invitations, tiers, codes and texts when published (before liveHash)
+  liveHash?: string // fingerprint of what goes online by itself: access and units ready, when published
   snapshot?: ShopSnapshot // what the inbox checks orders against
 }
 
@@ -289,6 +290,8 @@ export interface Quote extends BaseRecord {
   basis: CostBasis
   failureRate: number
   prices?: Partial<Record<CircleKey, number>> // per unit, fixed by hand; the other tiers follow the rules
+  forSale?: number // units made and set aside for sale when quoting (the shop shows them as «Lista ya»)
+  forSaleAt?: IsoDateTime // when forSale was set: later sales of the piece are taken off it
   notes?: string
 }
 

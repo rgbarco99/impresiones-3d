@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+reset_shop_data(keep_cards=True)  # the steps count the quotes, cards and sales they create
 PHOTO = '/home/claude/scripts/fixtures/foto-pieza.png'
 APP = '/home/claude/impresiones-3d'
 
@@ -163,7 +164,9 @@ try:
     for secret in ['Busto', 'Ghostface', 'Laura', 'LAURA50', 'AMIGOS10', '127.0.0.1', 'Taller']:
         assert secret not in raw, secret
     assert not any(k.startswith('public/galeria/') for k in pub)
-    assert sum(1 for k in pub if k.endswith('.bin')) == 3, pub.keys()
+    # Own photos are encrypted (web covers stay as links): Busto's own photos in the real data + Ghostface's upload
+    busto_own = sum(1 for ph in [c for c in data('gallery') if c['title'] == 'Busto Spider-Man'][0]['photos'] if ph.startswith('photos/'))
+    assert sum(1 for k in pub if k.endswith('.bin')) == busto_own + 1, (busto_own, pub.keys())
     for k, v in pub.items():
         if k.endswith('.bin'): assert b'WEBP' not in (v if isinstance(v, bytes) else v.encode('latin1'))
     snap = data('settings')['shop']['snapshot']

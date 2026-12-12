@@ -96,6 +96,24 @@ export interface Stock {
   iAvailable: number
 }
 
+/**
+ * Units ready for sale from a quote: the ones set aside when quoting, less the units
+ * of that print or piece sold since. Units kept for oneself never count.
+ */
+export function quoteStock(oQuote: Pick<Quote, 'source' | 'printId' | 'projectId' | 'forSale' | 'forSaleAt' | 'createdAt'>, aSales: Sale[]): number {
+  const iSetAside = Math.max(0, Math.round(oQuote.forSale ?? 0))
+  const sKind: ItemKind | null = oQuote.source === 'project' ? 'project' : oQuote.source === 'print' ? 'print' : null
+  const sId = sKind === 'project' ? oQuote.projectId : oQuote.printId
+  if (!iSetAside || !sKind || !sId) return 0
+  const sSince = oQuote.forSaleAt ?? oQuote.createdAt
+  let iSold = 0
+  for (const oSale of aSales) {
+    if (oSale.createdAt <= sSince) continue
+    for (const oLine of oSale.lines) if (lineItemId(oLine, sKind) === sId) iSold += Math.max(0, oLine.units || 0)
+  }
+  return Math.max(0, iSetAside - iSold)
+}
+
 export function itemStock(oData: Pick<DataSet, 'prints' | 'projects' | 'sales'>, sKind: ItemKind, sId: string, mCosts: Map<string, PrintCosts>, sExceptSaleId?: string): Stock {
   const iMade = madeUnits(oData, sKind, sId, mCosts)
   const iSold = soldUnits(oData.sales, sKind, sId, sExceptSaleId)

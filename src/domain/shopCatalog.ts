@@ -6,7 +6,7 @@
 import type { PrintCosts } from './calc'
 import { entryFilaments, entryPrints, hashText, type PublicColor } from './gallery'
 import { basisFromPrint, basisFromProject, orderFee, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
-import { itemStock } from './sales'
+import { quoteStock } from './sales'
 import type { ShopSnapshot, ShopTierTerms } from './shop'
 import type { DataSet, Filament, GalleryEntry, IsoDate } from './types'
 
@@ -106,19 +106,21 @@ export function entryPrices(
   return Object.fromEntries(tierPrices(oItem, oRules).map((oTier) => [oTier.oCircle.key, oTier.oQuote.fPrice]))
 }
 
+/** Units of a card ready now: the ones set aside in its quote, less those sold since. Without a quote, printed to order. */
+export function entryReady(oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes' | 'sales'>): number {
+  const oQuote = oEntry.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId) : undefined
+  return oQuote ? quoteStock(oQuote, oData.sales) : 0
+}
+
 /** The card as a shop piece, its photos still as repo paths or web addresses. */
-export function shopItem(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | 'projects' | 'sales'>, mFilaments: Map<string, Filament>, mCosts: Map<string, PrintCosts>): ShopItem {
+export function shopItem(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | 'projects' | 'quotes' | 'sales'>, mFilaments: Map<string, Filament>): ShopItem {
   const aPrints = entryPrints(oEntry, oData.prints)
   const { aMaterials, aColors } = entryFilaments(aPrints, mFilaments)
   const oProject = oEntry.projectId ? oData.projects.find((oCandidate) => oCandidate.id === oEntry.projectId) : undefined
   const iUnits = oProject ? Math.max(1, oProject.units || 1) : Math.max(1, aPrints[0]?.units || 1)
   const fMinutes = aPrints.reduce((fSum, oPrint) => fSum + oPrint.minutes, 0) / iUnits
   const sDate = aPrints.reduce<IsoDate>((sLatest, oPrint) => (oPrint.date > sLatest ? oPrint.date : sLatest), '') || oEntry.createdAt.slice(0, 10)
-  const iAvailable = oEntry.projectId
-    ? itemStock(oData, 'project', oEntry.projectId, mCosts).iAvailable
-    : oEntry.printId
-      ? itemStock(oData, 'print', oEntry.printId, mCosts).iAvailable
-      : 0
+  const iAvailable = entryReady(oEntry, oData)
   const oItem: ShopItem = {
     id: oEntry.id,
     title: oEntry.title.trim(),
@@ -140,7 +142,7 @@ export interface CatalogueRow {
   oEntry: GalleryEntry
   oItem: ShopItem
   oPrices: Partial<Record<CircleKey, number>> | null
-  sHash: string // what the card publishes, to spot changes
+  sHash: string // what was decided for the card (its fields, its quote, the rules), to spot changes
 }
 
 export interface Catalogue {
@@ -161,9 +163,9 @@ export function buildCatalogue(
   const aRows = oData.gallery
     .filter((oEntry) => oEntry.published)
     .map((oEntry) => {
-      const oItem = shopItem(oEntry, oData, mFilaments, mCosts)
+      const oItem = shopItem(oEntry, oData, mFilaments)
       const oPrices = entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
-      return { oEntry, oItem, oPrices, sHash: hashText(JSON.stringify({ oItem, oPrices })) }
+      return { oEntry, oItem, oPrices, sHash: cardHash(oEntry, oData, oRules) }
     })
     .sort((oLeft, oRight) => oRight.oItem.date.localeCompare(oLeft.oItem.date) || oLeft.oItem.title.localeCompare(oRight.oItem.title, 'es'))
   const oTerms = Object.fromEntries(oRules.circles.map((oCircle) => [oCircle.key, { fee: orderFee(oCircle, oRules), minOrder: oCircle.minOrder }])) as Record<CircleKey, ShopTierTerms>
@@ -173,6 +175,31 @@ export function buildCatalogue(
     tiers: oTerms,
   }
   return { aRows, oTerms, oSnapshot }
+}
+
+/**
+ * Fingerprint of what was decided for a card: its own fields, the quote its prices
+ * come from and the price rules. What follows by itself (real costs as prints are
+ * added, the failure rate of the last days, units sold, print dates) is left out:
+ * it goes online with the next publish and never shows as «Cambios sin publicar».
+ */
+export const CARD_HASH_VERSION = 'v2:'
+export function cardHash(oEntry: GalleryEntry, oData: Pick<DataSet, 'quotes'>, oRules: PricingSettings): string {
+  const oQuote = oEntry.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId) : undefined
+  const oCard = {
+    title: oEntry.title.trim(),
+    description: oEntry.description?.trim() ?? '',
+    photos: oEntry.photos.filter(Boolean),
+    designer: oEntry.designer?.trim() ?? '',
+    creditUrl: oEntry.creditUrl?.trim() ?? '',
+    license: oEntry.license?.trim() ?? '',
+    showPrintTime: oEntry.showPrintTime,
+    forSale: oEntry.forSale !== false,
+    printId: oEntry.printId ?? '',
+    projectId: oEntry.projectId ?? '',
+  }
+  const oPriceSource = oQuote ? { units: oQuote.units, handMinutes: oQuote.handMinutes, basis: oQuote.basis, failureRate: oQuote.failureRate, prices: oQuote.prices ?? {} } : null
+  return CARD_HASH_VERSION + hashText(JSON.stringify({ oCard, oPriceSource, sQuote: oEntry.quoteId ?? '', oRules }))
 }
 
 /** Fingerprint of everything a publish depends on besides the cards: invitations, discount codes, terms and texts. */
@@ -189,6 +216,15 @@ function accessParts(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'
 
 /** Changes here go online by themselves (useShopLive); cards wait for «Publicar tienda». */
 export const accessHash = (oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string => hashText(JSON.stringify(accessParts(oData)))
+
+/** What goes online by itself: access (invitations, codes, texts) and the units ready of each published card. */
+export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales'>): string {
+  const aReady = oData.gallery
+    .filter((oEntry) => oEntry.published)
+    .map((oEntry) => [oEntry.id, entryReady(oEntry, oData)])
+    .sort()
+  return hashText(JSON.stringify({ ...accessParts(oData), aReady }))
+}
 
 export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {
   return hashText(JSON.stringify({ aRows: oCatalogue.aRows.map((oRow) => oRow.sHash), oTerms: oCatalogue.oTerms, ...accessParts(oData) }))

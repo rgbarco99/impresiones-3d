@@ -5,7 +5,8 @@
 import type { PrintCosts } from './calc'
 import { type PricingSettings } from './pricing'
 import { createRecord } from './records'
-import { itemStock, lineBasis, lineForPrint, lineForProject, lineForQuote, newLineId, priceLine, saleFee } from './sales'
+import { lineBasis, lineForPrint, lineForProject, lineForQuote, newLineId, priceLine, saleFee } from './sales'
+import { entryReady } from './shopCatalog'
 import type { DataSet, IsoDate, Order, Sale, SaleLine } from './types'
 
 export const ORDER_STATUS_COLOR: Record<Order['status'], string> = { Nuevo: 'warning', Aceptado: 'success', Rechazado: 'error' }
@@ -45,10 +46,8 @@ export function saleFromOrder(
     oLine.suggestedPrice = oItem.unitPrice
     const oBasis = lineBasis(oLine, oData, mCosts)
     if (oBasis) oLine.unitCost = Math.round(priceLine(oBasis, sCircle, oRules, oLine.handMinutes, oQuote?.failureRate ?? fFailureRate).fUnitCost * 10000) / 10000
-    // Units ready now: only for a print or piece already made
-    const sKind = oLine.source === 'print' ? 'print' : oLine.source === 'project' ? 'project' : null
-    const sId = oLine.source === 'print' ? oLine.printId : oLine.projectId
-    if (!sKind || !sId || itemStock(oData, sKind, sId, mCosts).iAvailable < oItem.qty) bAllMade = false
+    // Ready now: the units set aside for sale in the card's quote, as the shop shows them
+    if (!oEntry || entryReady(oEntry, oData) < oItem.qty) bAllMade = false
     return oLine
   })
   const sOrdered: IsoDate = oOrder.createdAt.slice(0, 10)

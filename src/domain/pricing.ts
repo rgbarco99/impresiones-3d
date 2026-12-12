@@ -23,7 +23,7 @@ export interface PricingCircle {
   failures: boolean // surcharge for the failure rate of the recent period
   packaging: boolean // packing materials, once per order
   laborPct: number // share of your hourly rate charged for hands-on time (0–100)
-  machine: boolean // printer time at the machine rate
+  machine: boolean // the printer's extra per busy hour, on top of its amortization
   marginPct: number // share of the price kept as profit
   commissionPct: number // share of the price kept by a platform
   minOrder: number // minimum for a whole order
@@ -41,7 +41,7 @@ export interface HandMinutes {
 export interface PricingSettings {
   version: 2
   laborRate: number // € per hour of your hands-on time, what a stranger pays for it
-  machineRate: number // € per printer hour charged on top of its costs
+  machineRate: number // € per printer hour charged on top of its amortization (shown together as «Impresora»)
   packagingCost: number // € per order
   failureWindowDays: number
   minutes: HandMinutes
@@ -51,7 +51,7 @@ export interface PricingSettings {
 export const DEFAULT_PRICING: PricingSettings = {
   version: 2,
   laborRate: 15,
-  machineRate: 0.5,
+  machineRate: 0.2,
   packagingCost: 0.5,
   failureWindowDays: 90,
   minutes: { order: 10, plate: 5, piece: 3, delivery: 5 },
@@ -235,7 +235,7 @@ export function failureRate(aPrints: Print[], mCosts: Map<string, PrintCosts>, s
 
 /* ── Price per tier ─────────────────────────────────────────────────── */
 
-export type PriceLineKey = 'filament' | 'electricity' | 'amortization' | 'failures' | 'labor' | 'machine' | 'orderLabor' | 'packaging'
+export type PriceLineKey = 'filament' | 'electricity' | 'printer' | 'failures' | 'labor' | 'orderLabor' | 'packaging'
 
 export interface PriceLine {
   sKey: PriceLineKey
@@ -303,15 +303,18 @@ export function unitLines(oCircle: PricingCircle, oInput: Omit<QuoteInput, 'iUni
   const fFailures = oBasis.bFailuresIncluded ? 0 : fMachineCost * oInput.fFailureRate
   const aLines: PriceLine[] = [{ sKey: 'filament', sLabel: 'Filamento', fValue: oBasis.fFilament, sDetail: `${Math.round(oBasis.fGrams * 10) / 10} g`.replace('.', ',') }]
   if (oCircle.electricity) aLines.push({ sKey: 'electricity', sLabel: 'Luz', fValue: oBasis.fElectricity })
-  if (oCircle.amortization) aLines.push({ sKey: 'amortization', sLabel: 'Amortización', fValue: oBasis.fAmortization })
+  // Printer: its amortization (a cost) plus, in the tiers that pay it, an extra per hour it is busy
+  const fAmortization = oCircle.amortization ? oBasis.fAmortization : 0
+  const fBusy = oCircle.machine && oRules.machineRate > 0 ? (oBasis.fMinutes / 60) * oRules.machineRate : 0
+  if (fAmortization > 0 || fBusy > 0) {
+    const aParts = [fAmortization > 0 ? `amortización ${sEur(fAmortization)}` : '', fBusy > 0 ? `${sEur(oRules.machineRate)}/h extra` : ''].filter(Boolean)
+    aLines.push({ sKey: 'printer', sLabel: 'Impresora', fValue: fAmortization + fBusy, sDetail: `${sHours(oBasis.fMinutes)}: ${aParts.join(' + ')}` })
+  }
   if (oCircle.failures && fFailures > 0) aLines.push({ sKey: 'failures', sLabel: 'Fallos esperados', fValue: fFailures, sDetail: `${Math.round(oInput.fFailureRate * 1000) / 10} %`.replace('.', ',') })
   const fMinutes = unitHandMinutes(oBasis, oInput.fHandMinutes, oRules.minutes)
   if (oCircle.laborPct > 0 && fMinutes > 0) {
     const fRate = (oRules.laborRate * oCircle.laborPct) / 100
     aLines.push({ sKey: 'labor', sLabel: 'Tu tiempo', fValue: (fMinutes / 60) * fRate, sDetail: `${sMin(fMinutes)} a ${sEur(fRate)}/h` })
-  }
-  if (oCircle.machine && oRules.machineRate > 0 && oBasis.fMinutes > 0) {
-    aLines.push({ sKey: 'machine', sLabel: 'Uso de la impresora', fValue: (oBasis.fMinutes / 60) * oRules.machineRate, sDetail: `${sHours(oBasis.fMinutes)} a ${sEur(oRules.machineRate)}/h` })
   }
   return aLines
 }

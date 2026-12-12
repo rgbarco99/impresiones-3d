@@ -20,15 +20,18 @@ const oData = {
 describe('orders', () => {
   it('turns an order into a sale with the prices the customer saw', () => {
     const oSale = saleFromOrder(oOrder, oData, mCosts, DEFAULT_PRICING, 0)
-    expect(oSale).toMatchObject({ customerId: 'ana', circle: 'friend', status: 'Lista', paid: false, orderFee: 1.5, discount: 0.75, discountCode: 'AMIGOS', orderId: 'o1', orderedAt: '2026-12-11', date: '2026-12-11' })
+    // Printed but nothing set aside for sale in a quote: to print
+    expect(oSale).toMatchObject({ customerId: 'ana', circle: 'friend', status: 'Encargada', paid: false, orderFee: 1.5, discount: 0.75, discountCode: 'AMIGOS', orderId: 'o1', orderedAt: '2026-12-11', date: '2026-12-11' })
     expect(oSale.lines[0]).toMatchObject({ source: 'print', printId: 'p1', units: 2, price: 3 })
     expect(oSale.lines[0].unitCost).toBeCloseTo(0.7, 4) // 2,80 € over 4 units
     expect(saleTotals(oSale).fCharged).toBe(6.75)
     expect(oSale.notes).toContain('Calle Mayor 1')
   })
-  it('is an order to print when there are not enough units made', () => {
-    const oSale = saleFromOrder({ ...oOrder, items: [{ ...oOrder.items[0], qty: 5 }] }, oData, mCosts, DEFAULT_PRICING, 0)
-    expect(oSale.status).toBe('Encargada')
+  it('is ready when the card quote set enough units aside, and to print otherwise', () => {
+    const oQuote = { id: 'q1', createdAt: '2026-12-10T00:00:00Z', updatedAt: '', title: 'Llavero', date: '2026-12-10', source: 'print' as const, printId: 'p1', units: 1, handMinutes: 0, basis: { fFilament: 0.5, fElectricity: 0.05, fAmortization: 0.15, fMinutes: 15, fGrams: 10, bFailuresIncluded: false, bEstimated: false }, failureRate: 0, forSale: 3 }
+    const oWithQuote = { ...oData, gallery: [{ ...oEntry, quoteId: 'q1' }], quotes: [oQuote] }
+    expect(saleFromOrder(oOrder, oWithQuote, mCosts, DEFAULT_PRICING, 0).status).toBe('Lista')
+    expect(saleFromOrder({ ...oOrder, items: [{ ...oOrder.items[0], qty: 5 }] }, oWithQuote, mCosts, DEFAULT_PRICING, 0).status).toBe('Encargada')
   })
   it('writes phone numbers for WhatsApp', () => {
     expect(whatsappNumber('600 11 22 33')).toBe('34600112233')

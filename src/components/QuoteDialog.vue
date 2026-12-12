@@ -7,6 +7,7 @@ import { useDisplay } from 'vuetify'
 import { useOpenGuard } from '../composables/useOpenGuard'
 import { pricingOf, tierLabel, tierPrices, type CircleKey } from '../domain/pricing'
 import { cloneRecord, touch } from '../domain/records'
+import { quoteStock } from '../domain/sales'
 import type { Quote } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -67,6 +68,17 @@ const sSource = computed(() => {
 const bExisting = computed(() => !!oDataStore.oData?.quotes.some((oQuote) => oQuote.id === oDraft.value?.id))
 const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
 
+/* Units set aside for sale: only for something already printed; a new figure counts sales from now */
+const bMade = computed(() => !!oDraft.value && ((oDraft.value.source === 'print' && !!oDraft.value.printId) || (oDraft.value.source === 'project' && !!oDraft.value.projectId)))
+const sReadyHint = computed(() => {
+  const oQuote = oDraft.value
+  if (!oQuote) return ''
+  const iSaved = Math.max(0, Math.round(oProps.oQuote?.forSale ?? 0))
+  if (!iSaved || Math.round(Number(oQuote.forSale) || 0) !== iSaved) return 'En la tienda: «Lista ya»'
+  const iLeft = quoteStock(oProps.oQuote!, oDataStore.oData?.sales ?? [])
+  return iLeft === iSaved ? 'Ninguna vendida todavía' : `Quedan ${iLeft}: ${iSaved - iLeft} vendidas desde entonces`
+})
+
 function clean(): Quote | null {
   const oQuote = oDraft.value
   if (!oQuote) return null
@@ -75,6 +87,14 @@ function clean(): Quote | null {
     title: oQuote.title.trim() || 'Presupuesto',
     units: Math.max(1, Math.round(Number(oQuote.units) || 1)),
     handMinutes: Math.max(0, Number(oQuote.handMinutes) || 0),
+  }
+  const iForSale = Math.max(0, Math.round(Number(oQuote.forSale) || 0))
+  if (bMade.value && iForSale > 0) {
+    oClean.forSale = iForSale
+    if (iForSale !== (oProps.oQuote?.forSale ?? 0) || !oClean.forSaleAt) oClean.forSaleAt = new Date().toISOString()
+  } else {
+    delete oClean.forSale
+    delete oClean.forSaleAt
   }
   if (Object.keys(oPrices.value).length) oClean.prices = oPrices.value
   else delete oClean.prices
@@ -116,9 +136,12 @@ async function remove() {
       <v-divider />
       <v-card-text>
         <v-row dense>
-          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades" /></v-col>
+          <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades por pedido" /></v-col>
           <v-col cols="6" sm="3"><v-text-field v-model.number="oDraft.handMinutes" type="number" min="0" label="Trabajo extra" suffix="min/ud" /></v-col>
-          <v-col cols="12" sm="6" class="d-flex align-center text-body-2 text-medium-emphasis">
+          <v-col v-if="bMade" cols="12" sm="3">
+            <v-text-field v-model.number="oDraft.forSale" type="number" min="0" label="Listas para vender" placeholder="0" :hint="sReadyHint" persistent-hint />
+          </v-col>
+          <v-col cols="12" :sm="bMade ? 3 : 6" class="d-flex align-center text-body-2 text-medium-emphasis">
             Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar. Tu tiempo y los precios siguen las reglas de hoy.
           </v-col>
         </v-row>

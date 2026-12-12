@@ -33,7 +33,7 @@ import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
 import { plateSplit, printerName, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { sourceKey } from '../domain/reimport'
-import { licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
+import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { useDataStore } from '../stores/data'
 
@@ -49,6 +49,7 @@ type ProjectDraft = Omit<Project, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pi
 const emptyProject = (): ProjectDraft => ({ name: '', units: 1, colors: [] })
 
 const oDraft = ref<ProjectDraft>(emptyProject())
+const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
 const sError = ref('')
 const bConfirm = ref(false)
 
@@ -56,6 +57,15 @@ watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
   oDraft.value = oProps.oProject ? cloneRecord(oProps.oProject) : emptyProject()
   oDraft.value.colors ??= []
+  // Author and licence belong to the piece: brought up from its parts or another record with the same link
+  if (oProps.oProject && (!oDraft.value.designer?.trim() || !oDraft.value.license?.trim())) {
+    const aOwnParts = (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.projectId === oProps.oProject!.id)
+    const sDesigner = aOwnParts.find((oPrint) => oPrint.designer?.trim())?.designer
+    const sLicense = aOwnParts.find((oPrint) => oPrint.license?.trim())?.license
+    const oKnown = oDataStore.oData ? knownCredits(oDraft.value, oDataStore.oData) : {}
+    if (!oDraft.value.designer?.trim()) oDraft.value.designer = sDesigner ?? oKnown.designer
+    if (!oDraft.value.license?.trim()) oDraft.value.license = sLicense ?? oKnown.license
+  }
   sError.value = ''
   bConfirm.value = false
   oSameFile.value = null
@@ -88,7 +98,8 @@ const sProgress = computed(() => {
 /* ── Saving the piece ───────────────────────────────────────────────── */
 function sanitize(oProject: ProjectDraft): ProjectDraft {
   const oClean: ProjectDraft = { ...oProject, name: oProject.name.trim(), units: Math.max(1, Math.round(Number(oProject.units) || 1)) }
-  for (const sKey of ['photo', 'modelUrl', 'notes'] as const) if (!oClean[sKey]?.trim()) delete oClean[sKey]
+  for (const sKey of ['photo', 'modelUrl', 'notes', 'designer', 'license'] as const) if (!oClean[sKey]?.trim()) delete oClean[sKey]
+  if (oClean.license) oClean.license = normalizeLicense(oClean.license) ?? oClean.license.trim()
   if (!oClean.colors?.length) delete oClean.colors
   return oClean
 }
@@ -104,6 +115,13 @@ async function persist(): Promise<Project | null> {
   const oRecord = oClean.id ? touch(oClean as Project) : createRecord<Project>(oClean)
   await oDataStore.upsert('projects', oRecord)
   oDraft.value = { ...oDraft.value, id: oRecord.id, createdAt: oRecord.createdAt, updatedAt: oRecord.updatedAt }
+  // The parts no longer keep their own author and licence: the piece has them
+  if (oRecord.designer || oRecord.license)
+    for (const oSelected of aParts.value) {
+      if (!oSelected.designer && !oSelected.license) continue
+      const { designer: _sDesigner, license: _sLicense, ...oRest } = oSelected
+      await oDataStore.upsert('prints', touch(oRest as Print))
+    }
   return oRecord
 }
 
@@ -249,13 +267,28 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
 }
 
 /* ── Removing ───────────────────────────────────────────────────────── */
-const ungroupOrDelete = async () => {
+/* Ungroup: the parts stay as separate prints. Delete everything: the piece and
+   its prints (their grams go back to the spools); sales keep their figures. */
+const ungroup = async () => {
   const sId = oDraft.value.id
   if (!sId) return
   for (const oSelected of aParts.value) await detach(oSelected)
   await oDataStore.remove('projects', sId)
   bOpen.value = false
 }
+const deleteAll = async () => {
+  const sId = oDraft.value.id
+  if (!sId) return
+  for (const oSelected of aParts.value) await oDataStore.remove('prints', oSelected.id)
+  await oDataStore.remove('projects', sId)
+  bOpen.value = false
+}
+const iSalesWithIt = computed(() => {
+  const sId = oDraft.value.id
+  if (!sId) return 0
+  const setParts = new Set(aParts.value.map((oPart) => oPart.id))
+  return (oDataStore.oData?.sales ?? []).filter((oSale) => oSale.lines.some((oLine) => oLine.projectId === sId || (!!oLine.printId && setParts.has(oLine.printId)))).length
+})
 
 const openModel = () => {
   const sUrl = oDraft.value.modelUrl?.trim()
@@ -358,6 +391,12 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                     </template>
                   </v-text-field>
                 </v-col>
+                <v-col cols="12" sm="5">
+                  <v-text-field v-model="oDraft.designer" label="Diseño de" hint="Vale para todas las partes" persistent-hint />
+                </v-col>
+                <v-col cols="12" sm="7">
+                  <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
+                </v-col>
               </v-row>
             </section>
 
@@ -411,13 +450,18 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
       </v-card-text>
 
       <v-divider />
+      <v-alert v-if="bConfirm && aParts.length" type="warning" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">
+        <strong>Desagrupar</strong>: las {{ aParts.length === 1 ? 'parte queda' : `${aParts.length} partes quedan` }} como impresiones sueltas.
+        <strong>Borrar todo</strong>: se eliminan la pieza y {{ aParts.length === 1 ? 'su impresión' : `sus ${aParts.length} impresiones` }}; sus gramos vuelven a las bobinas.{{ iSalesWithIt ? ` ${iSalesWithIt === 1 ? 'Una venta la incluye y conserva' : `${iSalesWithIt} ventas la incluyen y conservan`} sus importes.` : '' }}
+      </v-alert>
       <v-card-actions class="editor__actions ga-2">
         <template v-if="oDraft.id">
-          <v-btn v-if="!bConfirm" :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirm = true">{{ aParts.length ? 'Desagrupar' : 'Eliminar' }}</v-btn>
-          <template v-else>
-            <v-btn color="error" variant="flat" @click="ungroupOrDelete">{{ aParts.length ? 'Confirmar' : 'Confirmar eliminación' }}</v-btn>
-            <span v-if="aParts.length && !xs" class="text-caption text-medium-emphasis">Las partes quedan como impresiones independientes.</span>
+          <v-btn v-if="!bConfirm" :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirm = true">Eliminar</v-btn>
+          <template v-else-if="aParts.length">
+            <v-btn variant="tonal" @click="ungroup">Desagrupar</v-btn>
+            <v-btn color="error" variant="flat" @click="deleteAll">Borrar todo</v-btn>
           </template>
+          <v-btn v-else color="error" variant="flat" @click="deleteAll">Confirmar eliminación</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>

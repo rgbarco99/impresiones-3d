@@ -337,6 +337,8 @@ export function squareTable(aRows: { mCells: Map<ColumnKey, number | null>; bTot
   const aFilaments = aRows.filter((oRow) => !oRow.bTotal)
   const oTotalRow = aRows.find((oRow) => oRow.bTotal)
   const value = (oRow: (typeof aRows)[number], sKey: ColumnKey) => oRow.mCells.get(sKey) ?? null
+  // One filament with only «Modelo»: no Total column, its sum is filled in, not corrected
+  const bTotals = aRows.some((oRow) => value(oRow, 'total') !== null)
   for (let iPass = 0; iPass < 4; iPass++) {
     let bChanged = false
     // 1. Unknown cells solved from their row, then from their column
@@ -349,7 +351,7 @@ export function squareTable(aRows: { mCells: Map<ColumnKey, number | null>; bTot
         bChanged = true
       } else if (aUnknown.length === 0 && fTotal === null) {
         oRow.mCells.set('total', round2(aParts.reduce((fSum, sKey) => fSum + (value(oRow, sKey) ?? 0), 0)))
-        iFixed++
+        if (bTotals) iFixed++
         bChanged = true
       }
     }
@@ -382,8 +384,23 @@ export function squareTable(aRows: { mCells: Map<ColumnKey, number | null>; bTot
   return iFixed
 }
 
-function readStudio(aLines: OcrLine[], oPixels: Raster): SliceShot | null {
-  const oHeader = aLines.find((oLine) => /modelo/i.test(lineText(oLine)) && /total/i.test(lineText(oLine)))
+/** A unit read as a word of its own («5,21» «m») goes back onto its number. */
+function joinUnits(oLine: OcrLine): OcrLine {
+  const aWords: OcrWord[] = []
+  for (const oWord of oLine.words) {
+    const oPrevious = aWords[aWords.length - 1]
+    if (oPrevious && /^(m|g|¢g|¢|9)$/i.test(oWord.text) && /\d$/.test(oPrevious.text)) aWords[aWords.length - 1] = { ...oPrevious, text: `${oPrevious.text}${oWord.text}`, x1: oWord.x1 }
+    else aWords.push(oWord)
+  }
+  return { ...oLine, words: aWords }
+}
+
+function readStudio(aAllLines: OcrLine[], oPixels: Raster): SliceShot | null {
+  const aLines = aAllLines.map(joinUnits)
+  // Header: «Filamento Modelo Soporte … Total»; with one filament and nothing else, only «Filamento Modelo»
+  const oHeader = aLines.find(
+    (oLine) => oLine.words.some((oWord) => /^modelo/i.test(oWord.text)) && (oLine.words.some((oWord) => /^total/i.test(oWord.text)) || /^filamento/i.test(oLine.words[0]?.text ?? '')),
+  )
   if (!oHeader) return null
   const aColumns = oHeader.words
     .map((oWord) => ({ sKey: COLUMN_OF.find(([oPattern]) => oPattern.test(oWord.text))?.[1], fX: oWord.x0 }))
@@ -409,10 +426,22 @@ function readStudio(aLines: OcrLine[], oPixels: Raster): SliceShot | null {
     return new Map(aColumns.map((oColumn) => [oColumn.sKey, mTexts.has(oColumn.sKey) ? fnParse(mTexts.get(oColumn.sKey)!) : null] as const))
   }
   const aRows: StudioRow[] = []
+  const fLabelEdge = oModelColumn.fX - fGap * 0.15
   for (const oLine of aBody) {
-    const bMetres = oLine.words.filter((oWord) => /m$/i.test(oWord.text)).length >= 2
+    const aValues = oLine.words.filter((oWord) => oWord.x1 >= fLabelEdge && /\d/.test(oWord.text))
+    const aMetres = aValues.filter((oWord) => /m$/i.test(oWord.text))
+    // Metres and grams on the same line («5,21 m 15,80 g»): each grams figure follows its metres
+    const bPaired = aMetres.length >= 1 && aValues.length === aMetres.length * 2 && aValues.every((oWord, iIndex) => /m$/i.test(oWord.text) === (iIndex % 2 === 0))
+    if (bPaired) {
+      const sFirst = oLine.words.find((oWord) => oWord.x1 < fLabelEdge)?.text ?? ''
+      const oMetresLine = { ...oLine, words: aValues.filter((_oWord, iIndex) => iIndex % 2 === 0) }
+      const oGramsLine = { ...oLine, words: aValues.filter((_oWord, iIndex) => iIndex % 2 === 1).map((oWord, iIndex) => ({ ...oWord, x0: oMetresLine.words[iIndex].x0 })) }
+      aRows.push({ sLabel: sFirst.replace(/\D/g, ''), bTotal: /^tot/i.test(sFirst), oMetres: oLine, mMetres: cellsOf(oMetresLine, parseMetres), mCells: cellsOf(oGramsLine, (sText) => parseGrams(sText, 2)) })
+      continue
+    }
+    const bMetres = aMetres.length >= Math.min(2, aColumns.length)
     if (bMetres) {
-      const sFirst = oLine.words.find((oWord) => oWord.x1 < oModelColumn.fX - fGap * 0.15)?.text ?? ''
+      const sFirst = oLine.words.find((oWord) => oWord.x1 < fLabelEdge)?.text ?? ''
       const sLabel = sFirst.replace(/\D/g, '')
       aRows.push({ sLabel, bTotal: /^tot/i.test(sFirst), oMetres: oLine, mMetres: cellsOf(oLine, parseMetres), mCells: new Map() })
       continue
@@ -446,7 +475,10 @@ function readStudio(aLines: OcrLine[], oPixels: Raster): SliceShot | null {
       const bGrey = Math.abs(aColor[0] - aColor[1]) < 10 && Math.abs(aColor[1] - aColor[2]) < 10
       return bGrey && aColor[0] > 110 // light grey: the filament number
     })
-    return aSquare ? toHex(aSquare) : undefined
+    if (!aSquare) return undefined
+    // Studio paints black filaments dark grey (#333333) to stand out on its dark panel
+    const bNearBlack = Math.max(...aSquare) <= 0x40 && Math.max(...aSquare) - Math.min(...aSquare) < 10
+    return bNearBlack ? '#000000' : toHex(aSquare)
   }
 
   const aFilaments: ShotFilament[] = aFilamentRows.map((oRow) => {

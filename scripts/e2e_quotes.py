@@ -3,10 +3,11 @@ the default view; saving resets the calculator and shows the list with the new r
 Calculadora 12/12: «Guardar presupuesto» in the sticky header with everything in view (breakdown
 folded), quotes in their own tab with a green / grey dot; «Publicar» puts the piece on sale at the
 quote's prices (card created or reused) and publishes the shop; «Retirar» and «Publicar todo»."""
-import re, sys
+import json, re, sys
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+reset_shop_data()  # the steps count the quotes, cards and sales they create
 
 def pick(page, text):
     page.get_by_role('combobox', name=re.compile('Impresión correcta')).click()
@@ -27,8 +28,11 @@ with sync_playwright() as p:
     page.wait_for_url(re.compile(r'.*vista=calcular.*'))
     pick(page, 'Soporte mando PS5')
     h = page.evaluate('document.documentElement.scrollHeight')
-    print('page height at 1536x864:', h)
-    assert h <= 900, h
+    # A licence that does not allow selling adds its warning (the piece now carries its licence)
+    warn = page.locator('.v-alert').filter(has_text='Licencia:')
+    hw = warn.bounding_box()['height'] + 24 if warn.count() and warn.is_visible() else 0
+    print('page height at 1536x864:', h, '| licence warning:', round(hw))
+    assert h - hw <= 900, (h, hw)
     assert not page.locator('#calc-breakdown').is_visible()
     page.get_by_role('button', name=re.compile('Cómo sale el precio')).click()
     page.locator('#calc-breakdown').get_by_text('Una vez por pedido').wait_for()

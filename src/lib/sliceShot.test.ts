@@ -100,6 +100,13 @@ describe('Studio screenshots (recorded OCR)', () => {
     const oShot = await readSliceShot(blank(oRecorded.studio2.width, oRecorded.studio2.height), engineFor('studio2'))
     expect(oShot).toMatchObject({ minutes: 345, modelG: 196.12, purgeG: 0 })
   })
+  it('one black filament without support: only «Modelo», metres and grams on one line', async () => {
+    const oPixels = blank(oRecorded.studio4.width, oRecorded.studio4.height)
+    paint(oPixels, 13, 87, 21, 95, [51, 51, 51]) // Studio's dark grey for a black filament
+    const oShot = await readSliceShot(oPixels, engineFor('studio4'))
+    expect(oShot).toMatchObject({ kind: 'studio', minutes: 34, modelG: 15.8, purgeG: 0, warnings: [] })
+    expect(oShot?.filaments).toEqual([{ grams: 15.8, modelG: 15.8, purgeG: 0, colorHex: '#000000', label: '4' }])
+  })
   it('three filaments, one cell rebuilt', async () => {
     const oShot = await readSliceShot(blank(oRecorded.studio3.width, oRecorded.studio3.height), engineFor('studio3'))
     expect(oShot?.filaments.map((oFilament) => [oFilament.grams, oFilament.modelG, oFilament.purgeG])).toEqual([

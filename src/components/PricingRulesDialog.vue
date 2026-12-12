@@ -37,7 +37,7 @@ const PAYS: { sKey: keyof PricingCircle; sLabel: string }[] = [
   { sKey: 'amortization', sLabel: 'Amortización' },
   { sKey: 'failures', sLabel: 'Fallos' },
   { sKey: 'packaging', sLabel: 'Embalaje' },
-  { sKey: 'machine', sLabel: 'Impresora' },
+  { sKey: 'machine', sLabel: 'Extra impresora' },
 ]
 const reset = () => (oDraft.value = structuredClone(DEFAULT_PRICING))
 const num = (fValue: unknown) => (Number.isFinite(Number(fValue)) ? Math.max(0, Number(fValue)) : 0)
@@ -116,9 +116,9 @@ async function save() {
           <v-col cols="12" md="6">
             <div class="block">
               <div class="block__title">Impresora y materiales</div>
-              <div class="block__text">Luz y amortización salen de Ajustes. El uso de la impresora se cobra aparte: son horas en las que la máquina no está libre.</div>
+              <div class="block__text">Luz y amortización salen de Ajustes. «Impresora» en el precio = amortización + un extra por cada hora en que la máquina está ocupada (solo en los tiers con «Extra impresora»).</div>
               <div class="minutes">
-                <v-text-field v-model.number="oDraft.machineRate" type="number" min="0" step="0.1" label="Uso de la impresora" suffix="€/h" />
+                <v-text-field v-model.number="oDraft.machineRate" type="number" min="0" step="0.1" label="Extra impresora" suffix="€/h" hint="Se suma a la amortización" persistent-hint />
                 <v-text-field v-model.number="oDraft.packagingCost" type="number" min="0" step="0.1" label="Embalaje" suffix="€/pedido" />
                 <v-text-field v-model.number="oDraft.failureWindowDays" type="number" min="7" label="Fallos de los últimos" suffix="días" hint="Coste de fallidas y canceladas sobre el de las correctas" persistent-hint />
               </div>

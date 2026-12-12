@@ -61,26 +61,29 @@ describe('quoteCircle', () => {
     expect(oFriend.fHourly).toBeCloseTo((13.5 - 6.6) / (71 / 60), 6)
   })
   it('a friend of a friend adds failures, printer time and a margin on the price', () => {
-    // (1,65 + 2,45 + 1) / 0,9 = 5,67 → 6; order 2,625 / 0,9 = 2,92 → 3
-    expect(oFriendOfFriend.fUnitBase).toBeCloseTo(5.1, 6)
-    expect(oFriendOfFriend.fPrice).toBe(6)
+    // printer 0,2 €/h × 2 h = 0,4 on top of its amortization: (1,65 + 2,45 + 0,4) / 0,9 = 5 → 5; order 2,625 / 0,9 = 2,92 → 3
+    expect(oFriendOfFriend.fUnitBase).toBeCloseTo(4.5, 6)
+    expect(oFriendOfFriend.fPrice).toBe(5)
     expect(oFriendOfFriend.fFee).toBe(3)
-    expect(oFriendOfFriend.fTotal).toBe(27)
+    expect(oFriendOfFriend.fTotal).toBe(23)
+    const oPrinter = oFriendOfFriend.aUnitLines.find((oLine) => oLine.sKey === 'printer')!
+    expect(oPrinter.sLabel).toBe('Impresora')
+    expect(oPrinter.fValue).toBeCloseTo(0.4 + 0.4, 6) // amortization 0,4 + 2 h × 0,2
   })
   it('a customer pays all your time, the printer, packing and the margin', () => {
-    // (1,65 + 3,5 + 1) / 0,75 = 8,2 → 9; order (3,75 + 0,5) / 0,75 = 5,67 → 6
-    expect(oCustomer.fPrice).toBe(9)
+    // (1,65 + 3,5 + 0,4) / 0,75 = 7,4 → 8; order (3,75 + 0,5) / 0,75 = 5,67 → 6
+    expect(oCustomer.fPrice).toBe(8)
     expect(oCustomer.fFee).toBe(6)
-    expect(oCustomer.fTotal).toBe(42)
+    expect(oCustomer.fTotal).toBe(38)
     expect(oCustomer.fRealCost).toBeCloseTo(4 * 1.65 + 0.5, 6)
-    expect(oCustomer.fMarginPct).toBeCloseTo((42 - 7.1) / 42, 6)
+    expect(oCustomer.fMarginPct).toBeCloseTo((38 - 7.1) / 38, 6)
   })
   it('a platform price covers its commission and the same margin', () => {
-    // 6,15 / 0,63 = 9,76 → 10; 4,25 / 0,63 = 6,75 → 7
-    expect(oPlatform.fPrice).toBe(10)
+    // 5,55 / 0,63 = 8,81 → 9; 4,25 / 0,63 = 6,75 → 7
+    expect(oPlatform.fPrice).toBe(9)
     expect(oPlatform.fFee).toBe(7)
-    expect(oPlatform.fCommission).toBeCloseTo(47 * 0.12, 6)
-    expect(oPlatform.fProfit).toBeCloseTo(47 - 5.64 - 7.1, 6)
+    expect(oPlatform.fCommission).toBeCloseTo(43 * 0.12, 6)
+    expect(oPlatform.fProfit).toBeCloseTo(43 - 5.16 - 7.1, 6)
   })
   it('raises the order fee to reach the minimum order', () => {
     const oCircle = { ...DEFAULT_PRICING.circles[3], minOrder: 20 }

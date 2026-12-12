@@ -7,7 +7,7 @@
 
 import { OLD_GALLERY_SOURCE_DIR, PUBLIC_SITE_URL, SHOP_SOURCE_DIR } from '../config'
 import { failureRate, pricingOf } from '../domain/pricing'
-import { accessHash, buildCatalogue, firstName, shopHash, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
+import { accessHash, buildCatalogue, liveHash, firstName, shopHash, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
 import { normalizeCode } from '../domain/shop'
 import type { PrintCosts } from '../domain/calc'
 import type { DataSet, DiscountCode, Filament, GalleryEntry, IsoDate, ShopSettings } from '../domain/types'
@@ -178,7 +178,7 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
       .filter((oEntry): oEntry is GalleryEntry => !!oEntry)
     return {
       aEntries,
-      oShop: { ...oShop, publishedAt: sNow, publishedHash: shopHash(oCatalogue, oData), accessHash: accessHash(oData), snapshot: oCatalogue.oSnapshot },
+      oShop: { ...oShop, publishedAt: sNow, publishedHash: shopHash(oCatalogue, oData), accessHash: accessHash(oData), liveHash: liveHash(oData), snapshot: oCatalogue.oSnapshot },
       iItems: aItems.length,
       iInvites,
       iFiles: aFiles.length,

@@ -186,6 +186,7 @@ watch(
   (sUrl) => {
     const oData = oDataStore.oData
     if (!sUrl || !oData) return
+    if (oDraft.value.projectId) return
     const oCredits = knownCredits({ modelUrl: sUrl }, oData)
     if (oCredits.designer && !oDraft.value.designer?.trim()) oDraft.value.designer = oCredits.designer
     if (oCredits.license && !oDraft.value.license?.trim()) oDraft.value.license = oCredits.license
@@ -259,6 +260,11 @@ function sanitize(oPrint: PrintDraft): PrintDraft {
     delete oClean.failureCause
   }
   for (const sKey of ['icon', 'photo', 'modelUrl', 'designer', 'license', 'notes', 'failureCause', 'projectId'] as const) if (!oClean[sKey]?.toString().trim()) delete oClean[sKey]
+  // A part takes author and licence from its piece
+  if (oClean.projectId) {
+    delete oClean.designer
+    delete oClean.license
+  }
   if (!(Number(oClean.plateIndex) > 0)) delete oClean.plateIndex
   if (!oClean.usageEstimated) delete oClean.usageEstimated
   // Re-opened prints lose their frozen rates; they are frozen again when closed
@@ -495,13 +501,20 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                     </template>
                   </v-text-field>
                 </v-col>
-                <v-col cols="12" sm="6" md="5">
-                  <v-text-field v-model="oDraft.designer" label="Diseño de" />
-                </v-col>
-                <v-col cols="12" sm="6" md="7">
-                  <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
-                </v-col>
-                <v-col v-if="bCreditsHint" cols="12" class="text-caption text-medium-emphasis mt-n2 mb-2">
+                <template v-if="oProject">
+                  <v-col cols="12" md="5" class="text-body-2 text-medium-emphasis credits-note">
+                    Autor y licencia: los de la pieza «{{ oProject.name }}»<template v-if="oProject.designer || oProject.license"> ({{ [oProject.designer, oProject.license].filter(Boolean).join(', ') }})</template>. Se cambian en la pieza.
+                  </v-col>
+                </template>
+                <template v-else>
+                  <v-col cols="12" sm="6" md="5">
+                    <v-text-field v-model="oDraft.designer" label="Diseño de" />
+                  </v-col>
+                  <v-col cols="12" sm="6" md="7">
+                    <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
+                  </v-col>
+                </template>
+                <v-col v-if="bCreditsHint && !oProject" cols="12" class="text-caption text-medium-emphasis mt-n2 mb-2">
                   MakerWorld no permite leer la ficha del modelo desde la app: autor y licencia se rellenan con «Placa del .3mf» o desde otra impresión con el mismo enlace.
                 </v-col>
                 <v-col cols="12"><v-textarea v-model="oDraft.notes" label="Notas" rows="4" auto-grow /></v-col>
@@ -655,5 +668,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
   border-radius: 3px;
   border: 1px solid rgba(var(--v-border-color), 0.4);
   flex: none;
+}
+.credits-note {
+  align-self: center;
 }
 </style>

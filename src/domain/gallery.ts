@@ -127,6 +127,8 @@ export const GALLERY_STATUS_COLOR: Record<GalleryStatus, string> = { published: 
 
 export function galleryStatus(oEntry: Pick<GalleryEntry, 'published' | 'publishedHash'>, sCurrentHash: string): GalleryStatus {
   if (!oEntry.published) return oEntry.publishedHash ? 'withdrawing' : 'draft'
+  // Fingerprints from before 12/12/2026 took in costs and stock: they are renewed at the next publish
+  if (oEntry.publishedHash && !oEntry.publishedHash.startsWith('v2:')) return 'published'
   return oEntry.publishedHash === sCurrentHash ? 'published' : 'changed'
 }
 

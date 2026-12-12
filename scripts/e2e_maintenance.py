@@ -11,6 +11,24 @@ seed.update({f'photos/{p.name}': p.read_bytes() for p in (ROOT / 'photos').glob(
 seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
 
+def reset_shop_data(keep_cards=False):
+    """Start from the real data but with no shop yet: no quotes, customers, sales, orders or codes, and no
+    cards (or the real ones as unpublished drafts with keep_cards)."""
+    for name in ('gallery', 'quotes', 'customers', 'sales', 'orders', 'discounts'):
+        seed[f'data/{name}.json'] = json.dumps({'schemaVersion': 1, 'items': []}, indent=2)
+    if keep_cards:
+        cards = json.loads((ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
+        for card in cards['items']:
+            card['published'] = False
+            for key in ('publishedHash', 'publishedAt', 'quoteId'):
+                card.pop(key, None)
+        seed['data/gallery.json'] = json.dumps(cards, indent=2, ensure_ascii=False)
+    settings = json.loads(seed['data/settings.json'])
+    settings.pop('shop', None)
+    settings.pop('pricing', None)  # default price rules, which the expected figures use
+    seed['data/settings.json'] = json.dumps(settings, indent=2, ensure_ascii=False)
+    gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
+
 def data(name):
     raw = gh.files('impresiones-3d-data')[f'data/{name}.json']
     return json.loads(raw) if name == 'settings' else json.loads(raw)['items']

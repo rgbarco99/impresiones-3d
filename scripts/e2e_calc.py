@@ -6,6 +6,7 @@ import json, re, sys
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+reset_shop_data()  # the steps count the quotes, cards and sales they create
 PIRANHA = '/home/claude/inspect/piranha.3mf'
 
 def quotes():
@@ -34,14 +35,14 @@ with sync_playwright() as p:
     facts = page.locator('.facts').inner_text().replace('\n', ' ')
     print('PS5 stand:', cost, '|', facts)
     assert cost == '2,22 €', cost
-    page.get_by_role('spinbutton', name='Trabajo extra en esta pieza').fill('5')
+    page.get_by_role('spinbutton', name='Trabajo extra').fill('5')
     page.wait_for_timeout(300)
     for r in rows(page): print('   ', r)
     hands = page.locator('.hands').inner_text().replace('\n', ' ')
     print('hands:', hands)
     ladder = page.locator('.ladder').inner_text().replace('\n', ' ')
     print('ladder T4:', ladder)
-    assert 'Tu tiempo' in ladder and 'Uso de la impresora' in ladder and 'Margen' in ladder, ladder
+    assert 'Tu tiempo' in ladder and 'Impresora' in ladder and 'Uso de la impresora' not in ladder and 'Margen' in ladder, ladder
     page.screenshot(path=f'{OUT}/101-calc-pieza.png', full_page=True)
 
     # 2. Breakdown of T2 and a typed price
@@ -86,7 +87,7 @@ with sync_playwright() as p:
     page.get_by_role('combobox', name='Impresión correcta o pieza por partes').click()
     page.locator('.v-overlay--active .v-list-item').filter(has_text='Soporte mando PS5 GTA VI').first.click()
     page.get_by_text('Coste real por unidad').wait_for()
-    page.get_by_role('spinbutton', name='Trabajo extra en esta pieza').fill('5')
+    page.get_by_role('spinbutton', name='Trabajo extra').fill('5')
     page.wait_for_timeout(300)
     page.get_by_role('button', name='Reglas de precio').click()
     d = dialog(page)

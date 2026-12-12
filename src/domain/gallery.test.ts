@@ -45,9 +45,11 @@ describe('publicEntry', () => {
     expect(JSON.stringify(oPublic)).not.toMatch(/commercial|cost|price|notes/i)
   })
   it('tracks unpublished changes by fingerprint', () => {
-    const sHash = publicHash(oPublic)
+    const sHash = `v2:${publicHash(oPublic)}`
     expect(galleryStatus({ published: true, publishedHash: sHash }, sHash)).toBe('published')
-    expect(galleryStatus({ published: true, publishedHash: 'old' }, sHash)).toBe('changed')
+    expect(galleryStatus({ published: true, publishedHash: 'v2:other' }, sHash)).toBe('changed')
+    // Fingerprints from before version 2 cannot be compared: shown as published until the next publish
+    expect(galleryStatus({ published: true, publishedHash: 'abc123' }, sHash)).toBe('published')
     expect(galleryStatus({ published: false, publishedHash: sHash }, sHash)).toBe('withdrawing')
     expect(galleryStatus({ published: false }, sHash)).toBe('draft')
   })
