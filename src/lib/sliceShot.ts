@@ -201,6 +201,39 @@ export function modeColor(oSource: Raster, iX0: number, iY0: number, iX1: number
   return iBest < 0 ? undefined : [(iBest >> 16) & 255, (iBest >> 8) & 255, iBest & 255]
 }
 
+/**
+ * Most common colour among pixels inside a solid patch: the pixel and its eight
+ * neighbours alike. A filled square has them; text strokes (one or two pixels
+ * wide) and antialiased edges do not, whatever their colour.
+ */
+export function solidColor(oSource: Raster, iX0: number, iY0: number, iX1: number, iY1: number, fnSkip: (aColor: Rgb) => boolean = () => false): Rgb | undefined {
+  const mCount = new Map<number, number>()
+  const iLeft = Math.max(1, Math.floor(iX0))
+  const iTop = Math.max(1, Math.floor(iY0))
+  const iRight = Math.min(oSource.width - 1, Math.ceil(iX1))
+  const iBottom = Math.min(oSource.height - 1, Math.ceil(iY1))
+  for (let iY = iTop; iY < iBottom; iY++) {
+    for (let iX = iLeft; iX < iRight; iX++) {
+      const aColor = rgbAt(oSource, iX, iY)
+      if (fnSkip(aColor)) continue
+      let bSolid = true
+      for (let iDy = -1; iDy <= 1 && bSolid; iDy++) for (let iDx = -1; iDx <= 1 && bSolid; iDx++) if (rgbDistance(rgbAt(oSource, iX + iDx, iY + iDy), aColor) > 12) bSolid = false
+      if (!bSolid) continue
+      const iKey = (aColor[0] << 16) | (aColor[1] << 8) | aColor[2]
+      mCount.set(iKey, (mCount.get(iKey) ?? 0) + 1)
+    }
+  }
+  let iBest = -1
+  let iBestCount = 0
+  for (const [iKey, iCount] of mCount) {
+    if (iCount > iBestCount) {
+      iBest = iKey
+      iBestCount = iCount
+    }
+  }
+  return iBest < 0 ? undefined : [(iBest >> 16) & 255, (iBest >> 8) & 255, iBest & 255]
+}
+
 /* ── Text ───────────────────────────────────────────────────────────── */
 
 /**
@@ -470,11 +503,11 @@ function readStudio(aAllLines: OcrLine[], oPixels: Raster): SliceShot | null {
     const fX1 = oModelColumn.fX / OCR_SCALE - 4
     const aPanel = modeColor(oPixels, 0, fY0, fX1, fY1)
     if (!aPanel) return undefined
-    const aSquare = modeColor(oPixels, 0, fY0, fX1, fY1, (aColor) => {
-      if (rgbDistance(aColor, aPanel) < 10) return true
-      const bGrey = Math.abs(aColor[0] - aColor[1]) < 10 && Math.abs(aColor[1] - aColor[2]) < 10
-      return bGrey && aColor[0] > 110 // light grey: the filament number
-    })
+    // The colour square is the only solid patch besides the panel: the filament number is thin text, even in white
+    const bPanel = (aColor: Rgb) => rgbDistance(aColor, aPanel) < 10
+    const aSquare =
+      solidColor(oPixels, 0, fY0, fX1, fY1, bPanel) ??
+      modeColor(oPixels, 0, fY0, fX1, fY1, (aColor) => bPanel(aColor) || (Math.max(...aColor) - Math.min(...aColor) < 10 && aColor[0] > 110))
     if (!aSquare) return undefined
     // Studio paints black filaments dark grey (#333333) to stand out on its dark panel
     const bNearBlack = Math.max(...aSquare) <= 0x40 && Math.max(...aSquare) - Math.min(...aSquare) < 10

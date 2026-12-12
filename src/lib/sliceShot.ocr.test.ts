@@ -57,6 +57,15 @@ describe.skipIf(!sDir || !existsSync(sDir))('readSliceShot with real screenshots
     expect(oShot?.filaments[0]).toMatchObject({ grams: 15.8, colorHex: '#000000' })
   }, 60_000)
 
+  it('Bambu Studio, white and black filaments', async () => {
+    const oShot = await readSliceShot(load('studio5.png'), oEngine)
+    console.log(JSON.stringify(oShot))
+    expect(oShot?.filaments.map((oFilament) => [oFilament.grams, oFilament.colorHex])).toEqual([
+      [5.28, '#FFFFFF'],
+      [19.3, '#000000'],
+    ])
+  }, 60_000)
+
   it('Bambu Studio, three filaments, long print', async () => {
     const oShot = await readSliceShot(load('studio3.png'), oEngine)
     console.log(JSON.stringify(oShot))

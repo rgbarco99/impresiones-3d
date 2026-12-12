@@ -107,6 +107,18 @@ describe('Studio screenshots (recorded OCR)', () => {
     expect(oShot).toMatchObject({ kind: 'studio', minutes: 34, modelG: 15.8, purgeG: 0, warnings: [] })
     expect(oShot?.filaments).toEqual([{ grams: 15.8, modelG: 15.8, purgeG: 0, colorHex: '#000000', label: '4' }])
   })
+  it('a white filament stays white: the number next to its square is thin text, not the colour', async () => {
+    const oPixels = blank(oRecorded.studio5.width, oRecorded.studio5.height)
+    paint(oPixels, 14, 96, 22, 104, [255, 255, 255]) // white square
+    paint(oPixels, 33, 95, 35, 104, [229, 229, 229]) // the «1», light grey and two pixels wide
+    paint(oPixels, 14, 132, 22, 140, [51, 51, 51]) // black, painted dark grey by Studio
+    const oShot = await readSliceShot(oPixels, engineFor('studio5'))
+    expect(oShot).toMatchObject({ kind: 'studio', minutes: 58, warnings: [] })
+    expect(oShot?.filaments.map((oFilament) => [oFilament.grams, oFilament.modelG, oFilament.purgeG, oFilament.colorHex])).toEqual([
+      [5.28, 4.56, 0.72, '#FFFFFF'],
+      [19.3, 17.82, 1.47, '#000000'],
+    ])
+  })
   it('three filaments, one cell rebuilt', async () => {
     const oShot = await readSliceShot(blank(oRecorded.studio3.width, oRecorded.studio3.height), engineFor('studio3'))
     expect(oShot?.filaments.map((oFilament) => [oFilament.grams, oFilament.modelG, oFilament.purgeG])).toEqual([
