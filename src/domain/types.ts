@@ -213,6 +213,7 @@ export interface GalleryEntry extends BaseRecord {
   publishedHash?: string // fingerprint of what is online, to spot unpublished changes
   publishedAt?: IsoDateTime
   forSale?: boolean // in the shop with a price (default: yes when a price can be worked out)
+  unavailable?: boolean // shown in the shop in grey and cannot be ordered (sold out, paused)
   quoteId?: string // shop prices from this quote (typed prices, extra minutes); otherwise from the rules
 }
 

@@ -5,7 +5,7 @@
    hands-on time, the printer, a margin and any commission; the breakdown of
    the chosen tier shows where every euro comes from. A result can be saved as
    a quote with its cost frozen. */
-import { mdiAlertOutline, mdiCalendarBlankOutline, mdiChevronDown, mdiContentSaveOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
+import { mdiAlertOutline, mdiCalendarBlankOutline, mdiCancel, mdiChevronDown, mdiContentSaveOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -36,7 +36,7 @@ import {
   type CircleKey,
   type CostBasis,
 } from '../domain/pricing'
-import { QUOTE_SHOP_TEXT, quoteShopState, quotesToPublish, type QuoteShopState } from '../domain/quoteShop'
+import { cardOfQuote, QUOTE_SHOP_TEXT, quoteShopState, quotesToPublish, type QuoteShopState } from '../domain/quoteShop'
 import { createRecord } from '../domain/records'
 import { itemStock, quoteStock } from '../domain/sales'
 import type { Print, Quote, QuoteSource } from '../domain/types'
@@ -464,7 +464,7 @@ watch(bBreakdown, (bOpen) => {
 })
 
 /* ── Saved quotes and the shop ──────────────────────────────────────── */
-const { bPublishing, mEntryStatus, publishQuotes, withdrawQuote } = usePublish()
+const { bPublishing, mEntryStatus, publishQuotes, withdrawQuote, setQuoteUnavailable } = usePublish()
 const stateOf = (oQuote: Quote): QuoteShopState => quoteShopState(oQuote, oDataStore.oData?.gallery ?? [], mEntryStatus.value)
 const aToPublish = computed(() => quotesToPublish(aSaved.value.filter((oQuote) => stateOf(oQuote) !== 'published')))
 const sBusyQuote = ref('')
@@ -481,6 +481,8 @@ async function runPublish(sQuoteId: string, fnTask: () => Promise<string>) {
 }
 const publishOne = (oQuote: Quote) => runPublish(oQuote.id, () => publishQuotes([oQuote]))
 const withdrawOne = (oQuote: Quote) => runPublish(oQuote.id, () => withdrawQuote(oQuote))
+const isUnavailable = (oQuote: Quote) => !!cardOfQuote(oQuote, oDataStore.oData?.gallery ?? [])?.unavailable
+const toggleUnavailable = (oQuote: Quote) => runPublish(oQuote.id, () => setQuoteUnavailable(oQuote, !isUnavailable(oQuote)))
 const publishAll = () => runPublish('*', () => publishQuotes(aToPublish.value))
 const thumbOfQuote = (oQuote: Quote) => {
   const oData = oDataStore.oData
@@ -858,8 +860,21 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
             <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
             <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }}<template v-if="readyOf(oQuote)"> · {{ readyOf(oQuote) === 1 ? '1 lista' : `${readyOf(oQuote)} listas` }}</template> · {{ tierSummary(oQuote) }}</div>
             <div v-if="stateOf(oQuote) === 'changed'" class="text-caption text-medium-emphasis">{{ QUOTE_SHOP_TEXT.changed }}</div>
+            <div v-if="stateOf(oQuote) !== 'unpublished' && isUnavailable(oQuote)" class="text-caption text-medium-emphasis">No disponible en la tienda</div>
           </div>
           <div class="saved__action" @click.stop @keydown.enter.stop>
+            <v-btn
+              v-if="stateOf(oQuote) === 'published'"
+              size="small"
+              variant="text"
+              :icon="mdiCancel"
+              :color="isUnavailable(oQuote) ? 'primary' : undefined"
+              :aria-label="isUnavailable(oQuote) ? 'Volver a poner disponible' : 'Marcar como no disponible'"
+              :title="isUnavailable(oQuote) ? 'Volver a poner disponible' : 'Marcar como no disponible'"
+              :aria-pressed="isUnavailable(oQuote)"
+              :disabled="bPublishing || sBusyQuote === oQuote.id"
+              @click="toggleUnavailable(oQuote)"
+            />
             <v-btn
               v-if="stateOf(oQuote) === 'published'"
               size="small"
@@ -1308,6 +1323,8 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
 }
 .saved__action {
   flex: none;
+  display: flex;
+  align-items: center;
 }
 .saved {
   display: flex;

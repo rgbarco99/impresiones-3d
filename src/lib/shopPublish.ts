@@ -7,7 +7,7 @@
 
 import { OLD_GALLERY_SOURCE_DIR, PUBLIC_SITE_URL, SHOP_SOURCE_DIR } from '../config'
 import { failureRate, pricingOf } from '../domain/pricing'
-import { accessHash, buildCatalogue, liveHash, firstName, shopHash, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
+import { accessHash, buildCatalogue, liveHash, firstName, orderedOutside, shopHash, shopItem, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopOrderedItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
 import { normalizeCode } from '../domain/shop'
 import type { PrintCosts } from '../domain/calc'
 import type { DataSet, DiscountCode, Filament, GalleryEntry, IsoDate, ShopSettings } from '../domain/types'
@@ -76,6 +76,7 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
   const sNow = new Date().toISOString()
   const oShop: ShopSettings = { ...oData.settings.shop }
   oShop.secret ||= toBase64(randomBytes(32))
+  const sSecret = oShop.secret
   const sName = oShop.name?.trim() || 'Impresiones 3D'
   const oCatalogue = buildCatalogue(oData, mFilaments, mCosts, oRules, failureRate(oData.prints, mCosts, sToday, oRules.failureWindowDays).fRate, sNow)
 
@@ -87,26 +88,38 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
     const oWanted = new Set<string>()
 
     // Photos: each sealed with its own stable key, uploaded only once
-    const aItems: ShopItem[] = []
-    for (const { oItem } of oCatalogue.aRows) {
-      const aPhotos: ShopPhoto[] = []
-      for (const oPhoto of oItem.photos) {
+    const sealPhotos = async (aPhotos: ShopPhoto[], sTitle: string): Promise<ShopPhoto[]> => {
+      const aSealed: ShopPhoto[] = []
+      for (const oPhoto of aPhotos) {
         if (!('local' in oPhoto)) {
-          aPhotos.push(oPhoto)
+          aSealed.push(oPhoto)
           continue
         }
-        const { aKey, aIv, sName: sFile } = await photoSecrets(oShop.secret, oPhoto.local)
+        const { aKey, aIv, sName: sFile } = await photoSecrets(sSecret, oPhoto.local)
         const sTarget = `${SHOP_SOURCE_DIR}/f/${sFile}.bin`
         oWanted.add(sTarget)
         if (!oExisting.has(sTarget) && !aFiles.some((oFile) => oFile.path === sTarget)) {
           const oBlob = await photoBlob(oPhoto.local)
-          if (!oBlob) throw new Error(`No se encuentra la imagen ${oPhoto.local} de «${oItem.title}».`)
+          if (!oBlob) throw new Error(`No se encuentra la imagen ${oPhoto.local} de «${sTitle}».`)
           const oSealed = await sealBytes(aKey, new Uint8Array(await oBlob.arrayBuffer()), aIv)
           aFiles.push({ path: sTarget, content: oSealed.data, encoding: 'base64' })
         }
-        aPhotos.push({ file: `f/${sFile}.bin`, key: toBase64(aKey), iv: toBase64(aIv) })
+        aSealed.push({ file: `f/${sFile}.bin`, key: toBase64(aKey), iv: toBase64(aIv) })
       }
-      aItems.push({ ...oItem, photos: aPhotos })
+      return aSealed
+    }
+    const aItems: ShopItem[] = []
+    for (const { oItem } of oCatalogue.aRows) aItems.push({ ...oItem, photos: await sealPhotos(oItem.photos, oItem.title) })
+
+    // Pieces of each person's orders that left the catalogue: title, colours and cover, only in their invitation
+    const mOrdered = new Map<string, ShopOrderedItem[]>()
+    for (const [sCustomerId, aEntries] of orderedOutside(oData)) {
+      const aOrdered: ShopOrderedItem[] = []
+      for (const oEntry of aEntries) {
+        const { id, title, photos, colors } = shopItem(oEntry, oData, mFilaments)
+        aOrdered.push({ id, title, colors, photos: await sealPhotos(photos.slice(0, 1), title) })
+      }
+      mOrdered.set(sCustomerId, aOrdered)
     }
 
     // Content for everyone with an invitation; general discount codes as hashes
@@ -145,6 +158,7 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
         kt: toBase64(oSlot.aKey),
         name: firstName(oCustomer.name),
         discounts: await hashedCodes(oData.discounts.filter((oCode) => oCode.customerId === oCustomer.id), sSalt, sToday),
+        ...(mOrdered.get(oCustomer.id)?.length ? { ordered: mOrdered.get(oCustomer.id) } : {}),
       }
       const aSalt = randomBytes(16)
       oFile.invites[await inviteLookup(sCode)] = { ...(await sealJson(await codeKey(sCode, aSalt), oAccess)), salt: toBase64(aSalt) }

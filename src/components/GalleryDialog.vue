@@ -181,6 +181,7 @@ function sanitize(oEntry: Draft): Draft {
   }
   if (!oClean.quoteId) delete oClean.quoteId
   if (oClean.forSale !== false) delete oClean.forSale
+  if (!oClean.unavailable) delete oClean.unavailable
   return oClean
 }
 /* ── Sale in the shop ──────────────────────────────────────────────── */
@@ -349,6 +350,10 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
                 <div class="text-caption text-medium-emphasis mt-1">Cada persona ve solo el precio de su tier. Un presupuesto aporta el trabajo extra de la pieza y los precios escritos a mano.</div>
               </template>
               <div v-if="bForSale && oDraft.commercialUse === false" class="text-caption text-warning mt-1">La licencia del modelo no permite vender sus impresiones.</div>
+              <template v-if="bForSale">
+                <v-switch v-model="oDraft.unavailable" color="primary" label="No disponible por ahora" hide-details density="compact" class="mt-2" />
+                <div class="text-caption text-medium-emphasis">La ficha sigue en la tienda con la foto en gris y sin precio; no se puede pedir hasta quitar la marca.</div>
+              </template>
             </section>
 
             <section class="form-section">

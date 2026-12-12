@@ -88,5 +88,15 @@ export function usePublish() {
     return publish()
   }
 
-  return { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish, publishQuotes, withdrawQuote, oCatalogue }
+  /** Marks the piece of a quote as not available now (or available again) and publishes it. */
+  async function setQuoteUnavailable(oQuote: Quote, bUnavailable: boolean): Promise<string> {
+    if (!oDataStore.oData || bPublishing.value) return ''
+    const oCard = cardOfQuote(oQuote, oDataStore.oData.gallery)
+    if (!oCard) return ''
+    const { unavailable: _bOld, ...oRest } = oCard
+    await oDataStore.upsert('gallery', touch<GalleryEntry>(bUnavailable ? { ...oRest, unavailable: true } : oRest))
+    return publish()
+  }
+
+  return { bPublishing, mEntryStatus, iPending, iPendingCards, bShopChanged, publish, publishQuotes, withdrawQuote, setQuoteUnavailable, oCatalogue }
 }

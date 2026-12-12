@@ -208,7 +208,8 @@ export interface CustomerOrder {
   items: { itemId: string; title: string; qty: number }[]
 }
 
-const MAX_CUSTOMER_ORDERS = 20
+/** Orders shown in «Tus pedidos». */
+export const MAX_CUSTOMER_ORDERS = 20
 
 type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt'>
 type PrintState = Pick<Print, 'id' | 'saleId' | 'status' | 'projectId' | 'plateIndex' | 'title' | 'createdAt'>

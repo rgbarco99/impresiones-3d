@@ -81,6 +81,21 @@ with sync_playwright() as p:
     assert dots() == ['Publicado en la tienda', 'Publicado en la tienda'], dots()
     assert page.get_by_role('button', name=re.compile('Publicar todo')).is_disabled()
     page.screenshot(path=f'{OUT}/331-presupuestos-publicados.png')
+    # Quick toggle: not available now, published at once, and back
+    row = rows.filter(has_text='Soporte mando')
+    row.get_by_role('button', name='Marcar como no disponible').click()
+    page.get_by_text('Tienda publicada').last.wait_for(timeout=30000)
+    page.wait_for_timeout(1500)
+    card = [g for g in data('gallery') if g['id'] == card['id']][0]
+    assert card.get('unavailable') is True and card['id'] not in data('settings')['shop']['snapshot']['items'], card
+    assert 'No disponible en la tienda' in row.inner_text() and dots()[[r for r in range(rows.count()) if 'Soporte' in rows.nth(r).inner_text()][0]] == 'Publicado en la tienda'
+    page.screenshot(path=f'{OUT}/331b-presupuesto-no-disponible.png')
+    row.get_by_role('button', name='Volver a poner disponible').click()
+    page.get_by_text('Tienda publicada').last.wait_for(timeout=30000)
+    page.wait_for_timeout(1500)
+    card = [g for g in data('gallery') if g['id'] == card['id']][0]
+    assert 'unavailable' not in card and card['id'] in data('settings')['shop']['snapshot']['items'], card
+    print('unavailable toggle: published both ways')
     shop = [f for f in gh.files('impresiones-3d') if f.startswith('public/tienda/')]
     print('shop files:', len(shop))
     ctx.close()

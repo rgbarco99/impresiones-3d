@@ -7,7 +7,7 @@ import type { PrintCosts } from './calc'
 import { entryFilaments, entryPrints, hashText, type PublicColor } from './gallery'
 import { basisFromPrint, basisFromProject, orderFee, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
 import { quoteStock } from './sales'
-import type { ShopSnapshot, ShopTierTerms } from './shop'
+import { MAX_CUSTOMER_ORDERS, type ShopSnapshot, type ShopTierTerms } from './shop'
 import type { DataSet, Filament, GalleryEntry, IsoDate } from './types'
 
 /** A photo in the shop: a web address, an encrypted file of the shop, or (preview only) a photo of the data repo. */
@@ -25,8 +25,12 @@ export interface ShopItem {
   colors: PublicColor[]
   printMinutes?: number
   available: number // ready now; the rest is printed to order
+  unavailable?: true // shown in grey, without a price: cannot be ordered now
   date: IsoDate
 }
+
+/** A piece of someone's order that is no longer in the catalogue: enough for its line in «Tus pedidos». */
+export type ShopOrderedItem = Pick<ShopItem, 'id' | 'title' | 'photos' | 'colors'>
 
 export interface ShopDiscount {
   h: string // salted hash of the code
@@ -57,6 +61,7 @@ export interface ShopAccess {
   kt: string // tier key
   name: string // first name, for the greeting
   discounts: ShopDiscount[] // codes only for this person
+  ordered?: ShopOrderedItem[] // pieces of this person's orders that left the catalogue
 }
 
 export interface ShopSealed {
@@ -135,7 +140,29 @@ export function shopItem(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | '
   if (oEntry.creditUrl?.trim()) oItem.creditUrl = oEntry.creditUrl.trim()
   if (oEntry.license?.trim()) oItem.license = oEntry.license.trim()
   if (oEntry.showPrintTime && fMinutes > 0) oItem.printMinutes = Math.round(fMinutes)
+  if (oEntry.unavailable) oItem.unavailable = true
   return oItem
+}
+
+/**
+ * Cards of each person's recent orders («Tus pedidos») that are not published
+ * any more, by customer id: their photo travels with that person's invitation.
+ */
+export function orderedOutside(oData: Pick<DataSet, 'customers' | 'orders' | 'gallery'>): Map<string, GalleryEntry[]> {
+  const mResult = new Map<string, GalleryEntry[]>()
+  for (const oCustomer of oData.customers) {
+    if (!oCustomer.invite || oCustomer.invite.revoked) continue
+    const aIds = oData.orders
+      .filter((oOrder) => oOrder.customerId === oCustomer.id)
+      .sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt))
+      .slice(0, MAX_CUSTOMER_ORDERS)
+      .flatMap((oOrder) => oOrder.items.map((oItem) => oItem.itemId))
+    const aEntries = [...new Set(aIds)]
+      .map((sId) => oData.gallery.find((oEntry) => oEntry.id === sId))
+      .filter((oEntry): oEntry is GalleryEntry => !!oEntry && !oEntry.published)
+    if (aEntries.length) mResult.set(oCustomer.id, aEntries)
+  }
+  return mResult
 }
 
 export interface CatalogueRow {
@@ -164,7 +191,7 @@ export function buildCatalogue(
     .filter((oEntry) => oEntry.published)
     .map((oEntry) => {
       const oItem = shopItem(oEntry, oData, mFilaments)
-      const oPrices = entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
+      const oPrices = oEntry.unavailable ? null : entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
       return { oEntry, oItem, oPrices, sHash: cardHash(oEntry, oData, oRules) }
     })
     .sort((oLeft, oRight) => oRight.oItem.date.localeCompare(oLeft.oItem.date) || oLeft.oItem.title.localeCompare(oRight.oItem.title, 'es'))
@@ -197,6 +224,8 @@ export function cardHash(oEntry: GalleryEntry, oData: Pick<DataSet, 'quotes'>, o
     forSale: oEntry.forSale !== false,
     printId: oEntry.printId ?? '',
     projectId: oEntry.projectId ?? '',
+    // Only when set, so the fingerprints of the other cards stay as they were
+    ...(oEntry.unavailable ? { unavailable: true } : {}),
   }
   const oPriceSource = oQuote ? { units: oQuote.units, handMinutes: oQuote.handMinutes, basis: oQuote.basis, failureRate: oQuote.failureRate, prices: oQuote.prices ?? {} } : null
   return CARD_HASH_VERSION + hashText(JSON.stringify({ oCard, oPriceSource, sQuote: oEntry.quoteId ?? '', oRules }))
@@ -217,13 +246,18 @@ function accessParts(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'
 /** Changes here go online by themselves (useShopLive); cards wait for «Publicar tienda». */
 export const accessHash = (oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string => hashText(JSON.stringify(accessParts(oData)))
 
-/** What goes online by itself: access (invitations, codes, texts) and the units ready of each published card. */
-export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales'>): string {
+/**
+ * What goes online by itself: access (invitations, codes, texts), the units ready
+ * of each published card and the withdrawn pieces of each person's orders.
+ */
+export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales' | 'orders'>): string {
   const aReady = oData.gallery
     .filter((oEntry) => oEntry.published)
     .map((oEntry) => [oEntry.id, entryReady(oEntry, oData)])
     .sort()
-  return hashText(JSON.stringify({ ...accessParts(oData), aReady }))
+  const aOrdered = [...orderedOutside(oData)].map(([sCustomerId, aEntries]) => [sCustomerId, aEntries.map((oEntry) => oEntry.id).sort()]).sort()
+  // Only when there is something, so the fingerprint of a shop without them stays as it was
+  return hashText(JSON.stringify({ ...accessParts(oData), aReady, ...(aOrdered.length ? { aOrdered } : {}) }))
 }
 
 export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {

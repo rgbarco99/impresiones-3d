@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PRICING } from './pricing'
 import { quoteStock } from './sales'
-import { cardHash, entryReady, liveHash } from './shopCatalog'
-import type { DataSet, GalleryEntry, Quote, Sale, SaleLine } from './types'
+import { buildCatalogue, cardHash, entryReady, liveHash, orderedOutside, shopItem } from './shopCatalog'
+import type { Customer, DataSet, GalleryEntry, Order, Quote, Sale, SaleLine } from './types'
 
 const sQuoted = '2026-12-12T10:00:00Z'
 const makeQuote = (oFields: Partial<Quote>): Quote =>
@@ -64,9 +64,56 @@ describe('what counts as a change to publish', () => {
     expect(cardHash(oCard, oData, { ...DEFAULT_PRICING, machineRate: 0.3 })).not.toBe(sBefore)
   })
   it('publishes by itself when the units ready change', () => {
-    const oBase = { customers: [], discounts: [], settings: {} as DataSet['settings'], gallery: [oCard], quotes: [makeQuote({ forSale: 2 })], sales: [] as Sale[] }
+    const oBase = { customers: [], discounts: [], settings: {} as DataSet['settings'], gallery: [oCard], quotes: [makeQuote({ forSale: 2 })], sales: [] as Sale[], orders: [] as Order[] }
     const sBefore = liveHash(oBase)
     expect(liveHash({ ...oBase, sales: [makeSale('2026-12-13T00:00:00Z', [{ printId: 'p1', units: 1 }])] })).not.toBe(sBefore)
     expect(liveHash({ ...oBase, sales: [makeSale('2026-12-01T00:00:00Z', [{ printId: 'p1', units: 1 }])] })).toBe(sBefore)
+  })
+})
+
+const makeCustomer = (sId: string, oFields: Partial<Customer> = {}): Customer =>
+  ({ id: sId, createdAt: sQuoted, updatedAt: sQuoted, name: `Cliente ${sId}`, circle: 'family', invite: { code: `CODE${sId}`, createdAt: sQuoted }, ...oFields }) as Customer
+const makeOrder = (sId: string, sCustomerId: string, aItemIds: string[], sCreatedAt = sQuoted): Order =>
+  ({ id: sId, createdAt: sCreatedAt, updatedAt: sCreatedAt, number: `P-${sId}`, customerId: sCustomerId, items: aItemIds.map((sItemId) => ({ itemId: sItemId, title: sItemId, qty: 1, unitPrice: 5 })), status: 'Aceptado' }) as Order
+
+describe('pieces not available now', () => {
+  const oData = { gallery: [oCard], prints: [], projects: [], quotes: [makeQuote({})], sales: [] as Sale[] }
+  it('stay in the catalogue in grey, without prices for anyone', () => {
+    const oCatalogue = buildCatalogue({ ...oData, gallery: [{ ...oCard, unavailable: true }] }, new Map(), new Map(), DEFAULT_PRICING, 0, '')
+    expect(oCatalogue.aRows).toHaveLength(1)
+    expect(oCatalogue.aRows[0]!.oItem.unavailable).toBe(true)
+    expect(oCatalogue.aRows[0]!.oPrices).toBeNull()
+    expect(oCatalogue.oSnapshot.items).toEqual({}) // the inbox turns down an order for it
+    expect(buildCatalogue(oData, new Map(), new Map(), DEFAULT_PRICING, 0, '').oSnapshot.items.g1).toBeDefined()
+  })
+  it('change the fingerprint of their card only', () => {
+    const oQuotes = { quotes: [makeQuote({})] }
+    const sBefore = cardHash(oCard, oQuotes, DEFAULT_PRICING)
+    expect(cardHash({ ...oCard, unavailable: false }, oQuotes, DEFAULT_PRICING)).toBe(sBefore)
+    expect(cardHash({ ...oCard, unavailable: true }, oQuotes, DEFAULT_PRICING)).not.toBe(sBefore)
+    expect(shopItem(oCard, { ...oData, quotes: [] }, new Map()).unavailable).toBeUndefined()
+  })
+})
+
+describe('ordered pieces that left the catalogue', () => {
+  const oWithdrawn: GalleryEntry = { ...oCard, id: 'g2', title: 'Placa Metallica', published: false }
+  const oBase = {
+    customers: [makeCustomer('c1'), makeCustomer('c2'), makeCustomer('c3', { invite: { code: 'CODEX', createdAt: sQuoted, revoked: true } })],
+    orders: [makeOrder('o1', 'c1', ['g1', 'g2']), makeOrder('o2', 'c2', ['g1']), makeOrder('o3', 'c3', ['g2'])],
+    gallery: [oCard, oWithdrawn],
+  }
+  it('go with the invitation of whoever ordered them, while the order is in «Tus pedidos»', () => {
+    const mOrdered = orderedOutside(oBase)
+    expect([...mOrdered.keys()]).toEqual(['c1'])
+    expect(mOrdered.get('c1')!.map((oEntry) => oEntry.id)).toEqual(['g2'])
+    const aOld = Array.from({ length: 20 }, (_, iIndex) => makeOrder(`n${iIndex}`, 'c1', ['g1'], `2026-12-13T00:00:${String(iIndex).padStart(2, '0')}Z`))
+    expect(orderedOutside({ ...oBase, orders: [...oBase.orders, ...aOld] }).has('c1')).toBe(false)
+    expect(orderedOutside({ ...oBase, gallery: [oCard] }).size).toBe(0) // card deleted: nothing to show
+  })
+  it('publish by themselves when they appear', () => {
+    const oLive = { ...oBase, discounts: [], settings: {} as DataSet['settings'], quotes: [], sales: [] as Sale[] }
+    const sNone = liveHash({ ...oLive, orders: [] })
+    expect(liveHash({ ...oLive, orders: [], gallery: [oCard] })).toBe(liveHash({ ...oLive, orders: [makeOrder('o2', 'c2', ['g1'])], gallery: [oCard] }))
+    expect(liveHash(oLive)).not.toBe(sNone)
   })
 })

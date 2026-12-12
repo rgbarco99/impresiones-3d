@@ -136,9 +136,10 @@ async function publish() {
             <span class="text-caption text-medium-emphasis flex-grow-1">
               {{ oEntry.photos.length === 1 ? '1 foto' : `${oEntry.photos.length} fotos` }}<template v-if="oPublic.materials.length"> · {{ oPublic.materials.join(', ') }}</template>
             </span>
-            <span class="text-caption text-tabular" :class="sPrices ? '' : 'text-medium-emphasis'" :title="sPrices ? 'Precio T2 – T4' : ''">{{ sPrices || 'Sin precio' }}</span>
+            <span v-if="oEntry.unavailable" class="text-caption text-medium-emphasis">No disponible</span>
+            <span v-else class="text-caption text-tabular" :class="sPrices ? '' : 'text-medium-emphasis'" :title="sPrices ? 'Precio T2 – T4' : ''">{{ sPrices || 'Sin precio' }}</span>
           </div>
-          <div v-if="sPrices" class="text-caption text-medium-emphasis">{{ iAvailable ? `${iAvailable} listas ya` : 'Por encargo' }}
+          <div v-if="sPrices && !oEntry.unavailable" class="text-caption text-medium-emphasis">{{ iAvailable ? `${iAvailable} listas ya` : 'Por encargo' }}
           </div>
         </div>
       </v-card>

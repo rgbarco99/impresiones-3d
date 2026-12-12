@@ -5,7 +5,7 @@
    again against the private data. In preview mode (signed in) the same page
    is built from the local data for any tier, and orders are not sent. */
 import '@fontsource-variable/archivo/wdth.css'
-import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiMagnify, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -14,7 +14,7 @@ import { SHOP_URL } from '../config'
 import { usePublish } from '../composables/usePublish'
 import { pricingOf, type CircleKey } from '../domain/pricing'
 import { cartTotals, CUSTOMER_ORDER_TEXT, formatCode, normalizeCode, type CustomerOrder, type OrderRequest } from '../domain/shop'
-import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopTier } from '../domain/shopCatalog'
+import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopOrderedItem, ShopTier } from '../domain/shopCatalog'
 import type { OrderDelivery } from '../domain/types'
 import { formatEur } from '../lib/format'
 import { codeKey, discountHash, fromBase64, inviteLookup, openJson } from '../lib/shopCrypto'
@@ -53,7 +53,7 @@ const sCode = ref('')
 const sLookup = ref('')
 const oContent = ref<ShopContent | null>(null)
 const oTier = ref<ShopTier | null>(null)
-const oAccess = ref<Pick<ShopAccess, 'name' | 'discounts'> | null>(null)
+const oAccess = ref<Pick<ShopAccess, 'name' | 'discounts' | 'ordered'> | null>(null)
 
 async function unlock(sTyped: string) {
   const sNormalized = normalizeCode(sTyped)
@@ -74,7 +74,7 @@ async function unlock(sTyped: string) {
     const oOpened = await openJson<ShopAccess>(await codeKey(sNormalized, fromBase64(oInvite.salt)), oInvite)
     oContent.value = await openJson<ShopContent>(fromBase64(oOpened.kc), oFile.content)
     oTier.value = await openJson<ShopTier>(fromBase64(oOpened.kt), oFile.tiers[oOpened.tier])
-    oAccess.value = { name: oOpened.name, discounts: oOpened.discounts }
+    oAccess.value = { name: oOpened.name, discounts: oOpened.discounts, ordered: oOpened.ordered }
     sCode.value = sNormalized
     sLookup.value = sFound
     storage.set(CODE_KEY, sNormalized)
@@ -122,10 +122,21 @@ if (!oProps.bPreview) {
 const aItems = computed(() => oContent.value?.items ?? [])
 const priceOf = (oItem: ShopItem) => oTier.value?.prices[oItem.id]
 const iReady = computed(() => aItems.value.filter((oItem) => oItem.available > 0 && priceOf(oItem) !== undefined).length)
-const tint = (oItem: ShopItem) => {
+const tint = (oItem: Pick<ShopItem, 'colors'>) => {
   const sHex = oItem.colors.find((oColor) => oColor.hex && !/^#f{3,6}$/i.test(oColor.hex))?.hex
   return sHex ? `color-mix(in srgb, ${sHex} 22%, #ffffff)` : '#ECEEF1'
 }
+/* Search: every word in the title, description, designer, materials or colours, accents ignored */
+const sQuery = ref('')
+const fold = (sText: string) => sText.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+const aShown = computed(() => {
+  const aWords = fold(sQuery.value).split(/\s+/).filter(Boolean)
+  if (!aWords.length) return aItems.value
+  return aItems.value.filter((oItem) => {
+    const sText = fold([oItem.title, oItem.description ?? '', oItem.designer ?? '', ...oItem.materials, ...oItem.colors.map((oColor) => oColor.name)].join(' '))
+    return aWords.every((sWord) => sText.includes(sWord))
+  })
+})
 const sDuration = (iMinutes: number) => (iMinutes >= 60 ? `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min` : `${iMinutes} min`)
 
 /* ── Cart ───────────────────────────────────────────────────────────── */
@@ -178,8 +189,9 @@ async function openMyOrders() {
   }
 }
 const sOrderDate = (sIso: string) => new Date(sIso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
-/* The catalogue piece of an ordered item, for its photo (gone if it was withdrawn) */
-const itemOf = (sItemId: string | undefined) => (sItemId ? aItems.value.find((oItem) => oItem.id === sItemId) : undefined)
+/* The piece of an ordered item, for its photo: in the catalogue, or kept in the invitation once withdrawn */
+const itemOf = (sItemId: string | undefined): ShopOrderedItem | undefined =>
+  sItemId ? (aItems.value.find((oItem) => oItem.id === sItemId) ?? oAccess.value?.ordered?.find((oItem) => oItem.id === sItemId)) : undefined
 
 /* Discount code: checked against the published hashes; the inbox checks it again */
 const sDiscountInput = ref('')
@@ -331,14 +343,24 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 
       <!-- Pieces -->
       <main class="shelf">
+        <div v-if="aItems.length > 1" class="search">
+          <v-icon :icon="mdiMagnify" size="20" class="search__icon" />
+          <input v-model="sQuery" type="search" class="search__input" placeholder="Buscar piezas" aria-label="Buscar piezas" enterkeyhint="search" @keydown.esc="sQuery = ''" />
+          <button v-if="sQuery" type="button" class="search__clear" aria-label="Borrar la búsqueda" @click="sQuery = ''"><v-icon :icon="mdiClose" size="18" /></button>
+        </div>
         <div v-if="!aItems.length" class="empty">Todavía no hay piezas en el catálogo.</div>
+        <div v-else-if="!aShown.length" class="empty" role="status">
+          Ninguna pieza coincide con «{{ sQuery.trim() }}».
+          <button type="button" class="link" @click="sQuery = ''">Ver todas</button>
+        </div>
         <div class="grid">
-          <article v-for="oItem in aItems" :key="oItem.id" class="card">
-            <button type="button" class="card__picture" :style="{ background: tint(oItem) }" :aria-label="`Ver ${oItem.title}`" @click="openItem(oItem)">
+          <article v-for="oItem in aShown" :key="oItem.id" class="card" :class="{ 'card--off': oItem.unavailable }">
+            <button type="button" class="card__picture" :style="{ background: oItem.unavailable ? undefined : tint(oItem) }" :aria-label="`Ver ${oItem.title}`" @click="openItem(oItem)">
               <ShopPicture :o-photo="oItem.photos[0]" :i-width="480" :s-alt="oItem.title">
                 <template #fallback><span class="card__blank" :style="{ borderColor: oItem.colors[0]?.hex ?? '#C9CDD3' }" /></template>
               </ShopPicture>
-              <span class="pill" :class="oItem.available > 0 ? 'pill--ready' : 'pill--order'">{{ oItem.available > 0 ? 'Lista ya' : 'Por encargo' }}</span>
+              <span v-if="oItem.unavailable" class="pill pill--off">No disponible</span>
+              <span v-else class="pill" :class="oItem.available > 0 ? 'pill--ready' : 'pill--order'">{{ oItem.available > 0 ? 'Lista ya' : 'Por encargo' }}</span>
             </button>
             <div class="card__body">
               <button type="button" class="card__title" @click="openItem(oItem)">{{ oItem.title }}</button>
@@ -348,7 +370,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
               </div>
               <div class="card__foot">
                 <span v-if="priceOf(oItem) !== undefined" class="price">{{ formatEur(priceOf(oItem)!) }}</span>
-                <span v-else class="card__note">No disponible</span>
+                <span v-else-if="!oItem.unavailable" class="card__note">No disponible</span>
                 <button
                   v-if="priceOf(oItem) !== undefined"
                   type="button"
@@ -384,7 +406,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         <div v-if="oOpen" class="detail shop-vars">
           <button type="button" class="detail__close" aria-label="Cerrar" @click="oOpen = null"><v-icon :icon="mdiClose" /></button>
           <div class="detail__gallery">
-          <div ref="oPhotos" class="detail__photos" :style="{ background: tint(oOpen) }" @scroll.passive="onPhotosScroll">
+          <div ref="oPhotos" class="detail__photos" :class="{ 'detail__photos--off': oOpen.unavailable }" :style="{ background: oOpen.unavailable ? undefined : tint(oOpen) }" @scroll.passive="onPhotosScroll">
             <div v-for="(oPhoto, iIndex) in oOpen.photos" :key="iIndex" class="detail__photo">
               <ShopPicture :o-photo="oPhoto" :i-width="1000" :s-alt="`${oOpen.title}, foto ${iIndex + 1}`" b-contain>
                 <template #fallback><span class="card__blank" :style="{ borderColor: oOpen.colors[0]?.hex ?? '#C9CDD3' }" /></template>
@@ -406,7 +428,8 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
           </div>
           </div>
           <div class="detail__body">
-            <span class="pill pill--inline" :class="oOpen.available > 0 ? 'pill--ready' : 'pill--order'">{{ oOpen.available > 0 ? (oOpen.available === 1 ? '1 lista ya' : `${oOpen.available} listas ya`) : 'Por encargo' }}</span>
+            <span v-if="oOpen.unavailable" class="pill pill--inline pill--off">No disponible</span>
+            <span v-else class="pill pill--inline" :class="oOpen.available > 0 ? 'pill--ready' : 'pill--order'">{{ oOpen.available > 0 ? (oOpen.available === 1 ? '1 lista ya' : `${oOpen.available} listas ya`) : 'Por encargo' }}</span>
             <h2 class="detail__title">{{ oOpen.title }}</h2>
             <div v-if="priceOf(oOpen) !== undefined" class="price price--big">{{ formatEur(priceOf(oOpen)!) }}</div>
             <p v-if="oOpen.description" class="detail__text">{{ oOpen.description }}</p>
@@ -735,10 +758,71 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   margin: -56px auto 0;
   padding: 0 16px 120px;
 }
+/* Search: a white bar resting on the plate edge, where the cards rest without it */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 440px;
+  height: 52px;
+  margin-bottom: 22px;
+  padding: 0 6px 0 16px;
+  background: var(--card);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 rgba(31, 35, 42, 0.06), 0 10px 24px -14px rgba(31, 35, 42, 0.35);
+}
+.search:focus-within {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.search__icon {
+  color: var(--muted);
+}
+.search__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  outline: none;
+}
+.search__input::-webkit-search-cancel-button {
+  display: none;
+}
+.search__clear {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.search__clear:focus-visible {
+  outline: 3px solid var(--gold);
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 18px;
+}
+/* Not available now: the photo in grey, no price */
+.card--off .card__picture,
+.detail__photos--off {
+  background: #e6e8eb;
+}
+.card--off .card__picture > :not(.pill),
+.detail__photos--off .detail__photo > * {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.card--off .card__title {
+  color: var(--muted);
 }
 .card {
   display: flex;
@@ -801,6 +885,10 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 }
 .pill--order {
   color: var(--muted);
+}
+.pill--off {
+  background: var(--plate);
+  color: #fff;
 }
 .card__body {
   display: flex;

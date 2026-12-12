@@ -195,6 +195,16 @@ try:
     print('Laura sees:', cpage.locator('.card__title').all_inner_texts(), prices)
     cpage.wait_for_timeout(400)
     cpage.screenshot(path=f'{OUT}/204-tienda-movil.png', full_page=True)
+    # Search: case and accents ignored, every word must match, an empty result says so
+    cpage.get_by_label('Buscar piezas').fill('LLAVERO ghóstface')
+    cpage.wait_for_timeout(300)
+    assert [t for t in cpage.locator('.card__title').all_inner_texts()] == [t for t in cpage.locator('.card__title').all_inner_texts() if 'Ghostface' in t] and cpage.locator('.card').count() == 1
+    cpage.get_by_label('Buscar piezas').fill('spider zzz')
+    cpage.get_by_text('Ninguna pieza coincide con «spider zzz».').wait_for()
+    cpage.screenshot(path=f'{OUT}/204b-busqueda-vacia.png')
+    cpage.get_by_role('button', name='Ver todas').click()
+    assert cpage.get_by_label('Buscar piezas').input_value() == '' and cpage.locator('.card').count() == 2
+    print('search ok')
     cpage.locator('.card').filter(has_text='Ghostface').locator('.card__picture').click()
     cpage.get_by_role('button', name='Una más').click()
     cpage.wait_for_timeout(300)
@@ -432,6 +442,58 @@ try:
     print('deleted order gone from the shop list')
     assert not api, api
     cctx.close()
+
+    # 10c. Busto «No disponible», Ghostface withdrawn after being ordered; search in the shop
+    page.goto(BASE + '#/galeria')
+    page.locator('.card').filter(has_text='Busto Spider-Man').click()
+    d = dialog(page)
+    d.get_by_label('No disponible por ahora').check()
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(1500)
+    page.locator('.card').filter(has_text='Ghostface').click()
+    d = dialog(page)
+    d.get_by_label('Publicar en la tienda').uncheck()
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(1500)
+    assert 'No disponible' in page.locator('.card').filter(has_text='Busto Spider-Man').inner_text()
+    page.get_by_role('button', name=re.compile('^Publicar tienda')).click()
+    page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
+    page.wait_for_timeout(3000)
+    busto_id = [c for c in data('gallery') if c['title'] == 'Busto Spider-Man'][0]['id']
+    ghost = [c for c in data('gallery') if 'Ghostface' in c['title']][0]
+    assert busto_id not in data('settings')['shop']['snapshot']['items'], 'unavailable piece still orderable'
+    pub = {k for k in gh.files('impresiones-3d') if k.startswith('public/tienda/f/')}
+    print('photo files after withdrawing Ghostface:', len(pub))
+
+    cctx, cpage, api = customer_page(browser, 390, 844, 'laura-off')
+    cpage.goto(BASE + '#/tienda/' + code_laura)
+    cpage.get_by_text('Hola, Laura').wait_for(timeout=20000)
+    titles = cpage.locator('.card__title').all_inner_texts()
+    assert not any('Ghostface' in t for t in titles), titles
+    off = cpage.locator('.card').filter(has_text='Busto Spider-Man')
+    assert 'card--off' in off.get_attribute('class') and 'No disponible' in off.inner_text()
+    assert off.locator('.price').count() == 0 and off.get_by_role('button', name=re.compile('^Añadir')).count() == 0
+    gray = off.locator('.card__picture > :not(.pill)').first.evaluate('e => getComputedStyle(e).filter')
+    assert 'grayscale' in gray, gray
+    cpage.wait_for_timeout(500)
+    cpage.screenshot(path=f'{OUT}/217-no-disponible-movil.png', full_page=True)
+    off.locator('.card__picture').click()
+    cpage.locator('.detail').get_by_text('No disponible').wait_for()
+    assert cpage.get_by_role('button', name=re.compile('^Añadir al pedido')).count() == 0
+    cpage.get_by_role('button', name='Cerrar').first.click()
+    cpage.wait_for_timeout(400)
+    assert cpage.get_by_label('Buscar piezas').count() == 0  # a single piece: no search box
+    # «Tus pedidos» keeps the photo of the withdrawn Ghostface
+    cpage.get_by_role('button', name='Tus pedidos').click()
+    item = cpage.locator('.mine').filter(has_text=number).locator('.mine__item').filter(has_text='Ghostface')
+    item.wait_for(timeout=15000)
+    cpage.wait_for_function("[...document.querySelectorAll('.mine__item')].some(e => e.textContent.includes('Ghostface') && e.querySelector('img[src^=\"blob:\"]'))", timeout=15000)
+    print('withdrawn piece in «Tus pedidos» with its photo:', item.inner_text())
+    cpage.wait_for_timeout(300)
+    cpage.screenshot(path=f'{OUT}/219-tus-pedidos-retirada.png')
+    assert not api, api
+    cctx.close()
+    page.goto(BASE + '#/ventas'); page.wait_for_timeout(1500)
 
     # 11. Withdrawing Pablo's invitation closes the shop to him after publishing
     page.get_by_role('tab', name=re.compile('^Clientes')).click()
