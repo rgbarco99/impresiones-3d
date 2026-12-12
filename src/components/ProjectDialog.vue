@@ -31,7 +31,7 @@ import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
-import { plateSplit, printerName, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { sourceKey } from '../domain/reimport'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
@@ -206,6 +206,33 @@ const onReimported = () => {
   if (oStored) oDraft.value = { ...oDraft.value, plates: oStored.plates, sourceFile: oStored.sourceFile, slicerVersion: oStored.slicerVersion, slicedForPrinter: oStored.slicedForPrinter, updatedAt: oStored.updatedAt }
 }
 
+/* «Datos del .3mf»: only the model information, without adding parts */
+const oInfoInput = ref<HTMLInputElement | null>(null)
+const bReadingInfo = ref(false)
+const sInfoNote = ref('')
+async function onInfoInput(oEvent: Event) {
+  const oFile = (oEvent.target as HTMLInputElement).files?.[0]
+  ;(oEvent.target as HTMLInputElement).value = ''
+  if (!oFile) return
+  bReadingInfo.value = true
+  sInfoNote.value = ''
+  try {
+    const oRead = await readThreeMf(oFile)
+    const aFilled = applyModelInfo(oRead, true)
+    if (!oDraft.value.photo && !sFallbackPhoto.value && oRead.aPlates[0]?.oImage) {
+      oDraft.value.photo = await savePhoto(oRead.aPlates[0].oImage)
+      aFilled.push('imagen')
+    }
+    sInfoNote.value = aFilled.length
+      ? `Del .3mf: ${aFilled.join(', ')}.`
+      : 'El .3mf no trae autor, licencia ni enlace (MakerWorld los escribe en los proyectos que se descargan de allí).'
+  } catch (oError) {
+    sInfoNote.value = oError instanceof Error ? oError.message : 'No se ha podido leer el .3mf.'
+  } finally {
+    bReadingInfo.value = false
+  }
+}
+
 const onModelInput = (oEvent: Event) => {
   const oFile = (oEvent.target as HTMLInputElement).files?.[0]
   ;(oEvent.target as HTMLInputElement).value = ''
@@ -220,16 +247,32 @@ const onModelInput = (oEvent: Event) => {
   bPicker.value = true
 }
 
+/* What a .3mf says about the model: name, author, licence and link (MakerWorld writes them) */
+function applyModelInfo(oFile: ThreeMfFile, bReplace: boolean): string[] {
+  const aFilled: string[] = []
+  if (oFile.sTitle && !oDraft.value.name.trim()) oDraft.value.name = oFile.sTitle
+  if (oFile.sDesigner && (bReplace || !oDraft.value.designer?.trim())) {
+    oDraft.value.designer = oFile.sDesigner
+    aFilled.push('autor')
+  }
+  if (oFile.sLicense && (bReplace || !oDraft.value.license?.trim())) {
+    oDraft.value.license = normalizeLicense(oFile.sLicense) ?? oFile.sLicense
+    oDraft.value.commercialUse = licenseAllowsSelling(oDraft.value.license)
+    aFilled.push('licencia')
+  }
+  if (oFile.sModelUrl && !oDraft.value.modelUrl?.trim()) {
+    oDraft.value.modelUrl = oFile.sModelUrl
+    aFilled.push('enlace del modelo')
+  }
+  return aFilled
+}
+
 async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
+  applyModelInfo(oFile, false)
   if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
   oDraft.value.sourceFile = oFile.sFileName
   if (oFile.sSlicerVersion) oDraft.value.slicerVersion = oFile.sSlicerVersion
   if (oFile.sPrinterModel) oDraft.value.slicedForPrinter = printerName(oFile.sPrinterModel)
-  if (oFile.sDesigner && !oDraft.value.designer) oDraft.value.designer = oFile.sDesigner
-  if (oFile.sLicense && !oDraft.value.license) {
-    oDraft.value.license = normalizeLicense(oFile.sLicense)
-    oDraft.value.commercialUse ??= licenseAllowsSelling(oDraft.value.license)
-  }
   // Keep what the .3mf says about each plate: time and grams per filament
   const mPlates = new Map((oDraft.value.plates ?? []).map((oPlate) => [oPlate.index, oPlate]))
   for (const oPlate of aPlates) mPlates.set(oPlate.index, toPlate(oPlate))
@@ -396,6 +439,11 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 </v-col>
                 <v-col cols="12" sm="7">
                   <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />
+                </v-col>
+                <v-col cols="12" class="d-flex flex-wrap align-center ga-2 pt-0">
+                  <v-btn size="small" variant="tonal" :prepend-icon="mdiCubeOutline" :loading="bReadingInfo" @click="oInfoInput?.click()">Datos del .3mf</v-btn>
+                  <span class="text-caption text-medium-emphasis" role="status">{{ sInfoNote || 'Autor, licencia y enlace desde el fichero del modelo, sin añadir partes.' }}</span>
+                  <input ref="oInfoInput" type="file" accept=".3mf" hidden @change="onInfoInput" />
                 </v-col>
               </v-row>
             </section>

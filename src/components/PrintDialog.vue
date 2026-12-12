@@ -298,6 +298,13 @@ const remove = async () => {
 }
 
 const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
+/* Printed for a shop order: its number (the customer sees the progress) */
+const sForOrder = computed(() => {
+  const oData = oDataStore.oData
+  const oSale = oDraft.value.saleId ? oData?.sales.find((oCandidate) => oCandidate.id === oDraft.value.saleId) : undefined
+  const oOrder = oSale?.orderId ? oData?.orders.find((oCandidate) => oCandidate.id === oSale.orderId) : undefined
+  return oOrder?.number ?? ''
+})
 
 /* ── Prints in several parts ────────────────────────────────────────── */
 const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => oCandidate.id === oDraft.value.projectId))
@@ -327,6 +334,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
   // Author and licence of the model, when the file has them
   if (oFile?.sDesigner && !oDraft.value.designer) oDraft.value.designer = oFile.sDesigner
   if (oFile?.sLicense && !oDraft.value.license) oDraft.value.license = normalizeLicense(oFile.sLicense)
+  if (oFile?.sModelUrl && !oDraft.value.modelUrl?.trim()) oDraft.value.modelUrl = oFile.sModelUrl
   oDraft.value.plateIndex = oPlate.index
   if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || `Placa ${oPlate.index}`
   if (!Number(oDraft.value.minutes) && oPlate.iPredictedMinutes) oDraft.value.minutes = oPlate.iPredictedMinutes
@@ -349,6 +357,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
           <div class="text-caption text-medium-emphasis">
             <template v-if="oProject">Parte de «{{ oProject.name }}»{{ oDraft.plateIndex ? `, placa ${oDraft.plateIndex}` : '' }}</template>
             <template v-else>{{ bNew ? 'Nueva impresión' : `Creada el ${formatDate(oDraft.createdAt ?? oDraft.date)}` }}</template>
+            <template v-if="sForOrder"> · para el pedido {{ sForOrder }}</template>
           </div>
           <input v-model="oDraft.title" class="editor__title" placeholder="Nombre de la impresión" aria-label="Nombre de la impresión" />
         </div>

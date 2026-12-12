@@ -278,11 +278,80 @@ try:
     order = [o for o in coll('orders') if o['id'] == orders[0]['id']][0]
     assert order['status'] == 'Aceptado' and order['saleId'] == sale['id'] and sale['discount'] == orders[0]['discount'] and not sale['paid'], (order, sale)
     print('sale from order:', sale['status'], [(l['title'], l['units'], l['price'], round(l['unitCost'], 3)) for l in sale['lines']], 'fee', sale['orderFee'], 'discount', sale['discount'])
-    page.get_by_role('button', name='Ver la venta').click()
+    # Made to order: its pending prints, linked to the sale
+    toast = page.get_by_text(re.compile(r'^Pedido P-\w+ aceptado')).inner_text()
+    work = [x for x in coll('prints') if x.get('saleId') == sale['id']]
+    print('accept toast:', toast, '| prints for the order:', [(x['title'], x['status'], x['units']) for x in work])
+    assert sale['status'] == 'Encargada' and len(work) >= 1 and all(x['status'] == 'Pendiente' for x in work), work
+    assert 'pendiente' in toast
+
+    fctx, fpage, fapi = customer_page(browser, 390, 844, 'laura-follow')
+    def laura_order():
+        fpage.goto(BASE + '#/tienda/' + code_laura)
+        fpage.get_by_text('Hola, Laura').wait_for(timeout=20000)
+        fpage.get_by_role('button', name='Tus pedidos').click()
+        row = fpage.locator('.mine').filter(has_text=number).first
+        row.wait_for(timeout=15000)
+        fpage.wait_for_timeout(600)
+        text = row.inner_text().replace('\n', ' | ')
+        pics = row.locator('.mine__pic img').count()
+        return text, pics
+    def set_status(print_id, status):
+        page.goto(BASE + '#/impresiones'); page.wait_for_timeout(1200)
+        x = [y for y in coll('prints') if y['id'] == print_id][0]
+        page.get_by_role('textbox', name=re.compile('Buscar')).fill(x['title'])
+        page.wait_for_timeout(600)
+        try:
+            page.locator('tr').filter(has_text=x['title']).filter(has_text=x['status']).first.click(timeout=8000)
+        except Exception:
+            page.screenshot(path=f'{OUT}/debug-impresiones.png'); raise
+        d = dialog(page)
+        d.get_by_text(re.compile('para el pedido P-')).wait_for()
+        d.locator('.editor__status').click()
+        page.locator('.v-overlay--active .v-list-item').filter(has_text=re.compile(f'^{status}$')).first.click()
+        page.wait_for_timeout(300)
+        d.get_by_role('button', name='Guardar', exact=True).click()
+        page.wait_for_timeout(2500)
+        assert [y for y in coll('prints') if y['id'] == print_id][0]['status'] == status
+
+    text, pics = laura_order()
+    print('Laura, accepted:', text, '| photos', pics)
+    assert 'Aceptado' in text and pics >= 1, (text, pics)
+    set_status(work[0]['id'], 'En curso')
+    text, _ = laura_order()
+    print('Laura, printing:', text)
+    assert 'En preparación' in text and f'0 de {len(work)}' in text, text
+    for x in work:
+        set_status(x['id'], 'OK')
+    text, _ = laura_order()
+    print('Laura, printed:', text)
+    assert 'En preparación' in text and f'{len(work)} de {len(work)}' in text, text
+    fpage.screenshot(path=f'{OUT}/214a-tus-pedidos-preparacion.png')
+
+    page.goto(BASE + '#/ventas'); page.wait_for_timeout(1500)
+    vrow = page.locator('.row').filter(has_text='Laura').first
+    assert f'Impreso {len(work)}/{len(work)}' in vrow.inner_text(), vrow.inner_text()
+    vrow.get_by_role('button', name='Empezar montaje').click()
+    page.wait_for_timeout(2500)
+    text, _ = laura_order()
+    print('Laura, assembling:', text)
+    assert 'En montaje' in text, text
+    page.locator('.row').filter(has_text='Laura').first.get_by_role('button', name='Terminar montaje').click()
+    page.wait_for_timeout(2500)
+    assert [x for x in coll('sales') if x['id'] == sale['id']][0]['status'] == 'Lista'
+    text, _ = laura_order()
+    print('Laura, assembled:', text)
+    assert 'Listo para entregar' in text, text
+    assert not fapi, fapi
+    fctx.close()
+
+    page.locator('.row').filter(has_text='Laura').first.click()
     sd = dialog(page)
     sd.get_by_text('Venta del pedido').wait_for()
+    sd.get_by_text(re.compile(r'Impresiones del pedido: \d+ de \d+ hechas')).wait_for()
     assert sd.get_by_role('button', name='Añadir línea').count() == 0 and sd.get_by_role('button', name='Repetir').count() == 0
     assert not sd.get_by_label('Cliente').is_editable() and not sd.get_by_label('Cobro').is_editable() and not sd.get_by_label('Descuento').is_editable()
+    sale = [x for x in coll('sales') if x['id'] == sale['id']][0]
     assert sd.locator('.fixed-line').count() == len(sale['lines'])
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/212-venta-del-pedido.png')

@@ -42,31 +42,26 @@ describe('roundUp', () => {
 describe('quoteCircle', () => {
   // 14 hands-on min per unit (3 piece + 5 plate + 6 of this piece), 15 min per order, 2 printer hours
   const oInput = { oBasis, iUnits: 4, fHandMinutes: 6, fFailureRate: 0.1 }
-  const [oFamily, oFriend, oFriendOfFriend, oCustomer, oPlatform] = quoteAll(DEFAULT_PRICING, oInput)
+  // Four tiers since 12/12/2026: T2 Familia (Amigo's old rule), T3 Amigo (Amigo de un amigo's), T4 Cliente, T5 Plataforma
+  const [oFamily, oFriend, oCustomer, oPlatform] = quoteAll(DEFAULT_PRICING, oInput)
 
-  it('family pays the filament only and no order fee', () => {
-    expect(oFamily.aUnitLines.map((oLine) => oLine.sKey)).toEqual(['filament'])
-    expect(oFamily.fPrice).toBe(1)
-    expect(oFamily.fFee).toBe(0)
-    expect(oFamily.fTotal).toBe(4)
-    expect(oFamily.fProfit).toBeCloseTo(4 - 4 * 1.65, 6) // electricity, amortization and expected failures are given away
-  })
-  it('a friend pays the machine cost and 40 % of your time', () => {
+  it('family pays the machine cost and 40 % of your time', () => {
+    expect(DEFAULT_PRICING.circles.map((oCircle) => oCircle.publicName)).toEqual(['T2', 'T3', 'T4', 'T5'])
     // 1,5 + 14 min at 6 €/h = 2,90 → 3; order 15 min at 6 €/h = 1,50
-    expect(oFriend.fUnitBase).toBeCloseTo(2.9, 6)
-    expect(oFriend.fPrice).toBe(3)
-    expect(oFriend.fFee).toBe(1.5)
-    expect(oFriend.fTotal).toBe(13.5)
-    expect(oFriend.fHandHours).toBeCloseTo(71 / 60, 6)
-    expect(oFriend.fHourly).toBeCloseTo((13.5 - 6.6) / (71 / 60), 6)
+    expect(oFamily.fUnitBase).toBeCloseTo(2.9, 6)
+    expect(oFamily.fPrice).toBe(3)
+    expect(oFamily.fFee).toBe(1.5)
+    expect(oFamily.fTotal).toBe(13.5)
+    expect(oFamily.fHandHours).toBeCloseTo(71 / 60, 6)
+    expect(oFamily.fHourly).toBeCloseTo((13.5 - 6.6) / (71 / 60), 6)
   })
-  it('a friend of a friend adds failures, printer time and a margin on the price', () => {
+  it('a friend adds failures, printer time and a margin on the price', () => {
     // printer 0,2 €/h × 2 h = 0,4 on top of its amortization: (1,65 + 2,45 + 0,4) / 0,9 = 5 → 5; order 2,625 / 0,9 = 2,92 → 3
-    expect(oFriendOfFriend.fUnitBase).toBeCloseTo(4.5, 6)
-    expect(oFriendOfFriend.fPrice).toBe(5)
-    expect(oFriendOfFriend.fFee).toBe(3)
-    expect(oFriendOfFriend.fTotal).toBe(23)
-    const oPrinter = oFriendOfFriend.aUnitLines.find((oLine) => oLine.sKey === 'printer')!
+    expect(oFriend.fUnitBase).toBeCloseTo(4.5, 6)
+    expect(oFriend.fPrice).toBe(5)
+    expect(oFriend.fFee).toBe(3)
+    expect(oFriend.fTotal).toBe(23)
+    const oPrinter = oFriend.aUnitLines.find((oLine) => oLine.sKey === 'printer')!
     expect(oPrinter.sLabel).toBe('Impresora')
     expect(oPrinter.fValue).toBeCloseTo(0.4 + 0.4, 6) // amortization 0,4 + 2 h × 0,2
   })
@@ -86,7 +81,7 @@ describe('quoteCircle', () => {
     expect(oPlatform.fProfit).toBeCloseTo(43 - 5.16 - 7.1, 6)
   })
   it('raises the order fee to reach the minimum order', () => {
-    const oCircle = { ...DEFAULT_PRICING.circles[3], minOrder: 20 }
+    const oCircle = { ...DEFAULT_PRICING.circles[2], minOrder: 20 }
     const oTiny = quoteCircle(oCircle, { oBasis: { ...oBasis, fFilament: 0.2, fAmortization: 0.05, fElectricity: 0.01, fMinutes: 10 }, iUnits: 1, fHandMinutes: 0, fFailureRate: 0 }, DEFAULT_PRICING)
     expect(oTiny.fPrice).toBe(4)
     expect(oTiny.bAtMinimum).toBe(true)
@@ -95,23 +90,23 @@ describe('quoteCircle', () => {
     expect(oTiny.fTotal).toBe(20)
   })
   it('spreads plate changes over the pieces of a plate', () => {
-    const oShared = quoteCircle(DEFAULT_PRICING.circles[3], { ...oInput, oBasis: { ...oBasis, fPlates: 0.25 } }, DEFAULT_PRICING)
+    const oShared = quoteCircle(DEFAULT_PRICING.circles[2], { ...oInput, oBasis: { ...oBasis, fPlates: 0.25 } }, DEFAULT_PRICING)
     expect(oShared.aUnitLines.find((oLine) => oLine.sKey === 'labor')!.fValue).toBeCloseTo(((3 + 1.25 + 6) / 60) * 15, 6)
   })
   it('keeps a typed price and works out the rest from it', () => {
-    const oTyped = quoteCircle(DEFAULT_PRICING.circles[1], oInput, DEFAULT_PRICING, 5)
+    const oTyped = quoteCircle(DEFAULT_PRICING.circles[0], oInput, DEFAULT_PRICING, 5)
     expect(oTyped.fSuggested).toBe(3)
     expect(oTyped.fPrice).toBe(5)
     expect(oTyped.fTotal).toBe(21.5)
   })
   it('does not add the failure surcharge when the piece already carries its failures', () => {
-    const oPiece = quoteCircle(DEFAULT_PRICING.circles[2], { ...oInput, oBasis: { ...oBasis, bFailuresIncluded: true } }, DEFAULT_PRICING)
+    const oPiece = quoteCircle(DEFAULT_PRICING.circles[1], { ...oInput, oBasis: { ...oBasis, bFailuresIncluded: true } }, DEFAULT_PRICING)
     expect(oPiece.aUnitLines.some((oLine) => oLine.sKey === 'failures')).toBe(false)
     expect(oPiece.fUnitRealCost).toBeCloseTo(1.5, 6)
   })
   it('works out the order fee of a tier on its own', () => {
-    expect(orderFee(DEFAULT_PRICING.circles[3], DEFAULT_PRICING)).toBe(6)
-    expect(orderFee(DEFAULT_PRICING.circles[0], DEFAULT_PRICING)).toBe(0)
+    expect(orderFee(DEFAULT_PRICING.circles[2], DEFAULT_PRICING)).toBe(6)
+    expect(orderFee(DEFAULT_PRICING.circles[0], DEFAULT_PRICING)).toBe(1.5)
   })
 })
 
@@ -120,15 +115,31 @@ describe('pricingOf', () => {
     const oRules = pricingOf({ pricing: { ...DEFAULT_PRICING, laborRate: 20, minutes: { order: 30 } as never, circles: [{ ...DEFAULT_PRICING.circles[1], marginPct: 10 }] } })
     expect(oRules.laborRate).toBe(20)
     expect(oRules.minutes).toEqual({ ...DEFAULT_PRICING.minutes, order: 30 })
-    expect(oRules.circles).toHaveLength(5)
+    expect(oRules.circles).toHaveLength(4)
     expect(oRules.circles[1].marginPct).toBe(10)
     expect(pricingOf({}).circles[0].name).toBe('Familia')
   })
   it('keeps only the names of rules saved with the old formula', () => {
     const oOld = { finishingRate: 8, circles: [{ key: 'friend', name: 'Colegas', publicName: 'B', marginPct: 300 }] }
     const oRules = pricingOf({ pricing: oOld as never })
-    expect(oRules.version).toBe(2)
-    expect(oRules.circles[1]).toMatchObject({ name: 'Colegas', publicName: 'B', marginPct: 0, laborPct: 40 })
+    expect(oRules.version).toBe(3)
+    expect(oRules.circles[1]).toMatchObject({ name: 'Colegas', publicName: 'B', marginPct: 10, laborPct: 70 })
+  })
+  it('moves rules saved with five tiers one step: Familia takes Amigo, Amigo takes Amigo de un amigo', () => {
+    const aOld = [
+      { key: 'family', name: 'Familia', publicName: 'T1', laborPct: 0 },
+      { key: 'friend', name: 'Amigo', publicName: 'T2', laborPct: 35, rounding: 0.5 },
+      { key: 'friendOfFriend', name: 'Amigo de un amigo', publicName: 'T3', laborPct: 65, marginPct: 8 },
+      { key: 'customer', name: 'Cliente', publicName: 'T4', laborPct: 90 },
+    ]
+    const oRules = pricingOf({ pricing: { ...DEFAULT_PRICING, version: 2, circles: aOld } as never })
+    expect(oRules.circles.map((oCircle) => [oCircle.key, oCircle.publicName, oCircle.name, oCircle.laborPct])).toEqual([
+      ['family', 'T2', 'Familia', 35],
+      ['friend', 'T3', 'Amigo', 65],
+      ['customer', 'T4', 'Cliente', 90],
+      ['platform', 'T5', 'Tienda o plataforma', 100],
+    ])
+    expect(oRules.circles[1].marginPct).toBe(8)
   })
 })
 
@@ -175,7 +186,7 @@ describe('tiers', () => {
   const oItem = { basis: oBasis, units: 2, handMinutes: 0, failureRate: 0 }
 
   it('labels tiers with their public and private names', () => {
-    expect(tierLabel(DEFAULT_PRICING.circles[2])).toBe('T3 · Amigo de un amigo')
+    expect(tierLabel(DEFAULT_PRICING.circles[1])).toBe('T3 · Amigo')
     expect(tierLabel({ name: 'T1', publicName: 'T1' })).toBe('T1')
   })
 

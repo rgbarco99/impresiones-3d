@@ -58,6 +58,13 @@ describe('pictures of a sale', () => {
   })
 })
 
+describe('pictures of a print made for an order', () => {
+  it('take the card of the print it was copied from', () => {
+    const oCopy = makePrint({ id: 'p-copy', title: 'Maceta', saleId: 's1' })
+    expect(salePictures({ lines: [makeLine({ printId: 'p-copy' })] }, { ...oData, prints: [...oData.prints, oCopy] })[0].aPhotos).toEqual(['photos/maceta-real.webp'])
+  })
+})
+
 describe('pictures of an order', () => {
   it('goes through the gallery card of each item', () => {
     const aItems: Order['items'] = [

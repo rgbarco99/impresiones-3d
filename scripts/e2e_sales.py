@@ -42,7 +42,7 @@ with sync_playwright() as p:
     sd.get_by_role('button', name='Guardar', exact=True).click()
     page.wait_for_timeout(2500)
     cust = coll('customers'); sales = coll('sales')
-    assert len(cust) == 1 and cust[0]['name'] == 'Sergio' and cust[0]['circle'] == 'friend', cust
+    assert len(cust) == 1 and cust[0]['name'] == 'Sergio' and cust[0]['circle'] == 'family', cust
     s1 = sales[0]
     assert s1['customerId'] == cust[0]['id'] and s1['lines'][0]['units'] == 2 and s1['paid'] and s1['status'] == 'Entregada', s1
     assert s1['lines'][0]['unitCost'] > 0 and s1['lines'][0]['price'] == s1['lines'][0]['suggestedPrice'], s1['lines'][0]
@@ -78,7 +78,7 @@ with sync_playwright() as p:
     sd.get_by_role('button', name='Guardar', exact=True).click()
     page.wait_for_timeout(2500)
     laura = [c for c in coll('customers') if c['name'] == 'Laura'][0]
-    assert laura['circle'] == 'friendOfFriend' and laura['referredBy'] == cust[0]['id'], laura
+    assert laura['circle'] == 'friend' and laura['referredBy'] == cust[0]['id'], laura
     s2 = [s for s in coll('sales') if s['customerId'] == laura['id']][0]
     assert s2['lines'][0]['source'] == 'project' and s2['lines'][0]['price'] == 12 and not s2['paid'] and s2['status'] == 'Lista' and 'paymentMethod' not in s2, s2
     assert s2['extras'] == [{'label': 'Envío', 'cost': 3, 'charged': 3.5}], s2['extras']
@@ -120,7 +120,7 @@ with sync_playwright() as p:
     sd.get_by_role('button', name='Guardar', exact=True).click()
     page.wait_for_timeout(2500)
     gifts = [s for s in coll('sales') if all(l['price'] == 0 for l in s['lines'])]
-    assert len(gifts) == 1 and gifts[0]['customerId'] == laura['id'] and gifts[0]['circle'] == 'friendOfFriend', gifts
+    assert len(gifts) == 1 and gifts[0]['customerId'] == laura['id'] and gifts[0]['circle'] == 'friend', gifts
     print('gift saved:', gifts[0]['lines'][0]['units'], '×', gifts[0]['lines'][0]['title'])
     page.screenshot(path=f'{OUT}/124-ventas.png')
 

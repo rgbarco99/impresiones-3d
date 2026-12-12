@@ -107,7 +107,7 @@ const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
   if (!oDraft.value) return
   oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
 }
-const INBOX_VERSION = 2
+const INBOX_VERSION = 3
 const sProbe = ref('')
 const bProbing = ref(false)
 async function probe() {

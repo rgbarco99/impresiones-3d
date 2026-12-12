@@ -85,6 +85,7 @@ async function onPlate(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
     ...(oPlate.objects.length ? { notes: `Objetos: ${oPlate.objects.join(', ')}` } : {}),
     ...(oFile.sDesigner ? { designer: oFile.sDesigner } : {}),
     ...(oFile.sLicense ? { license: normalizeLicense(oFile.sLicense) } : {}),
+    ...(oFile.sModelUrl ? { modelUrl: oFile.sModelUrl } : {}),
   }
   bPrint.value = true
 }

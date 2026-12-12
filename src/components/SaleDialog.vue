@@ -9,6 +9,8 @@ import { useLookups } from '../composables/useLookups'
 import { useOpenGuard } from '../composables/useOpenGuard'
 import type { SellFrom } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
+import { PRINT_STATUS_COLOR } from '../domain/options'
+import { orderProgress } from '../domain/orderProgress'
 import { failureRate, pricingOf, tierLabel, type CircleKey } from '../domain/pricing'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import {
@@ -50,6 +52,9 @@ const oDraft = ref<Sale | null>(null)
    fee and discount are fixed; delivery, payment, dates and notes stay open. */
 const oFromOrder = computed(() => (oDraft.value?.orderId ? oDataStore.oData?.orders.find((oOrder) => oOrder.id === oDraft.value?.orderId) ?? null : null))
 const bFromOrder = computed(() => !!oDraft.value?.orderId)
+/* Prints made for this order and how far they are */
+const aOrderPrints = computed(() => (oDraft.value?.id ? (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.saleId === oDraft.value?.id) : []))
+const oOrderProgress = computed(() => orderProgress(oDraft.value?.id ?? '', aOrderPrints.value))
 const bExisting = computed(() => !!oDataStore.oData?.sales.some((oSale) => oSale.id === oDraft.value?.id))
 const bConfirm = ref(false)
 const sError = ref('')
@@ -515,6 +520,15 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
         <v-alert v-if="bFromOrder" type="info" variant="tonal" density="compact" class="mt-3">
           Venta del pedido {{ oFromOrder?.number ?? 'de la tienda' }} ({{ oCircle.publicName }}): lo vendido y los importes son los del pedido. Aquí se registran la entrega y el cobro.
         </v-alert>
+        <div v-if="bFromOrder && (aOrderPrints.length || oDraft.assemblyStartedAt)" class="order-work mt-2">
+          <div class="text-body-2">
+            <template v-if="aOrderPrints.length">Impresiones del pedido: {{ oOrderProgress.iDone }} de {{ oOrderProgress.iTotal }} hechas</template>
+            <template v-if="oDraft.assemblyStartedAt">{{ aOrderPrints.length ? ' · ' : '' }}{{ oDraft.assemblyEndedAt ? 'montaje terminado' : 'en montaje' }}</template>
+          </div>
+          <div class="d-flex flex-wrap ga-1 mt-1">
+            <v-chip v-for="oPrint in aOrderPrints" :key="oPrint.id" size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPrint.status]">{{ oPrint.title }} · {{ oPrint.status }}</v-chip>
+          </div>
+        </div>
         <div v-else class="tiers mt-3" role="radiogroup" aria-label="Tier de la venta">
           <v-chip
             v-for="oTier in oRules.circles"

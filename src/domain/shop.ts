@@ -2,8 +2,9 @@
    inbox (a Cloudflare Worker): access and discount codes, cart totals and how
    an order is checked. Only type imports, so the inbox bundles this file alone. */
 
-import type { CircleKey } from './pricing'
-import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Sale } from './types'
+import { orderProgress } from './orderProgress'
+import { currentCircle, type CircleKey } from './pricing'
+import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Print, Sale } from './types'
 
 /** Prices the inbox checks orders against, saved privately at every publish. */
 export interface ShopSnapshot {
@@ -122,7 +123,8 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
   const oCustomer = customerOfCode(text(oRequest.code, 40), oContext.aCustomers)
   if (!oCustomer) return fail(403, 'La invitación no es válida. Pedir un enlace nuevo a quien lo compartió.')
   const oSnapshot = oContext.oSnapshot
-  const oTerms = oSnapshot?.tiers[oCustomer.circle]
+  const sCircle = currentCircle(oCustomer.circle)
+  const oTerms = oSnapshot?.tiers[sCircle]
   if (!oSnapshot || !oTerms) return fail(503, 'La tienda no está publicada todavía.')
 
   const sName = text(oRequest.name, 80)
@@ -140,7 +142,7 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
   for (const oLine of aRequested) {
     const iQty = Math.round(Number(oLine?.qty))
     const oItem = typeof oLine?.id === 'string' ? oSnapshot.items[oLine.id] : undefined
-    const fPrice = oItem?.prices[oCustomer.circle]
+    const fPrice = oItem?.prices[sCircle]
     if (!oItem || fPrice === undefined) return fail(409, 'Un producto ya no está disponible. Recargar el catálogo.')
     if (!(iQty >= 1 && iQty <= 99)) return fail(400, 'Cantidad no válida.')
     const oSame = aItems.find((oCandidate) => oCandidate.itemId === oLine.id)
@@ -184,12 +186,14 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
 
 /* ── Orders as the customer sees them («Tus pedidos») ─────────────────── */
 
-export type CustomerOrderState = 'received' | 'rejected' | 'accepted' | 'ready' | 'delivered'
+export type CustomerOrderState = 'received' | 'rejected' | 'accepted' | 'preparing' | 'assembling' | 'ready' | 'delivered'
 
 export const CUSTOMER_ORDER_TEXT: Record<CustomerOrderState, string> = {
   received: 'Recibido',
   rejected: 'Rechazado',
-  accepted: 'Aceptado: en preparación',
+  accepted: 'Aceptado',
+  preparing: 'En preparación',
+  assembling: 'En montaje',
   ready: 'Listo para entregar',
   delivered: 'Entregado',
 }
@@ -199,14 +203,28 @@ export interface CustomerOrder {
   createdAt: string
   total: number
   state: CustomerOrderState
+  progress?: { done: number; total: number } // prints done for the order, while «En preparación»
   reply?: string
-  items: { title: string; qty: number }[]
+  items: { itemId: string; title: string; qty: number }[]
 }
 
 const MAX_CUSTOMER_ORDERS = 20
 
+type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt'>
+type PrintState = Pick<Print, 'id' | 'saleId' | 'status' | 'projectId' | 'plateIndex' | 'title' | 'createdAt'>
+
+/** Where an accepted order stands: its sale, the assembly started by hand and the prints made for it. */
+export function acceptedState(oSale: SaleState | undefined, aPrints: PrintState[]): { sState: CustomerOrderState; oProgress?: { done: number; total: number } } {
+  if (oSale?.status === 'Entregada') return { sState: 'delivered' }
+  if (oSale?.status === 'Lista') return { sState: 'ready' }
+  if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return { sState: 'assembling' }
+  const oProgress = oSale ? orderProgress(oSale.id, aPrints) : null
+  if (oProgress && oProgress.iTotal > 0 && (oProgress.iDone > 0 || oProgress.bRunning)) return { sState: 'preparing', oProgress: { done: oProgress.iDone, total: oProgress.iTotal } }
+  return { sState: 'accepted' }
+}
+
 /** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
-export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: Pick<Sale, 'id' | 'status'>[]): CustomerOrder[] | null {
+export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: SaleState[], aPrints: PrintState[] = []): CustomerOrder[] | null {
   const oCustomer = customerOfCode(sCode, aCustomers)
   if (!oCustomer) return null
   return aOrders
@@ -215,15 +233,16 @@ export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: O
     .slice(0, MAX_CUSTOMER_ORDERS)
     .map((oOrder) => {
       const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : undefined
-      const sState: CustomerOrderState =
-        oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Nuevo' ? 'received' : oSale?.status === 'Entregada' ? 'delivered' : oSale?.status === 'Lista' ? 'ready' : 'accepted'
+      const oAccepted = oOrder.status === 'Aceptado' ? acceptedState(oSale, aPrints) : null
+      const sState: CustomerOrderState = oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Nuevo' ? 'received' : (oAccepted?.sState ?? 'accepted')
       return {
         number: oOrder.number,
         createdAt: oOrder.createdAt,
         total: oOrder.total,
         state: sState,
+        ...(oAccepted?.oProgress ? { progress: oAccepted.oProgress } : {}),
         ...(oOrder.status === 'Rechazado' && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {}),
-        items: oOrder.items.map((oItem) => ({ title: oItem.title, qty: oItem.qty })),
+        items: oOrder.items.map((oItem) => ({ itemId: oItem.itemId, title: oItem.title, qty: oItem.qty })),
       }
     })
 }

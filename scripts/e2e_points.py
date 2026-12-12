@@ -76,6 +76,24 @@ with sync_playwright() as p:
     assert not [x for x in data('prints') if x.get('projectId') == gato['id'] or x['id'] in {pp['id'] for pp in parts}]
     print('delete everything: piece and its', len(parts), 'prints gone')
 
+    # 2b. «Datos del .3mf» on a new piece: name, author, licence, link and picture from the file
+    page.goto(BASE + '#/proyectos'); page.wait_for_timeout(1200)
+    page.get_by_role('button', name=re.compile('^Nueva')).last.click()
+    d = dialog(page)
+    with page.expect_file_chooser() as fc:
+        d.get_by_role('button', name='Datos del .3mf').click()
+    fc.value.set_files('/home/claude/scripts/fixtures/modelo-makerworld.3mf')
+    d.get_by_text(re.compile('^Del .3mf:')).wait_for(timeout=15000)
+    note = d.get_by_text(re.compile('^Del .3mf:')).inner_text()
+    print('3mf info:', note)
+    assert 'autor' in note and 'licencia' in note and 'enlace' in note and 'imagen' in note, note
+    page.screenshot(path=f'{OUT}/405-pieza-datos-3mf.png')
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(2500)
+    nueva = [x for x in data('projects') if x['name'] == 'Gato cuántico de prueba'][0]
+    assert nueva['designer'] == 'Studio Wymr' and nueva['license'] == 'CC BY-NC-SA 4.0' and nueva['modelUrl'] == 'https://makerworld.com/es/models/3339362-schrodinger-s-cat' and nueva.get('photo'), nueva
+    print('piece from .3mf data:', nueva['name'], '|', nueva['designer'], '|', nueva['license'], '|', nueva['modelUrl'])
+
     # 3. Calculator: units per order, units for sale, «Impresora» at 0,20 €/h
     page.goto(BASE + '#/calculadora?vista=calcular'); page.wait_for_timeout(1200)
     combo = page.get_by_role('combobox', name=re.compile('Impresión correcta'))

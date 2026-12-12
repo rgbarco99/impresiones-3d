@@ -94,7 +94,7 @@ describe('order inbox', () => {
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '2', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '3', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
   })
@@ -108,20 +108,40 @@ describe('order inbox', () => {
       'fetch',
       fakeGitHub({
         ...oSeed,
-        'data/orders.json': { schemaVersion: 1, items: [oOrder('a', 'Rechazado', { reply: 'Sin ese color' }), oOrder('bb', 'Aceptado', { saleId: 's1' }), oOrder('ccc', 'Nuevo'), { ...oOrder('dddd', 'Nuevo'), customerId: 'otro' }] },
-        'data/sales.json': { schemaVersion: 1, items: [{ id: 's1', status: 'Lista' }] },
+        'data/orders.json': {
+          schemaVersion: 1,
+          items: [
+            oOrder('a', 'Rechazado', { reply: 'Sin ese color' }),
+            oOrder('bb', 'Aceptado', { saleId: 's1' }),
+            oOrder('ccc', 'Nuevo'),
+            { ...oOrder('dddd', 'Nuevo'), customerId: 'otro' },
+            oOrder('eeeee', 'Aceptado', { saleId: 's2' }),
+            oOrder('ffffff', 'Aceptado', { saleId: 's3' }),
+          ],
+        },
+        'data/sales.json': { schemaVersion: 1, items: [{ id: 's1', status: 'Lista' }, { id: 's2', status: 'Encargada' }, { id: 's3', status: 'Encargada', assemblyStartedAt: '2026-12-12T09:00:00Z' }] },
+        'data/prints.json': {
+          schemaVersion: 1,
+          items: [
+            { id: 'x1', saleId: 's2', status: 'OK', title: 'Base', createdAt: '' },
+            { id: 'x2', saleId: 's2', status: 'Pendiente', title: 'Logo', createdAt: '' },
+          ],
+        },
       }).fnFetch,
     )
     const ask = (sCode: string) =>
       worker.fetch(new Request('https://buzon.test/mis-pedidos', { method: 'POST', headers: { 'CF-Connecting-IP': '10.0.0.9' }, body: JSON.stringify({ code: sCode }) }), oEnv)
     const oResponse = await ask('abcd-efgh-jkmn')
     expect(oResponse.status).toBe(200)
-    const { orders: aOrders } = (await oResponse.json()) as { orders: { number: string; state: string; reply?: string }[] }
-    expect(aOrders.map((oItem) => [oItem.number, oItem.state, oItem.reply])).toEqual([
+    const { orders: aOrders } = (await oResponse.json()) as { orders: { number: string; state: string; reply?: string; progress?: unknown; items: { itemId: string }[] }[] }
+    expect(aOrders.map((oItem) => [oItem.number, oItem.state, oItem.reply ?? oItem.progress])).toEqual([
+      ['P-FFFFFF', 'assembling', undefined],
+      ['P-EEEEE', 'preparing', { done: 1, total: 2 }],
       ['P-CCC', 'received', undefined],
       ['P-BB', 'ready', undefined],
       ['P-A', 'rejected', 'Sin ese color'],
     ])
+    expect(aOrders[0].items[0].itemId).toBe('soporte')
     expect((await ask('NOPE-NOPE-NOPE')).status).toBe(403)
   })
 })

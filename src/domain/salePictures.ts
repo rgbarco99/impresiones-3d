@@ -29,8 +29,19 @@ function colorsOf(oData: PictureData, aPrints: Print[]): string[] {
   return aColors.slice(0, 4)
 }
 
+/** The card of a print, or of the print it was copied from (same model link or title), as prints made for an order are. */
+function cardOfPrint(oData: PictureData, oPrint: Print): GalleryEntry | undefined {
+  return (
+    oData.gallery.find((oCandidate) => oCandidate.printId === oPrint.id) ??
+    oData.gallery.find((oCandidate) => {
+      const oCardPrint = oCandidate.printId ? oData.prints.find((oOther) => oOther.id === oCandidate.printId) : undefined
+      return !!oCardPrint && (oCardPrint.title === oPrint.title || (!!oPrint.modelUrl && oCardPrint.modelUrl === oPrint.modelUrl))
+    })
+  )
+}
+
 function ofPrint(oData: PictureData, oPrint: Print, oEntry?: GalleryEntry): SalePicture {
-  const oCard = oEntry ?? oData.gallery.find((oCandidate) => oCandidate.printId === oPrint.id)
+  const oCard = oEntry ?? cardOfPrint(oData, oPrint)
   return { sKey: `print:${oPrint.id}`, sTitle: oPrint.title, aPhotos: photoList([oPrint.photo, oCard?.photos[0]]), aColors: colorsOf(oData, [oPrint]) }
 }
 

@@ -70,17 +70,17 @@ describe('stock', () => {
 
 describe('pricing a line', () => {
   it('suggests the tier price and freezes the real cost of the calculator', () => {
-    // 1,5 + 8 min at 6 €/h = 2,30 → 2,50
-    const oFriend = priceLine(oBasis, 'friend', DEFAULT_PRICING, 0, 0.1)
-    expect(oFriend.fSuggested).toBe(2.5)
-    expect(oFriend.fUnitCost).toBeCloseTo(1.5 * 1.1, 6)
-    expect(priceLine(oBasis, 'friend', DEFAULT_PRICING, 0, 0.1, 4).fSuggested).toBe(4)
+    // Familia (Amigo's old rule): 1,5 + 8 min at 6 €/h = 2,30 → 2,50
+    const oFamily = priceLine(oBasis, 'family', DEFAULT_PRICING, 0, 0.1)
+    expect(oFamily.fSuggested).toBe(2.5)
+    expect(oFamily.fUnitCost).toBeCloseTo(1.5 * 1.1, 6)
+    expect(priceLine(oBasis, 'family', DEFAULT_PRICING, 0, 0.1, 4).fSuggested).toBe(4)
   })
 
   it('charges the order fee once, raised to the minimum order, with its packing cost', () => {
     expect(saleFee('customer', DEFAULT_PRICING, 20)).toEqual({ fFee: 6, fCost: 0.5, fTopUp: 0 })
     expect(saleFee('customer', DEFAULT_PRICING, 2)).toEqual({ fFee: 8, fCost: 0.5, fTopUp: 2 })
-    expect(saleFee('family', DEFAULT_PRICING, 2)).toEqual({ fFee: 0, fCost: 0, fTopUp: 0 })
+    expect(saleFee('family', DEFAULT_PRICING, 2)).toEqual({ fFee: 1.5, fCost: 0, fTopUp: 0 })
   })
 
   it('turns a quote into a line of its print, its piece or the order', () => {

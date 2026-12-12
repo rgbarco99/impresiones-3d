@@ -194,7 +194,8 @@ export function lastPrices(aSales: Sale[], oLine: SaleLine, sCustomerId: string 
 }
 
 /** A customer introduced by someone else starts in the friend-of-a-friend tier. */
-export const suggestedCircle = (sReferredBy: string | undefined): CircleKey => (sReferredBy ? 'friendOfFriend' : 'friend')
+/** Someone introduced by a customer starts as Amigo too (Amigo de un amigo was retired). */
+export const suggestedCircle = (_sReferredBy: string | undefined): CircleKey => 'friend'
 
 /* ── Building lines ─────────────────────────────────────────────────── */
 

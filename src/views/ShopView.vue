@@ -178,7 +178,8 @@ async function openMyOrders() {
   }
 }
 const sOrderDate = (sIso: string) => new Date(sIso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
-const sOrderItems = (oOrder: CustomerOrder) => oOrder.items.map((oItem) => (oItem.qty > 1 ? `${oItem.qty} × ${oItem.title}` : oItem.title)).join(', ')
+/* The catalogue piece of an ordered item, for its photo (gone if it was withdrawn) */
+const itemOf = (sItemId: string | undefined) => (sItemId ? aItems.value.find((oItem) => oItem.id === sItemId) : undefined)
 
 /* Discount code: checked against the published hashes; the inbox checks it again */
 const sDiscountInput = ref('')
@@ -448,7 +449,21 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <span class="state" :class="`state--${oMine.state}`">{{ CUSTOMER_ORDER_TEXT[oMine.state] }}</span>
               </div>
               <div class="mine__meta">{{ sOrderDate(oMine.createdAt) }} · {{ formatEur(oMine.total) }}</div>
-              <div class="mine__items">{{ sOrderItems(oMine) }}</div>
+              <div v-if="oMine.progress" class="mine__progress" role="progressbar" :aria-valuenow="oMine.progress.done" aria-valuemin="0" :aria-valuemax="oMine.progress.total">
+                <div class="mine__bar"><span :style="{ width: `${Math.round((100 * oMine.progress.done) / Math.max(1, oMine.progress.total))}%` }" /></div>
+                <span>{{ oMine.progress.done }} de {{ oMine.progress.total }} {{ oMine.progress.total === 1 ? 'pieza impresa' : 'piezas impresas' }}</span>
+              </div>
+              <div class="mine__items">
+                <div v-for="oThing in oMine.items" :key="oThing.itemId ?? oThing.title" class="mine__item">
+                  <div class="mine__pic" :style="{ background: itemOf(oThing.itemId) ? tint(itemOf(oThing.itemId)!) : undefined }">
+                    <ShopPicture v-if="itemOf(oThing.itemId)?.photos[0]" :o-photo="itemOf(oThing.itemId)!.photos[0]" :i-width="120" :s-alt="oThing.title">
+                      <template #fallback><span class="card__blank" :style="{ borderColor: itemOf(oThing.itemId)?.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+                    </ShopPicture>
+                    <span v-else class="card__blank" :style="{ borderColor: itemOf(oThing.itemId)?.colors[0]?.hex ?? '#C9CDD3' }" />
+                  </div>
+                  <span>{{ oThing.qty > 1 ? `${oThing.qty} × ${oThing.title}` : oThing.title }}</span>
+                </div>
+              </div>
               <p v-if="oMine.reply" class="mine__reply">{{ oMine.reply }}</p>
             </div>
           </div>
@@ -1385,11 +1400,58 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   justify-content: space-between;
   gap: 12px;
 }
-.mine__meta,
-.mine__items {
+.mine__meta {
   color: var(--muted);
   font-size: 0.875rem;
   margin-top: 2px;
+}
+.mine__items {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.875rem;
+}
+.mine__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mine__pic {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #eef0f2;
+}
+.mine__pic .card__blank {
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  border-width: 4px;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.55);
+}
+.mine__progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.mine__bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(31, 35, 42, 0.1);
+  overflow: hidden;
+}
+.mine__bar span {
+  display: block;
+  height: 100%;
+  background: var(--gold);
 }
 .mine__reply {
   margin: 8px 0 0;
@@ -1405,6 +1467,11 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   font-weight: 600;
   white-space: nowrap;
   background: rgba(31, 35, 42, 0.08);
+}
+.state--preparing,
+.state--assembling {
+  background: rgba(217, 164, 65, 0.22);
+  color: var(--gold-deep);
 }
 .state--accepted {
   background: rgba(217, 164, 65, 0.22);

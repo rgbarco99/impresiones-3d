@@ -47,7 +47,7 @@ const bValid = computed(() => oDraft.value.circles.every((oCircle) => !shareErro
 
 /** The rules as they would be saved: numbers cleaned, names never empty. */
 const oClean = computed<PricingSettings>(() => ({
-  version: 2,
+  version: 3,
   laborRate: num(oDraft.value.laborRate),
   machineRate: num(oDraft.value.machineRate),
   packagingCost: num(oDraft.value.packagingCost),

@@ -11,7 +11,7 @@
      ALLOWED_ORIGINS https://rgbarco99.github.io (several separated by commas) */
 
 import { checkOrder, customerOrders, type OrderRequest } from '../../src/domain/shop'
-import type { Customer, DiscountCode, Order, Sale, Settings } from '../../src/domain/types'
+import type { Customer, DiscountCode, Order, Print, Sale, Settings } from '../../src/domain/types'
 
 interface Env {
   GITHUB_TOKEN: string
@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '2' // 2: «Tus pedidos» (POST /mis-pedidos)
+const VERSION = '3' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -171,12 +171,13 @@ async function myOrders(oRequest: Request, oEnv: Env): Promise<Response> {
   } catch {
     return reply(oRequest, oEnv, 400, { error: 'Consulta no válida.' })
   }
-  const [oCustomers, oOrders, oSales] = await Promise.all([
+  const [oCustomers, oOrders, oSales, oPrints] = await Promise.all([
     readJson<ListFile<Customer>>(oEnv, 'data/customers.json'),
     readJson<ListFile<Order>>(oEnv, ORDERS_PATH),
     readJson<ListFile<Sale>>(oEnv, 'data/sales.json'),
+    readJson<ListFile<Print>>(oEnv, 'data/prints.json'), // prints made for an order give its progress
   ])
-  const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [])
+  const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [], oPrints.value?.items ?? [])
   if (!aOrders) return reply(oRequest, oEnv, 403, { error: 'Invitación no válida.' })
   return reply(oRequest, oEnv, 200, { orders: aOrders })
 }

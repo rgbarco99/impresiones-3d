@@ -11,7 +11,13 @@ import { currentRates, isClosed, pricePerGram, type PrintCosts } from './calc'
 import { bestSpool } from './colors'
 import type { DataSet, Filament, IsoDate, PlateFilament, Print, Settings } from './types'
 
-export type CircleKey = 'family' | 'friend' | 'friendOfFriend' | 'customer' | 'platform'
+export type CircleKey = 'family' | 'friend' | 'customer' | 'platform'
+
+/* «Amigo de un amigo» (T3) was retired on 12/12/2026: Familia moved up to T2 with
+   Amigo's old rule and Amigo to T3 with its rule. Records saved before keep the old key. */
+const RETIRED_CIRCLES: Record<string, CircleKey> = { friendOfFriend: 'friend' }
+/** A tier key as it is now: retired keys become the tier that took their rule. */
+export const currentCircle = (sKey: string): CircleKey => RETIRED_CIRCLES[sKey] ?? (sKey as CircleKey)
 
 export interface PricingCircle {
   key: CircleKey
@@ -39,7 +45,7 @@ export interface HandMinutes {
 }
 
 export interface PricingSettings {
-  version: 2
+  version: 3
   laborRate: number // € per hour of your hands-on time, what a stranger pays for it
   machineRate: number // € per printer hour charged on top of its amortization (shown together as «Impresora»)
   packagingCost: number // € per order
@@ -49,16 +55,15 @@ export interface PricingSettings {
 }
 
 export const DEFAULT_PRICING: PricingSettings = {
-  version: 2,
+  version: 3,
   laborRate: 15,
   machineRate: 0.2,
   packagingCost: 0.5,
   failureWindowDays: 90,
   minutes: { order: 10, plate: 5, piece: 3, delivery: 5 },
   circles: [
-    { key: 'family', name: 'Familia', publicName: 'T1', electricity: false, amortization: false, failures: false, packaging: false, laborPct: 0, machine: false, marginPct: 0, commissionPct: 0, minOrder: 0, rounding: 0.1 },
-    { key: 'friend', name: 'Amigo', publicName: 'T2', electricity: true, amortization: true, failures: false, packaging: false, laborPct: 40, machine: false, marginPct: 0, commissionPct: 0, minOrder: 0, rounding: 0.5 },
-    { key: 'friendOfFriend', name: 'Amigo de un amigo', publicName: 'T3', electricity: true, amortization: true, failures: true, packaging: false, laborPct: 70, machine: true, marginPct: 10, commissionPct: 0, minOrder: 5, rounding: 0.5 },
+    { key: 'family', name: 'Familia', publicName: 'T2', electricity: true, amortization: true, failures: false, packaging: false, laborPct: 40, machine: false, marginPct: 0, commissionPct: 0, minOrder: 0, rounding: 0.5 },
+    { key: 'friend', name: 'Amigo', publicName: 'T3', electricity: true, amortization: true, failures: true, packaging: false, laborPct: 70, machine: true, marginPct: 10, commissionPct: 0, minOrder: 5, rounding: 0.5 },
     { key: 'customer', name: 'Cliente', publicName: 'T4', electricity: true, amortization: true, failures: true, packaging: true, laborPct: 100, machine: true, marginPct: 25, commissionPct: 0, minOrder: 10, rounding: 1 },
     { key: 'platform', name: 'Tienda o plataforma', publicName: 'T5', electricity: true, amortization: true, failures: true, packaging: true, laborPct: 100, machine: true, marginPct: 25, commissionPct: 12, minOrder: 12, rounding: 1 },
   ],
@@ -74,7 +79,7 @@ export const MAX_SHARE = 0.9
 export function pricingOf(oSettings: Pick<Settings, 'pricing'>): PricingSettings {
   const oSaved = oSettings.pricing as Partial<PricingSettings> | undefined
   if (!oSaved) return structuredClone(DEFAULT_PRICING)
-  if (oSaved.version !== 2) {
+  if ((oSaved.version as number) !== 2 && oSaved.version !== 3) {
     return {
       ...structuredClone(DEFAULT_PRICING),
       circles: DEFAULT_PRICING.circles.map((oDefault) => {
@@ -83,13 +88,25 @@ export function pricingOf(oSettings: Pick<Settings, 'pricing'>): PricingSettings
       }),
     }
   }
+  // Version 2 had five tiers: Familia takes Amigo's rule, Amigo takes Amigo de un amigo's
+  const aSaved = (oSaved.version as number) === 2 ? shiftedCircles(oSaved.circles ?? []) : (oSaved.circles ?? [])
   return {
     ...structuredClone(DEFAULT_PRICING),
     ...oSaved,
-    version: 2,
+    version: 3,
     minutes: { ...DEFAULT_PRICING.minutes, ...oSaved.minutes },
-    circles: DEFAULT_PRICING.circles.map((oDefault) => ({ ...oDefault, ...oSaved.circles?.find((oCircle) => oCircle.key === oDefault.key) })),
+    circles: DEFAULT_PRICING.circles.map((oDefault) => ({ ...oDefault, ...aSaved.find((oCircle) => oCircle.key === oDefault.key) })),
   }
+}
+
+function shiftedCircles(aOld: PricingCircle[]): PricingCircle[] {
+  const oRuleOf = (sKey: string) => aOld.find((oCircle) => (oCircle.key as string) === sKey)
+  const aShifted: PricingCircle[] = []
+  const oFriend = oRuleOf('friend')
+  const oFriendOfFriend = oRuleOf('friendOfFriend')
+  if (oFriend) aShifted.push({ ...oFriend, key: 'family', name: 'Familia', publicName: 'T2' })
+  if (oFriendOfFriend) aShifted.push({ ...oFriendOfFriend, key: 'friend', name: 'Amigo', publicName: 'T3' })
+  return [...aShifted, ...aOld.filter((oCircle) => oCircle.key === 'customer' || oCircle.key === 'platform')]
 }
 
 /* ── Cost basis ─────────────────────────────────────────────────────── */

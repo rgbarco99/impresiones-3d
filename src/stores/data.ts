@@ -12,6 +12,7 @@ import { takeUnsentPhoto } from '../lib/photos'
 import { createRepoApi } from '../lib/repoApi'
 import { SyncEngine } from '../lib/sync'
 import { DATA_REF, useAuthStore } from './auth'
+import { withCurrentCircles } from '../domain/legacy'
 
 export type SyncStatus = 'idle' | 'loading' | 'saving' | 'offline' | 'error'
 
@@ -32,7 +33,8 @@ export const useDataStore = defineStore('data', () => {
   let iPushTimer: ReturnType<typeof setTimeout> | undefined
 
   function refreshView(): void {
-    oData.value = oEngine?.view ?? null
+    const oView = oEngine?.view ?? null
+    oData.value = oView && withCurrentCircles(oView)
     iPending.value = oEngine?.pendingCount ?? 0
     sHeadSha.value = oEngine?.headSha ?? null
   }

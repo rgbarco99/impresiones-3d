@@ -46,8 +46,8 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/101-calc-pieza.png', full_page=True)
 
     # 2. Breakdown of T2 and a typed price
-    page.locator('div.tier').filter(has_text='T2 · Amigo').click()
-    page.get_by_text('Cómo sale el precio · T2 · Amigo').wait_for()
+    page.locator('div.tier').filter(has_text='T2 · Familia').click()
+    page.get_by_text('Cómo sale el precio · T2 · Familia').wait_for()
     page.get_by_label('Precio a mano').fill('6')
     page.wait_for_timeout(300)
     t2 = [r for r in rows(page) if r.startswith('T2')][0]
@@ -62,7 +62,7 @@ with sync_playwright() as p:
     assert page.locator('.v-overlay--active .v-dialog').count() == 0
     page.wait_for_timeout(2000)
     q = quotes()
-    assert len(q) == 1 and q[0]['handMinutes'] == 5 and q[0]['prices'] == {'friend': 6} and q[0]['basis'].get('fPlates'), q
+    assert len(q) == 1 and q[0]['handMinutes'] == 5 and q[0]['prices'] == {'family': 6} and q[0]['basis'].get('fPlates'), q
     print('quote saved once:', q[0]['title'], '| handMinutes', q[0]['handMinutes'], '| prices', q[0]['prices'], '| plates/ud', q[0]['basis']['fPlates'])
 
     # 4. Open it and sell it
@@ -101,7 +101,7 @@ with sync_playwright() as p:
     d.get_by_role('button', name='Guardar reglas').click()
     page.wait_for_timeout(2500)
     rules = data('settings')['pricing']
-    assert rules['version'] == 2 and rules['laborRate'] == 20, rules
+    assert rules['version'] == 3 and len(rules['circles']) == 4 and rules['laborRate'] == 20, rules
     page.goto(BASE + '#/ajustes')
     page.get_by_text('Precios de venta').wait_for()
     assert '20,00' in page.locator('.v-card').filter(has_text='Precios de venta').inner_text()

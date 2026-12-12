@@ -212,6 +212,7 @@ async function apply() {
         ...(oSource.sPrinterModel ? { slicedForPrinter: printerName(oSource.sPrinterModel) } : {}),
         ...(!oProject.designer && oSource.sDesigner ? { designer: oSource.sDesigner } : {}),
         ...(!oProject.license && oSource.sLicense ? { license: normalizeLicense(oSource.sLicense) } : {}),
+        ...(!oProject.modelUrl && oSource.sModelUrl ? { modelUrl: oSource.sModelUrl } : {}),
       }),
     )
     emit('done')

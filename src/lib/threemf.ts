@@ -40,6 +40,7 @@ export interface ThreeMfFile {
   sTitle?: string
   sDesigner?: string
   sLicense?: string // as written in the file, e.g. "BY-NC-SA" or "Standard Digital File License"
+  sModelUrl?: string // page of the model, when the metadata names it (no standard field: best effort)
   aPlates: ThreeMfPlate[]
 }
 
@@ -199,8 +200,26 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
     ...(oModelMeta.Title ? { sTitle: oModelMeta.Title } : {}),
     ...(oModelMeta.Designer ? { sDesigner: oModelMeta.Designer } : {}),
     ...(oModelMeta.License ? { sLicense: oModelMeta.License } : {}),
+    ...(modelUrlOf(oModelMeta) ? { sModelUrl: modelUrlOf(oModelMeta) } : {}),
     aPlates,
   }
+}
+
+/* Model pages a link may point to; image servers (MakerWorld covers on bblmw.com) are left out */
+const MODEL_SITES = /^https?:\/\/(www\.)?(makerworld\.com|printables\.com|thingiverse\.com|cults3d\.com|myminifactory\.com)\//i
+
+/** The model page named by the metadata: a link to a model site, or MakerWorld's model and profile ids. */
+export function modelUrlOf(oMeta: Record<string, string>): string | undefined {
+  for (const sValue of Object.values(oMeta)) {
+    const oFound = /https?:\/\/[^\s"'<>]+/.exec(sValue)
+    if (oFound && MODEL_SITES.test(oFound[0])) return oFound[0].replace(/[).,;]+$/, '')
+  }
+  const sModelId = oMeta.DesignModelId ?? oMeta.ModelId
+  if (sModelId && /^\d+$/.test(sModelId)) {
+    const sProfileId = oMeta.DesignProfileId ?? oMeta.ProfileId
+    return `https://makerworld.com/es/models/${sModelId}${sProfileId && /^\d+$/.test(sProfileId) ? `#profileId-${sProfileId}` : ''}`
+  }
+  return undefined
 }
 
 /**

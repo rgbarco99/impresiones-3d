@@ -10,6 +10,7 @@ import {
   mdiCheck,
   mdiClose,
   mdiDeleteOutline,
+  mdiHammerScrewdriver,
   mdiMagnify,
   mdiPackageVariantClosedCheck,
   mdiPhoneOutline,
@@ -29,14 +30,16 @@ import SaleCollage from '../components/SaleCollage.vue'
 import { useLookups } from '../composables/useLookups'
 import { editSale, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
+import { orderProgress } from '../domain/orderProgress'
 import { ORDER_STATUS_COLOR, saleFromOrder, whatsappNumber } from '../domain/orders'
+import { workForOrder } from '../domain/orderWork'
 import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
 import { touch } from '../domain/records'
 import { customerFigures, customerName, isDone, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
 import { orderPictures, salePictures } from '../domain/salePictures'
 import { discountUses } from '../domain/shop'
 import { periodRange, type StatsPeriod } from '../domain/stats'
-import type { Customer, DiscountCode, Order, PaymentMethod, Sale } from '../domain/types'
+import type { Customer, DiscountCode, Order, PaymentMethod, Project, Sale } from '../domain/types'
 import { formatDate, formatDateTime, formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 import { searchQuery, useSearchText } from '../composables/useSearch'
@@ -54,7 +57,7 @@ const aDiscounts = computed(() => oDataStore.oData?.discounts ?? [])
 const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 const circleOf = (sKey: string) => oRules.value.circles.find((oCircle) => oCircle.key === sKey)
 const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
-const sPct = (fValue: number) => `${formatNumber(Math.round(fValue * 100))} %`
+const sPct = (fValue: number) => `${formatNumber(Math.round(fValue * 100))}\u00a0%` // the sign never wraps alone
 
 /* ── Period and figures ─────────────────────────────────────────────── */
 const sPeriod = ref<StatsPeriod>('year')
@@ -134,14 +137,30 @@ const oOrderToast = ref<{ bShow: boolean; sText: string; oSale: Sale | null }>({
 async function acceptOrder(oOrder: Order) {
   const oData = oDataStore.oData
   if (!oData) return
-  const oSale = saleFromOrder(oOrder, oData, mCosts.value, oRules.value, failureRate(oData.prints, mCosts.value, sToday, oRules.value.failureWindowDays).fRate)
+  const oNewSale = saleFromOrder(oOrder, oData, mCosts.value, oRules.value, failureRate(oData.prints, mCosts.value, sToday, oRules.value.failureWindowDays).fRate)
+  // Made to order: its pending prints (a copy of the print, or a new set of parts) linked to the sale
+  const oWork = oNewSale.status === 'Encargada' ? workForOrder(oOrder, oNewSale, oData, sToday) : { oSale: oNewSale, aPrints: [], aProjects: [] }
+  const oSale = oWork.oSale
+  for (const oProject of oWork.aProjects) await oDataStore.upsert('projects', touch<Project>(oProject))
+  for (const oPrint of oWork.aPrints) await oDataStore.upsert('prints', oPrint)
   await oDataStore.upsert('sales', oSale)
   await oDataStore.upsert('orders', touch<Order>({ ...oOrder, status: 'Aceptado', saleId: oSale.id, handledAt: new Date().toISOString() }))
   const oCustomer = oData.customers.find((oCandidate) => oCandidate.id === oOrder.customerId)
   if (oCustomer && !oCustomer.contact) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, contact: oOrder.phone }))
   oOpenOrder.value = null
-  oOrderToast.value = { bShow: true, sText: `Pedido ${oOrder.number} aceptado: venta creada en Pendientes.`, oSale }
+  const iPrints = oWork.aPrints.length
+  const sWork = iPrints ? ` ${iPrints === 1 ? '1 impresión pendiente' : `${iPrints} impresiones pendientes`} para él (al marcarlas «Hecha», el cliente ve el avance).` : ''
+  oOrderToast.value = { bShow: true, sText: `Pedido ${oOrder.number} aceptado: venta creada en Pendientes.${sWork}`, oSale }
 }
+
+/* Assembly, started and finished by hand: «En montaje» for the customer; finishing leaves the order ready */
+async function startAssembly(oSale: Sale) {
+  await oDataStore.upsert('sales', touch<Sale>({ ...oSale, assemblyStartedAt: new Date().toISOString(), assemblyEndedAt: undefined }))
+}
+async function finishAssembly(oSale: Sale) {
+  await oDataStore.upsert('sales', touch<Sale>({ ...oSale, assemblyEndedAt: new Date().toISOString(), status: oSale.status === 'Entregada' ? 'Entregada' : 'Lista' }))
+}
+const progressOf = (oSale: Sale) => orderProgress(oSale.id, oDataStore.oData?.prints ?? [])
 
 /* Rejecting asks for an optional reason; the customer reads it in «Tus pedidos» */
 const sOrderStep = ref<'view' | 'reject' | 'delete'>('view')
@@ -170,9 +189,22 @@ const sWhatsappHref = (oOrder: Order) => {
 /* Test orders or ones settled by word of mouth can go away, with their sale */
 async function deleteOrder(oOrder: Order) {
   const oSale = saleOf(oOrder)
-  if (oSale && bDeleteSaleToo.value) await oDataStore.remove('sales', oSale.id)
+  if (oSale && bDeleteSaleToo.value) {
+    // Its prints not started yet go too, and the pieces lose the units added for it
+    const oData = oDataStore.oData
+    for (const oPrint of (oData?.prints ?? []).filter((oCandidate) => oCandidate.saleId === oSale.id && oCandidate.status === 'Pendiente')) await oDataStore.remove('prints', oPrint.id)
+    for (const oMade of oSale.madeToOrder ?? []) {
+      const oProject = oData?.projects.find((oCandidate) => oCandidate.id === oMade.projectId)
+      if (oProject) await oDataStore.upsert('projects', touch<Project>({ ...oProject, units: Math.max(1, oProject.units - oMade.units) }))
+    }
+    await oDataStore.remove('sales', oSale.id)
+  }
   await oDataStore.remove('orders', oOrder.id)
   oOpenOrder.value = null
+}
+const iPendingWork = (oOrder: Order) => {
+  const oSale = saleOf(oOrder)
+  return oSale ? (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.saleId === oSale.id && oPrint.status === 'Pendiente').length : 0
 }
 const saleOf = (oOrder: Order) => aSales.value.find((oSale) => oSale.id === oOrder.saleId)
 
@@ -220,7 +252,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
 <template>
   <div v-if="oDataStore.oData">
     <div class="d-flex flex-wrap align-center ga-3 mb-4">
-      <v-btn-toggle v-model="sPeriod" mandatory density="comfortable" variant="outlined" divided color="primary">
+      <v-btn-toggle v-model="sPeriod" mandatory density="comfortable" variant="outlined" divided color="primary" class="period">
         <v-btn v-for="oPeriod in PERIODS" :key="oPeriod.sValue" :value="oPeriod.sValue">{{ oPeriod.sLabel }}</v-btn>
       </v-btn-toggle>
       <v-spacer />
@@ -291,6 +323,12 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
           </div>
           <div class="row__status">
             <v-chip size="small" variant="tonal" :color="SALE_STATUS_COLOR[oSale.status]">{{ oSale.status }}</v-chip>
+            <template v-if="oSale.status === 'Encargada'">
+              <v-chip v-if="oSale.assemblyStartedAt && !oSale.assemblyEndedAt" size="small" variant="tonal" color="primary">En montaje</v-chip>
+              <v-chip v-else-if="progressOf(oSale).iTotal" size="small" variant="tonal" :color="progressOf(oSale).iDone === progressOf(oSale).iTotal ? 'success' : undefined">
+                Impreso {{ progressOf(oSale).iDone }}/{{ progressOf(oSale).iTotal }}
+              </v-chip>
+            </template>
             <v-chip v-if="oTotals.fCharged === 0" size="small" variant="tonal">Regalo</v-chip>
             <v-chip v-else-if="oSale.paid" size="small" variant="tonal" color="success">Cobrada<template v-if="mdAndUp && oSale.paymentMethod"> · {{ oSale.paymentMethod }}</template></v-chip>
             <v-chip v-else size="small" variant="tonal" color="warning">Por cobrar</v-chip>
@@ -300,6 +338,10 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             <div class="text-caption" :class="oTotals.fProfit < -0.004 ? 'text-error' : 'text-medium-emphasis'">{{ sSigned(oTotals.fProfit) }}</div>
           </div>
           <div class="row__actions">
+            <template v-if="oSale.orderId && oSale.status === 'Encargada'">
+              <v-btn v-if="!oSale.assemblyStartedAt || oSale.assemblyEndedAt" size="small" variant="tonal" :prepend-icon="mdiHammerScrewdriver" @click.stop="startAssembly(oSale)">Empezar montaje</v-btn>
+              <v-btn v-else size="small" variant="tonal" color="success" :prepend-icon="mdiCheck" @click.stop="finishAssembly(oSale)">Terminar montaje</v-btn>
+            </template>
             <v-btn
               v-if="!oSale.paid && oTotals.fCharged > 0"
               :icon="mdiCashCheck"
@@ -479,7 +521,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             <v-checkbox
               v-if="saleOf(oOpenOrder)"
               v-model="bDeleteSaleToo"
-              :label="`Eliminar también la venta del ${formatShortDate(saleOf(oOpenOrder)!.date)}`"
+              :label="`Eliminar también la venta del ${formatShortDate(saleOf(oOpenOrder)!.date)}${iPendingWork(oOpenOrder) ? ` y sus ${iPendingWork(oOpenOrder)} impresiones sin empezar` : ''}`"
               hide-details
               density="compact"
               class="mt-1"
@@ -538,9 +580,6 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
   flex: 1 1 220px;
   max-width: 360px;
 }
-.figures {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
 .row {
   display: flex;
   align-items: center;
@@ -591,6 +630,16 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
 }
 .flex-none {
   flex: none;
+}
+@media (max-width: 599px) {
+  .period {
+    width: 100%;
+  }
+  .period .v-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
+  }
 }
 @media (max-width: 959px) {
   .row {

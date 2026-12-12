@@ -99,6 +99,7 @@ export interface Print extends BaseRecord {
   colors?: string[]
   notes?: string
   projectId?: string // part of a print in several parts
+  saleId?: string // printed for this sale (a shop order made to order): its progress shows in «Tus pedidos»
   plateIndex?: number // plate number in the .3mf
   rates?: FrozenRates
 }
@@ -386,6 +387,9 @@ export interface Sale extends BaseRecord {
   date: IsoDate
   customerId?: string
   circle: CircleKey // tier the prices came from
+  assemblyStartedAt?: IsoDateTime // «En montaje» for the customer until assemblyEndedAt
+  assemblyEndedAt?: IsoDateTime
+  madeToOrder?: { projectId: string; units: number }[] // pieces whose complete units grew for this order (undone if it is deleted)
   commissionPct: number // platform commission of that tier, frozen
   status: SaleStatus
   paid: boolean
