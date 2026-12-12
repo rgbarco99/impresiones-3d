@@ -5,7 +5,7 @@
    again against the private data. In preview mode (signed in) the same page
    is built from the local data for any tier, and orders are not sent. */
 import '@fontsource-variable/archivo/wdth.css'
-import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiMagnify, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiLockOpenVariantOutline, mdiMagnify, mdiMinus, mdiOpenInNew, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -13,11 +13,11 @@ import ShopPicture from '../components/shop/ShopPicture.vue'
 import { SHOP_URL } from '../config'
 import { usePublish } from '../composables/usePublish'
 import { pricingOf, type CircleKey } from '../domain/pricing'
-import { cartTotals, CUSTOMER_ORDER_TEXT, formatCode, normalizeCode, type CustomerOrder, type OrderRequest } from '../domain/shop'
+import { cartTotals, CUSTOMER_ORDER_TEXT, CUSTOMER_REQUEST_TEXT, formatCode, normalizeCode, normalizeLink, type CustomerOrder, type OrderRequest, type PieceRequest } from '../domain/shop'
 import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopOrderedItem, ShopTier } from '../domain/shopCatalog'
 import type { OrderDelivery } from '../domain/types'
 import { formatEur } from '../lib/format'
-import { codeKey, discountHash, fromBase64, inviteLookup, openJson } from '../lib/shopCrypto'
+import { codeKey, discountHash, fromBase64, inviteLookup, openJson, privateLookup } from '../lib/shopCrypto'
 import { useDataStore } from '../stores/data'
 
 const oProps = defineProps<{ bPreview?: boolean }>()
@@ -54,6 +54,7 @@ const sLookup = ref('')
 const oContent = ref<ShopContent | null>(null)
 const oTier = ref<ShopTier | null>(null)
 const oAccess = ref<Pick<ShopAccess, 'name' | 'discounts' | 'ordered'> | null>(null)
+const oShopFile = ref<ShopFile | null>(null)
 
 async function unlock(sTyped: string) {
   const sNormalized = normalizeCode(sTyped)
@@ -75,11 +76,17 @@ async function unlock(sTyped: string) {
     oContent.value = await openJson<ShopContent>(fromBase64(oOpened.kc), oFile.content)
     oTier.value = await openJson<ShopTier>(fromBase64(oOpened.kt), oFile.tiers[oOpened.tier])
     oAccess.value = { name: oOpened.name, discounts: oOpened.discounts, ordered: oOpened.ordered }
+    oShopFile.value = oFile
     sCode.value = sNormalized
     sLookup.value = sFound
     storage.set(CODE_KEY, sNormalized)
+    await reopenCommissions()
     loadCart()
     sPhase.value = 'ready'
+    if (sPendingCommission.value) {
+      openCommission(sPendingCommission.value)
+      sPendingCommission.value = ''
+    }
   } catch (oError) {
     storage.set(CODE_KEY, null)
     sError.value =
@@ -109,17 +116,25 @@ watch(
   { immediate: true },
 )
 
-// The code arrives in the link (#/tienda/<code>) or was remembered on this device
+// The code arrives in the link (#/tienda/<code>) or was remembered on this device.
+// A commission link (#/tienda/encargo-<code>) opens «Por encargo» once the shop is open.
+const sPendingCommission = ref('')
 if (!oProps.bPreview) {
-  const sFromLink = typeof oRoute.params.code === 'string' ? oRoute.params.code : ''
+  const sParam = typeof oRoute.params.code === 'string' ? oRoute.params.code : ''
+  const oCommission = /^encargo[-:]?(.+)$/i.exec(sParam)
+  if (oCommission) sPendingCommission.value = oCommission[1]
+  const sFromLink = oCommission ? '' : sParam
   const sRemembered = storage.get(CODE_KEY) ?? ''
-  if (sFromLink) void oRouter.replace('/tienda') // the code does not stay in the address bar
+  if (sParam) void oRouter.replace('/tienda') // the code does not stay in the address bar
   if (sFromLink || sRemembered) void unlock(sFromLink || sRemembered)
   else sPhase.value = 'locked'
 }
 
 /* ── Catalogue ──────────────────────────────────────────────────────── */
 const aItems = computed(() => oContent.value?.items ?? [])
+/* Commissions («Por encargo») opened with their code on this device: orderable like the catalogue */
+const aCommissions = ref<ShopItem[]>([])
+const aAllItems = computed(() => [...aItems.value, ...aCommissions.value.filter((oItem) => !aItems.value.some((oShown) => oShown.id === oItem.id))])
 const priceOf = (oItem: ShopItem) => oTier.value?.prices[oItem.id]
 const iReady = computed(() => aItems.value.filter((oItem) => oItem.available > 0 && priceOf(oItem) !== undefined).length)
 const tint = (oItem: Pick<ShopItem, 'colors'>) => {
@@ -146,7 +161,7 @@ function loadCart() {
   for (const sKey of Object.keys(oCart)) delete oCart[sKey]
   try {
     const oSaved = JSON.parse(storage.get(cartKey()) ?? '{}') as Record<string, number>
-    for (const [sId, iQty] of Object.entries(oSaved)) if (aItems.value.some((oItem) => oItem.id === sId) && iQty > 0) oCart[sId] = Math.min(99, Math.round(iQty))
+    for (const [sId, iQty] of Object.entries(oSaved)) if (aAllItems.value.some((oItem) => oItem.id === sId) && iQty > 0) oCart[sId] = Math.min(99, Math.round(iQty))
   } catch {
     /* nothing saved */
   }
@@ -160,7 +175,7 @@ const setQty = (sId: string, iQty: number) => {
 }
 const aLines = computed(() =>
   Object.entries(oCart)
-    .map(([sId, iQty]) => ({ oItem: aItems.value.find((oCandidate) => oCandidate.id === sId), qty: iQty }))
+    .map(([sId, iQty]) => ({ oItem: aAllItems.value.find((oCandidate) => oCandidate.id === sId), qty: iQty }))
     .filter((oLine): oLine is { oItem: ShopItem; qty: number } => !!oLine.oItem && priceOf(oLine.oItem) !== undefined)
     .map((oLine) => ({ ...oLine, unitPrice: priceOf(oLine.oItem)! })),
 )
@@ -191,7 +206,132 @@ async function openMyOrders() {
 const sOrderDate = (sIso: string) => new Date(sIso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
 /* The piece of an ordered item, for its photo: in the catalogue, or kept in the invitation once withdrawn */
 const itemOf = (sItemId: string | undefined): ShopOrderedItem | undefined =>
-  sItemId ? (aItems.value.find((oItem) => oItem.id === sItemId) ?? oAccess.value?.ordered?.find((oItem) => oItem.id === sItemId)) : undefined
+  sItemId ? (aAllItems.value.find((oItem) => oItem.id === sItemId) ?? oAccess.value?.ordered?.find((oItem) => oItem.id === sItemId)) : undefined
+
+/* ── «Por encargo»: a commission by its code, or a request for a piece ─── */
+const commissionsKey = () => `tienda:encargos:${sLookup.value}`
+const rememberedCommissions = (): string[] => {
+  try {
+    const aSaved = JSON.parse(storage.get(commissionsKey()) ?? '[]') as unknown
+    return Array.isArray(aSaved) ? aSaved.filter((sCode): sCode is string => typeof sCode === 'string') : []
+  } catch {
+    return []
+  }
+}
+/** The commission filed under a code, decrypted with it; null when the code opens nothing. */
+async function findCommission(sTyped: string): Promise<ShopItem | null> {
+  const sNormalized = normalizeCode(sTyped)
+  const oSealed = sNormalized ? oShopFile.value?.privates?.[await privateLookup(sNormalized)] : undefined
+  if (!oSealed) return null
+  try {
+    return await openJson<ShopItem>(await codeKey(sNormalized, fromBase64(oSealed.salt)), oSealed)
+  } catch {
+    return null
+  }
+}
+const keepCommission = (oItem: ShopItem, sNormalized: string) => {
+  aCommissions.value = [...aCommissions.value.filter((oOther) => oOther.id !== oItem.id), oItem]
+  storage.set(commissionsKey(), JSON.stringify([...new Set([...rememberedCommissions(), sNormalized])]))
+}
+/* The ones opened before on this device come back with the shop (codes that stopped working are forgotten) */
+async function reopenCommissions() {
+  aCommissions.value = []
+  const aKept: string[] = []
+  for (const sCode of rememberedCommissions()) {
+    const oItem = await findCommission(sCode)
+    if (!oItem) continue
+    aCommissions.value.push(oItem)
+    aKept.push(sCode)
+  }
+  storage.set(commissionsKey(), aKept.length ? JSON.stringify(aKept) : null)
+}
+
+type CommissionTab = 'code' | 'request'
+const bCommission = ref(false)
+const sCommissionTab = ref<CommissionTab>('code')
+const sCommissionCode = ref('')
+const oCommission = ref<ShopItem | null>(null)
+const iCommissionQty = ref(1)
+const sCommissionError = ref('')
+const bCommissionBusy = ref(false)
+function openCommission(sCodeToFind = '') {
+  sCommissionTab.value = 'code'
+  sCommissionError.value = ''
+  oCommission.value = null
+  iCommissionQty.value = 1
+  sCommissionCode.value = sCodeToFind ? formatCode(sCodeToFind) : ''
+  oRequestSent.value = null
+  sRequestError.value = ''
+  bCommission.value = true
+  if (sCodeToFind) void searchCommission()
+}
+async function searchCommission() {
+  sCommissionError.value = ''
+  oCommission.value = null
+  const sNormalized = normalizeCode(sCommissionCode.value)
+  if (sNormalized.length < 6) return void (sCommissionError.value = 'El código tiene 8 letras y números.')
+  bCommissionBusy.value = true
+  try {
+    const oFound = await findCommission(sNormalized)
+    if (!oFound) return void (sCommissionError.value = 'No hay ningún encargo con ese código. Si es nuevo, funciona en un par de minutos; si no, revisarlo con quien lo envió.')
+    keepCommission(oFound, sNormalized)
+    oCommission.value = oFound
+    iCommissionQty.value = 1
+  } finally {
+    bCommissionBusy.value = false
+  }
+}
+const addCommission = () => {
+  if (!oCommission.value) return
+  add(oCommission.value, iCommissionQty.value)
+  bCommission.value = false
+}
+
+/* Request: the page of the piece and/or a description; one of the two is enough */
+const sRequestLink = ref('')
+const sRequestText = ref('')
+const sRequestError = ref('')
+const bRequestBusy = ref(false)
+const oRequestSent = ref<{ sNumber: string } | null>(null)
+const sLinkProblem = computed(() => (sRequestLink.value.trim() && !normalizeLink(sRequestLink.value) ? 'No parece una dirección web.' : ''))
+const bRequestOk = computed(() => !sLinkProblem.value && (!!sRequestLink.value.trim() || !!sRequestText.value.trim()))
+async function sendRequest() {
+  sRequestError.value = ''
+  if (!bRequestOk.value) return
+  const sEndpoint = oContent.value?.endpoint
+  if (!sEndpoint) return void (sRequestError.value = 'Las solicitudes aún no están activadas en esta tienda.')
+  bRequestBusy.value = true
+  try {
+    const oRequest: PieceRequest = {
+      code: sCode.value,
+      ...(sRequestLink.value.trim() ? { link: normalizeLink(sRequestLink.value)! } : {}),
+      ...(sRequestText.value.trim() ? { text: sRequestText.value.trim() } : {}),
+    }
+    const oResponse = await fetch(`${sEndpoint}/solicitud`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(oRequest) })
+    const oAnswer = (await oResponse.json().catch(() => ({}))) as { number?: string; error?: string }
+    if (oResponse.status === 404) throw new Error('El buzón todavía no admite solicitudes. Volver a intentarlo más tarde.')
+    if (!oResponse.ok || !oAnswer.number) throw new Error(oAnswer.error || 'No se pudo enviar la solicitud. Volver a intentarlo en un rato.')
+    oRequestSent.value = { sNumber: oAnswer.number }
+    sRequestLink.value = ''
+    sRequestText.value = ''
+  } catch (oError) {
+    sRequestError.value = oError instanceof Error && oError.message !== 'Failed to fetch' ? oError.message : 'Sin conexión con el buzón. Volver a intentarlo en un rato.'
+  } finally {
+    bRequestBusy.value = false
+  }
+}
+const stateText = (oMine: CustomerOrder) => (oMine.kind === 'request' ? (CUSTOMER_REQUEST_TEXT[oMine.state] ?? CUSTOMER_ORDER_TEXT[oMine.state]) : CUSTOMER_ORDER_TEXT[oMine.state])
+const linkHost = (sLink: string) => {
+  try {
+    return new URL(sLink).hostname.replace(/^www\./, '')
+  } catch {
+    return sLink
+  }
+}
+const seeCommission = (sCodeToFind: string) => {
+  bMyOrders.value = false
+  openCommission(sCodeToFind)
+}
 
 /* Discount code: checked against the published hashes; the inbox checks it again */
 const sDiscountInput = ref('')
@@ -305,6 +445,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         <div class="brand">Impresiones 3D</div>
         <h1 class="gate__title">Catálogo privado</h1>
         <p class="gate__text">Se abre con el código de la invitación: 12 letras y números.</p>
+        <p v-if="sPendingCommission" class="gate__text">El encargo se abre después, con la tienda.</p>
         <form class="gate__form" @submit.prevent="unlock(sCodeInput)">
           <input
             v-model="sCodeInput"
@@ -334,6 +475,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
             <span>{{ sUnits(aItems.length) }}</span>
             <span v-if="iReady"><span class="dot dot--ready" />{{ iReady === 1 ? '1 lista ya' : `${iReady} listas ya` }}</span>
             <span v-if="oTier.minOrder">Pedido mínimo {{ formatEur(oTier.minOrder) }}</span>
+            <button v-if="!bPreview" type="button" class="facts-btn facts-btn--line" @click="openCommission()">
+              <v-icon :icon="mdiLockOpenVariantOutline" size="16" />Por encargo
+            </button>
             <button v-if="!bPreview && oContent.endpoint" type="button" class="facts-btn" @click="openMyOrders">
               <v-icon :icon="mdiClipboardTextClockOutline" size="16" />Tus pedidos
             </button>
@@ -344,9 +488,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
       <!-- Pieces -->
       <main class="shelf">
         <div v-if="aItems.length > 1" class="search">
-          <v-icon :icon="mdiMagnify" size="20" class="search__icon" />
+          <v-icon :icon="mdiMagnify" size="18" class="search__icon" />
           <input v-model="sQuery" type="search" class="search__input" placeholder="Buscar piezas" aria-label="Buscar piezas" enterkeyhint="search" @keydown.esc="sQuery = ''" />
-          <button v-if="sQuery" type="button" class="search__clear" aria-label="Borrar la búsqueda" @click="sQuery = ''"><v-icon :icon="mdiClose" size="18" /></button>
+          <button v-if="sQuery" type="button" class="search__clear" aria-label="Borrar la búsqueda" @click="sQuery = ''"><v-icon :icon="mdiClose" size="16" /></button>
         </div>
         <div v-if="!aItems.length" class="empty">Todavía no hay piezas en el catálogo.</div>
         <div v-else-if="!aShown.length" class="empty" role="status">
@@ -455,6 +599,87 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         </div>
       </v-dialog>
 
+      <!-- «Por encargo»: a commission by code, or a request for a piece -->
+      <v-dialog v-model="bCommission" :fullscreen="smAndDown" max-width="520" scrollable>
+        <div class="order shop-vars">
+          <div class="order__head">
+            <h2 class="order__title">Por encargo</h2>
+            <button type="button" class="icon-btn" aria-label="Cerrar" @click="bCommission = false"><v-icon :icon="mdiClose" /></button>
+          </div>
+          <div class="order__scroll">
+            <div class="choice choice--tabs" role="tablist" aria-label="Por encargo">
+              <button type="button" role="tab" :class="{ 'choice--on': sCommissionTab === 'code' }" :aria-selected="sCommissionTab === 'code'" @click="sCommissionTab = 'code'">Buscar por código</button>
+              <button type="button" role="tab" :class="{ 'choice--on': sCommissionTab === 'request' }" :aria-selected="sCommissionTab === 'request'" @click="sCommissionTab = 'request'">Solicitar pieza</button>
+            </div>
+
+            <!-- By code -->
+            <template v-if="sCommissionTab === 'code'">
+              <p class="hint">Una pieza preparada aparte, que no está en el catálogo: se abre con el código que llega con ella (8 letras y números).</p>
+              <form class="discount" @submit.prevent="searchCommission">
+                <input
+                  v-model="sCommissionCode"
+                  class="field"
+                  aria-label="Código del encargo"
+                  placeholder="XXXX-XXXX"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  @blur="sCommissionCode = sCommissionCode && formatCode(sCommissionCode)"
+                />
+                <button type="submit" class="btn btn--line" :disabled="bCommissionBusy || !sCommissionCode.trim()">{{ bCommissionBusy ? 'Buscando…' : 'Buscar' }}</button>
+              </form>
+              <p v-if="sCommissionError" class="error" role="alert">{{ sCommissionError }}</p>
+              <div v-if="oCommission" class="found">
+                <button type="button" class="found__picture" :style="{ background: tint(oCommission) }" :aria-label="`Ver ${oCommission.title}`" @click="(bCommission = false), openItem(oCommission)">
+                  <ShopPicture :o-photo="oCommission.photos[0]" :i-width="320" :s-alt="oCommission.title">
+                    <template #fallback><span class="card__blank" :style="{ borderColor: oCommission.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+                  </ShopPicture>
+                </button>
+                <div class="found__body">
+                  <div class="found__title">{{ oCommission.title }}</div>
+                  <div class="card__spools" :aria-label="oCommission.colors.map((oColor) => oColor.name).join(', ')">
+                    <span v-for="oColor in oCommission.colors.slice(0, 6)" :key="oColor.name" class="spool" :style="{ background: oColor.hex ?? '#ccc' }" />
+                    <span class="card__material">{{ oCommission.materials.join(' · ') }}</span>
+                  </div>
+                  <div v-if="priceOf(oCommission) !== undefined" class="price">{{ formatEur(priceOf(oCommission)!) }}</div>
+                  <div v-else class="card__note">No se puede pedir ahora.</div>
+                </div>
+              </div>
+              <div v-if="oCommission && priceOf(oCommission) !== undefined" class="detail__buy">
+                <div class="stepper" role="group" aria-label="Cantidad">
+                  <button type="button" aria-label="Una menos" :disabled="iCommissionQty <= 1" @click="iCommissionQty--"><v-icon :icon="mdiMinus" size="18" /></button>
+                  <span aria-live="polite">{{ iCommissionQty }}</span>
+                  <button type="button" aria-label="Una más" :disabled="iCommissionQty >= 99" @click="iCommissionQty++"><v-icon :icon="mdiPlus" size="18" /></button>
+                </div>
+                <button type="button" class="btn btn--gold btn--wide" @click="addCommission">Añadir al pedido · {{ formatEur(priceOf(oCommission)! * iCommissionQty) }}</button>
+              </div>
+            </template>
+
+            <!-- Request -->
+            <template v-else>
+              <div v-if="oRequestSent" class="sent">
+                <v-icon :icon="mdiCheckCircle" size="48" class="sent__icon" />
+                <div class="sent__number">{{ oRequestSent.sNumber }}</div>
+                <p>Solicitud enviada. La respuesta se ve en «Tus pedidos»; si la pieza se prepara, llega con un código para pedirla aquí.</p>
+                <button type="button" class="btn btn--dark" @click="oRequestSent = null">Solicitar otra pieza</button>
+              </div>
+              <template v-else>
+                <p class="hint">Una pieza que no está en el catálogo: el enlace a su página (MakerWorld, Printables…) y/o una descripción. Con uno de los dos basta.</p>
+                <label class="label" for="request-link">Enlace de la pieza</label>
+                <input id="request-link" v-model="sRequestLink" class="field" type="url" inputmode="url" placeholder="https://makerworld.com/…" autocomplete="off" />
+                <p v-if="sLinkProblem" class="error">{{ sLinkProblem }}</p>
+                <label class="label" for="request-text">Descripción</label>
+                <textarea id="request-text" v-model="sRequestText" class="field" rows="4" maxlength="1000" placeholder="Qué pieza, colores, tamaño, para cuándo…" />
+                <p v-if="sRequestError" class="error" role="alert">{{ sRequestError }}</p>
+              </template>
+            </template>
+          </div>
+          <div v-if="sCommissionTab === 'request' && !oRequestSent" class="order__foot">
+            <button type="button" class="btn btn--gold btn--wide" :disabled="!bRequestOk || bRequestBusy" @click="sendRequest">{{ bRequestBusy ? 'Enviando…' : 'Enviar solicitud' }}</button>
+          </div>
+        </div>
+      </v-dialog>
+
       <!-- Orders already sent -->
       <v-dialog v-model="bMyOrders" :fullscreen="smAndDown" max-width="520" scrollable>
         <div class="order shop-vars">
@@ -469,9 +694,13 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
             <div v-for="oMine in bMyOrdersBusy ? [] : aMyOrders" :key="oMine.number" class="mine">
               <div class="mine__head">
                 <strong>{{ oMine.number }}</strong>
-                <span class="state" :class="`state--${oMine.state}`">{{ CUSTOMER_ORDER_TEXT[oMine.state] }}</span>
+                <span class="state" :class="`state--${oMine.state}`">{{ stateText(oMine) }}</span>
               </div>
-              <div class="mine__meta">{{ sOrderDate(oMine.createdAt) }} · {{ formatEur(oMine.total) }}</div>
+              <div class="mine__meta">{{ sOrderDate(oMine.createdAt) }}{{ oMine.kind === 'request' ? ' · Solicitud de pieza' : ` · ${formatEur(oMine.total)}` }}</div>
+              <div v-if="oMine.kind === 'request'" class="mine__request">
+                <a v-if="oMine.link" :href="oMine.link" target="_blank" rel="noopener" class="link"><v-icon :icon="mdiOpenInNew" size="14" class="mr-1" />{{ linkHost(oMine.link) }}</a>
+                <p v-if="oMine.text">{{ oMine.text }}</p>
+              </div>
               <div v-if="oMine.progress" class="mine__progress" role="progressbar" :aria-valuenow="oMine.progress.done" aria-valuemin="0" :aria-valuemax="oMine.progress.total">
                 <div class="mine__bar"><span :style="{ width: `${Math.round((100 * oMine.progress.done) / Math.max(1, oMine.progress.total))}%` }" /></div>
                 <span>{{ oMine.progress.done }} de {{ oMine.progress.total }} {{ oMine.progress.total === 1 ? 'pieza impresa' : 'piezas impresas' }}</span>
@@ -487,7 +716,8 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                   <span>{{ oThing.qty > 1 ? `${oThing.qty} × ${oThing.title}` : oThing.title }}</span>
                 </div>
               </div>
-              <p v-if="oMine.reply" class="mine__reply">{{ oMine.reply }}</p>
+              <p v-if="oMine.reply" class="mine__reply" :class="{ 'mine__reply--ok': oMine.state === 'answered' }">{{ oMine.reply }}</p>
+              <button v-if="oMine.code" type="button" class="btn btn--gold mine__see" @click="seeCommission(oMine.code)">Ver el encargo</button>
             </div>
           </div>
         </div>
@@ -762,11 +992,11 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 .search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: 440px;
-  height: 52px;
-  margin-bottom: 22px;
-  padding: 0 6px 0 16px;
+  gap: 6px;
+  max-width: 340px;
+  height: 42px;
+  margin-bottom: 28px;
+  padding: 0 4px 0 14px;
   background: var(--card);
   border-radius: 999px;
   box-shadow: 0 1px 0 rgba(31, 35, 42, 0.06), 0 10px 24px -14px rgba(31, 35, 42, 0.35);
@@ -785,7 +1015,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   color: var(--ink);
   outline: none;
 }
@@ -795,8 +1025,8 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 .search__clear {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border: 0;
   border-radius: 50%;
   background: transparent;
@@ -1478,6 +1708,75 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
+.facts-btn--line {
+  color: var(--gold);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+/* «Por encargo» */
+.choice--tabs {
+  margin-bottom: 14px;
+}
+.choice--tabs button {
+  padding: 10px;
+  font-size: 0.9375rem;
+}
+.found {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 2px solid var(--line);
+}
+.found__picture {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.found__picture .card__blank {
+  width: 52px;
+  margin: 22px auto 0;
+  border-width: 8px;
+  box-shadow: inset 0 0 0 6px rgba(255, 255, 255, 0.55);
+}
+.found__picture:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.found__body {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.found__title {
+  font-weight: 700;
+  font-size: 1.0625rem;
+  line-height: 1.25;
+}
+.found__body .price {
+  justify-self: start;
+}
+.found + .detail__buy {
+  margin-top: 14px;
+}
+.mine__request {
+  margin-top: 8px;
+  font-size: 0.875rem;
+}
+.mine__request p {
+  margin: 4px 0 0;
+  white-space: pre-line;
+}
+.mine__see {
+  margin-top: 10px;
+}
 .mine {
   padding: 14px 0;
   border-bottom: 1px solid rgba(31, 35, 42, 0.1);
@@ -1548,6 +1847,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   background: rgba(179, 38, 30, 0.08);
   font-size: 0.875rem;
 }
+.mine__reply--ok {
+  background: rgba(46, 125, 79, 0.1);
+}
 .state {
   padding: 3px 10px;
   border-radius: 999px;
@@ -1573,5 +1875,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 .state--rejected {
   background: rgba(179, 38, 30, 0.12);
   color: #b3261e;
+}
+.state--answered {
+  background: rgba(46, 125, 79, 0.14);
+  color: var(--ready);
 }
 </style>

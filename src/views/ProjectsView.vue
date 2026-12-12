@@ -170,7 +170,7 @@ const sLostOf = (aParts: Print[]) =>
           variant="text"
           aria-label="Calcular precio de venta"
           title="Calcular precio de venta"
-          @click="$router.push({ path: '/calculadora', query: { impresion: oProject.id } })"
+          @click="$router.push({ path: '/presupuestos', query: { impresion: oProject.id } })"
         />
         <v-btn
           v-if="stockOf(oProject.id).iMade > 0"

@@ -95,9 +95,9 @@ export const SECTIONS: Section[] = [
     summary: 'Fichas de las piezas con fotos y créditos; se publican en la tienda privada, sin costes.',
   },
   {
-    path: '/calculadora',
+    path: '/presupuestos',
     name: 'calculator',
-    title: 'Calculadora',
+    title: 'Presupuestos',
     icon: mdiCalculator,
     phase: 5,
     ready: true,

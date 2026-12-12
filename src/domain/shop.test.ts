@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cartTotals, checkDiscount, checkOrder, customerOfCode, discountUses, formatCode, newCode, normalizeCode, type OrderContext, type ShopSnapshot } from './shop'
+import { cartTotals, checkDiscount, checkOrder, checkRequest, customerOfCode, customerOrders, discountUses, formatCode, newCode, normalizeCode, normalizeLink, type OrderContext, type ShopSnapshot } from './shop'
 import type { Customer, DiscountCode, Order } from './types'
 
 const customer = (sId: string, oFields: Partial<Customer> = {}): Customer => ({ id: sId, createdAt: '', updatedAt: '', name: sId, circle: 'friend', ...oFields })
@@ -82,5 +82,47 @@ describe('checkOrder', () => {
   it('merges repeated items', () => {
     const oCheck = checkOrder({ ...oRequest, items: [{ id: 'soporte', qty: 1 }, { id: 'soporte', qty: 1 }] }, context())
     expect(oCheck.bOk && oCheck.oOrder.items).toEqual([{ itemId: 'soporte', title: 'Soporte', qty: 2, unitPrice: 3.5 }])
+  })
+})
+
+describe('requests («Solicitar pieza»)', () => {
+  it('accepts a link without scheme and refuses what is not a web address', () => {
+    expect(normalizeLink('makerworld.com/es/models/525704')).toBe('https://makerworld.com/es/models/525704')
+    expect(normalizeLink('  https://www.printables.com/model/1-x ')).toBe('https://www.printables.com/model/1-x')
+    expect(normalizeLink('una planta piraña')).toBeNull()
+    expect(normalizeLink('')).toBeNull()
+  })
+  it('needs a valid invitation and a link or a text, and files it without prices', () => {
+    const oContext = { aCustomers: [customer('ana', { invite: { code: 'ABCDEFGHJKMN', createdAt: '' }, contact: '600 11 22 33' })], sNow: 'now', sId: 'r1' }
+    expect(checkRequest({ code: 'abcd-efgh-jkmn' }, oContext)).toMatchObject({ bOk: false, iStatus: 400 })
+    expect(checkRequest({ code: 'NOPE', text: 'algo' }, oContext)).toMatchObject({ bOk: false, iStatus: 403 })
+    expect(checkRequest({ code: 'abcd-efgh-jkmn', link: 'nada' }, oContext)).toMatchObject({ bOk: false, sMessage: 'El enlace no parece una dirección web.' })
+    const oCheck = checkRequest({ code: 'abcd-efgh-jkmn', text: '  Un soporte en rosa  ' }, oContext)
+    expect(oCheck.bOk && oCheck.oOrder).toMatchObject({ kind: 'request', comment: 'Un soporte en rosa', items: [], total: 0, status: 'Nuevo', name: 'ana', phone: '600 11 22 33' })
+    expect(oCheck.bOk && oCheck.oOrder.number).toMatch(/^S-[A-Z0-9]{5}$/)
+  })
+  it('shows in «Tus pedidos» as received, answered with the code, or rejected with the reason', () => {
+    const request = (sId: string, oFields: Partial<Order>) => order({ id: sId, number: `S-${sId}`, kind: 'request', items: [], total: 0, link: 'https://x.test/p', comment: 'Pieza', ...oFields })
+    const aMine = customerOrders('ABCDEFGHJKMN', aCustomers, [
+      request('A', { createdAt: '2026-12-01', status: 'Nuevo', reply: 'borrador' }),
+      request('B', { createdAt: '2026-12-02', status: 'Aceptado', reply: 'Hecho', answerCode: 'ABCDEFGH' }),
+      request('C', { createdAt: '2026-12-03', status: 'Rechazado', reply: 'No' }),
+    ], [])!
+    expect(aMine.map((oMine) => [oMine.number, oMine.state, oMine.reply, oMine.code])).toEqual([
+      ['S-C', 'rejected', 'No', undefined],
+      ['S-B', 'answered', 'Hecho', 'ABCDEFGH'],
+      ['S-A', 'received', undefined, undefined],
+    ])
+    expect(aMine[0]).toMatchObject({ kind: 'request', link: 'https://x.test/p', text: 'Pieza', items: [] })
+  })
+})
+
+describe('commissions for one person', () => {
+  it('take the order only from that customer', () => {
+    const oPrivate: ShopSnapshot = { ...oSnapshot, items: { ...oSnapshot.items, planta: { title: 'Planta', prices: { friend: 40 }, only: 'luis' } } }
+    const oRequest = { code: 'abcd-efgh-jkmn', items: [{ id: 'planta', qty: 1 }], name: 'Ana', phone: '600112233', delivery: 'mano' as const }
+    expect(checkOrder(oRequest, context({ oSnapshot: oPrivate }))).toMatchObject({ bOk: false, iStatus: 403, sMessage: '«Planta» es un encargo para otra persona.' })
+    const oForAna: ShopSnapshot = { ...oPrivate, items: { ...oPrivate.items, planta: { ...oPrivate.items.planta!, only: 'ana' } } }
+    expect(checkOrder(oRequest, context({ oSnapshot: oForAna })).bOk).toBe(true)
   })
 })

@@ -316,7 +316,7 @@ const oRouter = useRouter()
 const goToPrice = () => {
   const sId = oDraft.value.id
   bOpen.value = false
-  if (sId) void oRouter.push({ path: '/calculadora', query: { impresion: sId } })
+  if (sId) void oRouter.push({ path: '/presupuestos', query: { impresion: sId } })
 }
 /* Sold units of a saved correct print, and selling it from here */
 const oStock = computed(() => {

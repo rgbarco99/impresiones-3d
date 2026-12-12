@@ -107,7 +107,7 @@ const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
   if (!oDraft.value) return
   oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
 }
-const INBOX_VERSION = 3
+const INBOX_VERSION = 4
 const sProbe = ref('')
 const bProbing = ref(false)
 async function probe() {
@@ -118,8 +118,11 @@ async function probe() {
   try {
     const oResponse = await fetch(`${sEndpoint}/salud`)
     const oAnswer = (await oResponse.json()) as { ok?: boolean; version?: string; repo?: string; published?: string | null; error?: string }
-    /* Version 2 answers «Tus pedidos»; an older worker still takes orders */
-    const sOutdated = Number(oAnswer.version ?? 1) < INBOX_VERSION ? ' Versión antigua del buzón: sin «Tus pedidos» hasta pegar el worker/buzon.js nuevo en Cloudflare.' : ''
+    /* An older worker still takes orders: version 3 lacks requests («Solicitar pieza») and commissions for one person */
+    const sOutdated =
+      Number(oAnswer.version ?? 1) < INBOX_VERSION
+        ? ` Versión antigua del buzón (${oAnswer.version ?? 1}): sin «Solicitar pieza»${Number(oAnswer.version ?? 1) < 3 ? ' ni el avance de «Tus pedidos»' : ''} hasta pegar el worker/buzon.js nuevo en Cloudflare.`
+        : ''
     sProbe.value = oAnswer.ok
       ? `Buzón en marcha con ${oAnswer.repo}. ${oAnswer.published ? `Precios de la tienda publicada el ${formatDate(oAnswer.published)}.` : 'La tienda aún no se ha publicado.'}${sOutdated}`
       : `El buzón responde con un error: ${oAnswer.error ?? oResponse.status}.`
@@ -185,7 +188,7 @@ const changePassword = () => {
   void runAccessAction(() => oAuth.changePassword(sOldPassword.value, sNewPassword.value), 'Contraseña cambiada.')
 }
 
-/* Sale price rules (Calculadora, Ventas) */
+/* Sale price rules (Presupuestos, Ventas) */
 const bPricing = ref(false)
 const oPricing = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 
@@ -301,7 +304,7 @@ const sBuild = `${__APP_BUILD__.sha}, compilada el ${new Date(__APP_BUILD__.date
 
     <!-- Access -->
     <v-card border flat class="mb-4">
-      <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada tier de cliente; lo usan la Calculadora y Ventas" />
+      <v-card-item :prepend-icon="mdiTagOutline" title="Precios de venta" subtitle="Qué paga cada tier de cliente; lo usan Presupuestos y Ventas" />
       <v-card-text>
         <div class="text-body-2 mb-2">
           Tu hora: <strong>{{ formatEur(oPricing.laborRate) }}</strong> · impresora {{ formatEur(oPricing.machineRate) }}/h · por pedido {{ oPricing.minutes.order + oPricing.minutes.delivery }} min · por placa {{ oPricing.minutes.plate }} min · por pieza {{ oPricing.minutes.piece }} min

@@ -20,6 +20,8 @@ with sync_playwright() as p:
     page = ctx.new_page(); watch(page, 'desk')
     login(page, True)
     page.goto(BASE + '#/calculadora'); page.wait_for_timeout(1000)
+    assert '#/presupuestos' in page.url, page.url  # the old address redirects
+    assert page.get_by_role('link', name='Presupuestos').count() >= 1 and page.get_by_role('link', name='Calculadora').count() == 0
     tabs = page.get_by_role('tab').all_inner_texts()
     print('tabs:', tabs)
     assert 'Presupuestos' in tabs[0], tabs

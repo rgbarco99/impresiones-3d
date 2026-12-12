@@ -42,6 +42,8 @@ const aRoutes: RouteRecordRaw[] = [
   { path: '/tienda-vista', name: 'shop-preview', component: ShopView, props: { bPreview: true }, meta: { bBare: true, sTitle: 'Vista previa de la tienda' } },
   // The old public gallery and price lists now live in the private shop
   { path: '/g/:rest(.*)*', redirect: '/tienda' },
+  // Calculadora was renamed Presupuestos (12/12/2026): old links and bookmarks still work
+  { path: '/calculadora', redirect: (oTo) => ({ path: '/presupuestos', query: oTo.query }) },
   ...SECTIONS.map(
     (oSection): RouteRecordRaw => ({
       path: oSection.path,

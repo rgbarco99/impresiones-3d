@@ -17,6 +17,7 @@ import type { GalleryEntry, Print, Project } from '../domain/types'
 import { readThreeMf } from '../lib/threemf'
 import { formatEur, formatShortDate } from '../lib/format'
 import { savePhoto, usePhotoSrc } from '../lib/photos'
+import { formatCode } from '../domain/shop'
 import { useDataStore } from '../stores/data'
 import GalleryPhoto from './GalleryPhoto.vue'
 
@@ -361,6 +362,9 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
               <v-switch v-model="oDraft.showPrintTime" color="primary" label="Mostrar el tiempo de impresión" hide-details density="compact" />
               <v-switch v-model="oDraft.published" color="primary" label="Publicar en la tienda" hide-details density="compact" />
               <div class="text-caption text-medium-emphasis mt-1">Los cambios salen con «Publicar tienda» en Galería. Nunca se publican costes ni notas.</div>
+              <div v-if="oDraft.privateCode" class="text-caption mt-2">
+                Encargo por código <strong>{{ formatCode(oDraft.privateCode) }}</strong>: se pide desde «Por encargo» en la tienda aunque no esté publicada; sus cambios salen solos. El código se gestiona en Presupuestos (candado del presupuesto).
+              </div>
             </section>
             <v-alert v-if="sError" type="error" variant="tonal" density="compact">{{ sError }}</v-alert>
           </div>

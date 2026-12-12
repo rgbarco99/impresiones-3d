@@ -117,3 +117,23 @@ describe('ordered pieces that left the catalogue', () => {
     expect(liveHash(oLive)).not.toBe(sNone)
   })
 })
+
+describe('commissions by code', () => {
+  const oPrivate: GalleryEntry = { ...oCard, id: 'g-planta', title: 'Planta piraña', published: false, privateCode: 'ABCDEFGH', privateFor: 'c-primo' }
+  const oData = { gallery: [oCard, oPrivate], prints: [], projects: [], quotes: [makeQuote({})], sales: [] as Sale[] }
+  it('are priced and filed for the inbox without entering the catalogue, only for their person', () => {
+    const oCatalogue = buildCatalogue(oData, new Map(), new Map(), DEFAULT_PRICING, 0, '')
+    expect(oCatalogue.aRows.map((oRow) => oRow.oEntry.id)).toEqual(['g1'])
+    expect(oCatalogue.aPrivate.map((oRow) => oRow.oEntry.id)).toEqual(['g-planta'])
+    expect(oCatalogue.oSnapshot.items['g-planta']).toMatchObject({ title: 'Planta piraña', only: 'c-primo' })
+    expect(oCatalogue.oSnapshot.items.g1).not.toHaveProperty('only')
+  })
+  it('go online by themselves when created, changed or given to someone else', () => {
+    const oLive = { customers: [], discounts: [], settings: {} as DataSet['settings'], quotes: [makeQuote({})], sales: [] as Sale[], orders: [] as Order[] }
+    const sWithout = liveHash({ ...oLive, gallery: [oCard] })
+    const sWith = liveHash({ ...oLive, gallery: [oCard, oPrivate] })
+    expect(sWith).not.toBe(sWithout)
+    expect(liveHash({ ...oLive, gallery: [oCard, { ...oPrivate, title: 'Planta (rosa)' }] })).not.toBe(sWith)
+    expect(liveHash({ ...oLive, gallery: [oCard, { ...oPrivate, privateFor: undefined }] })).not.toBe(sWith)
+  })
+})

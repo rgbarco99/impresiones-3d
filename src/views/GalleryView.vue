@@ -127,7 +127,8 @@ async function publish() {
       <v-card v-for="{ oEntry, oPublic, sStatus, sSource, sPrices, iAvailable } in aVisible" :key="oEntry.id" border flat class="card" @click="openEntry(oEntry)">
         <div class="card__image">
           <GalleryPhoto v-if="oEntry.photos[0]" :s-photo="oEntry.photos[0]" :s-alt="oEntry.title" />
-          <v-chip size="small" variant="flat" :color="GALLERY_STATUS_COLOR[sStatus]" class="card__status">{{ GALLERY_STATUS_TEXT[sStatus] }}</v-chip>
+          <v-chip v-if="oEntry.privateCode && sStatus === 'draft'" size="small" variant="flat" color="info" class="card__status">Encargo por código</v-chip>
+          <v-chip v-else size="small" variant="flat" :color="GALLERY_STATUS_COLOR[sStatus]" class="card__status">{{ GALLERY_STATUS_TEXT[sStatus] }}</v-chip>
         </div>
         <div class="card__body">
           <div class="card__title">{{ oEntry.title }}</div>

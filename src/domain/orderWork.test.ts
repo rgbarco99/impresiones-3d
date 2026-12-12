@@ -65,3 +65,42 @@ describe('progress of an order', () => {
     expect(orderProgress('s1', [...aFailed, linked('c', { status: 'OK', title: 'Logo', createdAt: '2026-12-12T12:00:00Z' })])).toEqual({ iDone: 2, iTotal: 2, bRunning: false })
   })
 })
+
+describe('a piece being made when its order arrives', () => {
+  const aPlant = [
+    makePrint({ id: 'cabeza', title: 'Cabeza', projectId: 'planta', plateIndex: 1 }),
+    makePrint({ id: 'hojas-fallo', title: 'Hojas', projectId: 'planta', plateIndex: 2, status: 'Fallida' }),
+    makePrint({ id: 'hojas', title: 'Hojas', projectId: 'planta', plateIndex: 2, status: 'En curso' }),
+    makePrint({ id: 'maceta', title: 'Maceta', projectId: 'planta', plateIndex: 3, status: 'Pendiente' }),
+  ]
+  const oPlant = { id: 'planta', createdAt: sNow, updatedAt: sNow, name: 'Planta', units: 1 } as Project
+  const oPlantData = { ...oData, prints: aPlant, projects: [oPlant], gallery: [card('g-planta', { projectId: 'planta', published: false, privateCode: 'ABCDEFGH' })] }
+  const plantOrder = (iQty: number) => order([{ itemId: 'g-planta', title: 'Planta', qty: iQty, unitPrice: 40 }])
+  it('takes its parts for the order instead of printing another set', () => {
+    const oWork = workForOrder(plantOrder(1), sale([{ source: 'project', projectId: 'planta' }]), oPlantData, '2026-12-12')
+    expect(oWork.aPrints.map((oPrint) => [oPrint.id, oPrint.saleId])).toEqual([
+      ['cabeza', 's1'],
+      ['hojas', 's1'],
+      ['maceta', 's1'],
+    ])
+    expect(oWork.aProjects).toEqual([])
+    expect(oWork.oSale.linkedPrints).toEqual(['cabeza', 'hojas', 'maceta'])
+    expect(oWork.oSale.madeToOrder).toBeUndefined()
+    expect(orderProgress('s1', oWork.aPrints)).toEqual({ iDone: 1, iTotal: 3, bRunning: true })
+  })
+  it('adds a new set for the units beyond the piece being made', () => {
+    const oWork = workForOrder(plantOrder(2), sale([{ source: 'project', projectId: 'planta' }]), oPlantData, '2026-12-12')
+    expect(oWork.aPrints.filter((oPrint) => oPrint.status === 'Pendiente' && !aPlant.some((oOld) => oOld.id === oPrint.id))).toHaveLength(3)
+    expect(oWork.oSale.madeToOrder).toEqual([{ projectId: 'planta', units: 1 }])
+  })
+  it('leaves alone a piece already sold to someone', () => {
+    const oSold = { ...oPlantData, prints: aPlant.map((oPrint) => (oPrint.id === 'cabeza' ? { ...oPrint, saleId: 'other' } : oPrint)) }
+    expect(workForOrder(plantOrder(1), sale([{ source: 'project', projectId: 'planta' }]), oSold, '2026-12-12').oSale.linkedPrints).toBeUndefined()
+  })
+  it('takes a pending print for its order', () => {
+    const oPending = { ...oData, prints: [makePrint({ id: 'llavero', title: 'Llavero', units: 4, status: 'Pendiente' })] }
+    const oWork = workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 2, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 2 }]), oPending, '2026-12-12')
+    expect(oWork.aPrints.map((oPrint) => [oPrint.id, oPrint.saleId])).toEqual([['llavero', 's1']])
+    expect(oWork.oSale.lines[0].printId).toBe('llavero')
+  })
+})

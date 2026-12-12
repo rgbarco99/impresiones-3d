@@ -9,7 +9,7 @@ import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, 
 /** Prices the inbox checks orders against, saved privately at every publish. */
 export interface ShopSnapshot {
   generatedAt: string
-  items: Record<string, { title: string; prices: Partial<Record<CircleKey, number>> }>
+  items: Record<string, { title: string; prices: Partial<Record<CircleKey, number>>; only?: string }> // only: commission for that customer id
   tiers: Partial<Record<CircleKey, ShopTierTerms>>
 }
 
@@ -36,6 +36,10 @@ export const normalizeCode = (sCode: string): string => sCode.toUpperCase().repl
 export const formatCode = (sCode: string): string => normalizeCode(sCode).replace(/(.{4})(?=.)/g, '$1-')
 
 export const newOrderNumber = (): string => `P-${newCode(5)}`
+export const newRequestNumber = (): string => `S-${newCode(5)}`
+
+/** Code of a commission («Por encargo»): 8 characters, "ABCD-EFGH" when shown. */
+export const newPrivateCode = (): string => newCode(8)
 
 /* ── Cart ───────────────────────────────────────────────────────────── */
 
@@ -144,6 +148,7 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
     const oItem = typeof oLine?.id === 'string' ? oSnapshot.items[oLine.id] : undefined
     const fPrice = oItem?.prices[sCircle]
     if (!oItem || fPrice === undefined) return fail(409, 'Un producto ya no está disponible. Recargar el catálogo.')
+    if (oItem.only && oItem.only !== oCustomer.id) return fail(403, `«${oItem.title}» es un encargo para otra persona.`)
     if (!(iQty >= 1 && iQty <= 99)) return fail(400, 'Cantidad no válida.')
     const oSame = aItems.find((oCandidate) => oCandidate.itemId === oLine.id)
     if (oSame) oSame.qty = Math.min(99, oSame.qty + iQty)
@@ -184,9 +189,62 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
   return { bOk: true, oOrder, oCustomer }
 }
 
+/* ── Requests («Solicitar pieza») ───────────────────────────────────── */
+
+/** What the shop page sends to ask for a piece that is not in the catalogue. */
+export interface PieceRequest {
+  code: string // invitation
+  link?: string
+  text?: string
+}
+
+/** A link as typed: the scheme is added when missing; null when it is not a web address. */
+export function normalizeLink(sTyped: string): string | null {
+  const sTrimmed = sTyped.trim()
+  if (!sTrimmed) return null
+  const sLink = /^https?:\/\//i.test(sTrimmed) ? sTrimmed : `https://${sTrimmed}`
+  return /^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(sLink) && sLink.length <= 500 ? sLink : null
+}
+
+export type RequestCheck = { bOk: true; oOrder: Order; oCustomer: Customer } | { bOk: false; iStatus: number; sMessage: string }
+
+/** Checks a request and builds it as an order of kind «request», without items or prices. */
+export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<OrderContext, 'aCustomers' | 'sNow' | 'sId'>): RequestCheck {
+  const fail = (iStatus: number, sMessage: string): RequestCheck => ({ bOk: false, iStatus, sMessage })
+  const oCustomer = customerOfCode(text(oRequest.code, 40), oContext.aCustomers)
+  if (!oCustomer) return fail(403, 'La invitación no es válida. Pedir un enlace nuevo a quien lo compartió.')
+  const sTypedLink = text(oRequest.link, 600)
+  const sLink = sTypedLink ? normalizeLink(sTypedLink) : null
+  if (sTypedLink && !sLink) return fail(400, 'El enlace no parece una dirección web.')
+  const sText = text(oRequest.text, 1000)
+  if (!sLink && !sText) return fail(400, 'Falta el enlace de la pieza o una descripción.')
+  const sPhone = /\d{6}/.test((oCustomer.contact ?? '').replace(/\D/g, '')) ? (oCustomer.contact ?? '').trim().slice(0, 30) : ''
+  const oOrder: Order = {
+    id: oContext.sId,
+    createdAt: oContext.sNow,
+    updatedAt: oContext.sNow,
+    number: newRequestNumber(),
+    kind: 'request',
+    customerId: oCustomer.id,
+    name: oCustomer.name,
+    phone: sPhone,
+    delivery: 'mano',
+    ...(sLink ? { link: sLink } : {}),
+    ...(sText ? { comment: sText } : {}),
+    items: [],
+    subtotal: 0,
+    fee: 0,
+    discountPct: 0,
+    discount: 0,
+    total: 0,
+    status: 'Nuevo',
+  }
+  return { bOk: true, oOrder, oCustomer }
+}
+
 /* ── Orders as the customer sees them («Tus pedidos») ─────────────────── */
 
-export type CustomerOrderState = 'received' | 'rejected' | 'accepted' | 'preparing' | 'assembling' | 'ready' | 'delivered'
+export type CustomerOrderState = 'received' | 'rejected' | 'accepted' | 'preparing' | 'assembling' | 'ready' | 'delivered' | 'answered'
 
 export const CUSTOMER_ORDER_TEXT: Record<CustomerOrderState, string> = {
   received: 'Recibido',
@@ -196,7 +254,10 @@ export const CUSTOMER_ORDER_TEXT: Record<CustomerOrderState, string> = {
   assembling: 'En montaje',
   ready: 'Listo para entregar',
   delivered: 'Entregado',
+  answered: 'Respondida',
 }
+/** A request is «una solicitud»: the same states in feminine. */
+export const CUSTOMER_REQUEST_TEXT: Partial<Record<CustomerOrderState, string>> = { received: 'Recibida', rejected: 'Rechazada', answered: 'Respondida' }
 
 export interface CustomerOrder {
   number: string
@@ -206,6 +267,10 @@ export interface CustomerOrder {
   progress?: { done: number; total: number } // prints done for the order, while «En preparación»
   reply?: string
   items: { itemId: string; title: string; qty: number }[]
+  kind?: 'request'
+  link?: string
+  text?: string
+  code?: string // commission sent with the answer to a request
 }
 
 /** Orders shown in «Tus pedidos». */
@@ -233,6 +298,21 @@ export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: O
     .sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt))
     .slice(0, MAX_CUSTOMER_ORDERS)
     .map((oOrder) => {
+      if (oOrder.kind === 'request') {
+        const sState: CustomerOrderState = oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Aceptado' ? 'answered' : 'received'
+        return {
+          number: oOrder.number,
+          createdAt: oOrder.createdAt,
+          total: 0,
+          state: sState,
+          kind: 'request' as const,
+          ...(oOrder.link ? { link: oOrder.link } : {}),
+          ...(oOrder.comment ? { text: oOrder.comment } : {}),
+          ...(oOrder.status !== 'Nuevo' && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {}),
+          ...(oOrder.status === 'Aceptado' && oOrder.answerCode ? { code: oOrder.answerCode } : {}),
+          items: [],
+        }
+      }
       const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : undefined
       const oAccepted = oOrder.status === 'Aceptado' ? acceptedState(oSale, aPrints) : null
       const sState: CustomerOrderState = oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Nuevo' ? 'received' : (oAccepted?.sState ?? 'accepted')

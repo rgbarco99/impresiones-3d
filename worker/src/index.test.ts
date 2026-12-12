@@ -88,13 +88,43 @@ describe('order inbox', () => {
     expect(aStatuses.at(-1)).toBe(429)
   })
 
+  it('files a request with a link and/or a text, and shows it with its answer in «Tus pedidos»', async () => {
+    const oGitHub = fakeGitHub({ ...oSeed, 'data/orders.json': { schemaVersion: 1, items: [] } })
+    vi.stubGlobal('fetch', oGitHub.fnFetch)
+    const ask = (oBody: unknown, sIp: string) =>
+      worker.fetch(new Request('https://buzon.test/solicitud', { method: 'POST', headers: { 'CF-Connecting-IP': sIp }, body: JSON.stringify(oBody) }), oEnv)
+    expect((await ask({ code: 'abcd-efgh-jkmn' }, '10.0.1.1')).status).toBe(400)
+    expect((await ask({ code: 'abcd-efgh-jkmn', link: 'no es un enlace' }, '10.0.1.1')).status).toBe(400)
+    expect((await ask({ code: 'NOPE-NOPE-NOPE', text: 'Una planta' }, '10.0.1.1')).status).toBe(403)
+    const oResponse = await ask({ code: 'abcd-efgh-jkmn', link: 'makerworld.com/es/models/525704', text: 'En verde y rosa' }, '10.0.1.1')
+    expect(oResponse.status).toBe(201)
+    const { number: sNumber } = (await oResponse.json()) as { number: string }
+    expect(sNumber).toMatch(/^S-/)
+    const oSaved = JSON.parse(oGitHub.mFiles.get('data/orders.json')!.sText) as { items: Record<string, unknown>[] }
+    expect(oSaved.items[0]).toMatchObject({ kind: 'request', link: 'https://makerworld.com/es/models/525704', comment: 'En verde y rosa', items: [], total: 0, status: 'Nuevo', customerId: 'ana' })
+    // Answered with a commission code
+    oSaved.items[0] = { ...oSaved.items[0], status: 'Aceptado', reply: 'Presupuesto listo', answerCode: 'ABCDEFGH' }
+    oGitHub.mFiles.set('data/orders.json', { sText: JSON.stringify(oSaved), sSha: 'sha-x' })
+    const oMine = await worker.fetch(new Request('https://buzon.test/mis-pedidos', { method: 'POST', headers: { 'CF-Connecting-IP': '10.0.1.2' }, body: JSON.stringify({ code: 'ABCDEFGHJKMN' }) }), oEnv)
+    const { orders: aOrders } = (await oMine.json()) as { orders: Record<string, unknown>[] }
+    expect(aOrders[0]).toEqual({ number: sNumber, createdAt: expect.any(String), total: 0, state: 'answered', kind: 'request', link: 'https://makerworld.com/es/models/525704', text: 'En verde y rosa', reply: 'Presupuesto listo', code: 'ABCDEFGH', items: [] })
+  })
+
+  it('takes an order for a commission only from the person it is for', async () => {
+    const oPrivate: ShopSnapshot = { ...oSnapshot, items: { ...oSnapshot.items, planta: { title: 'Planta', prices: { friend: 40 }, only: 'luis' } } }
+    vi.stubGlobal('fetch', fakeGitHub({ ...oSeed, 'data/settings.json': { schemaVersion: 1, shop: { snapshot: oPrivate } } }).fnFetch)
+    const oRefused = await order({ ...oValid, items: [{ id: 'planta', qty: 1 }], expectedTotal: 41.5 }, '10.0.1.3')
+    expect(oRefused.status).toBe(403)
+    expect(((await oRefused.json()) as { error: string }).error).toBe('«Planta» es un encargo para otra persona.')
+  })
+
   it('answers the preflight and the health check', async () => {
     vi.stubGlobal('fetch', fakeGitHub(oSeed).fnFetch)
     const oPreflight = await worker.fetch(new Request('https://buzon.test/pedido', { method: 'OPTIONS', headers: { Origin: 'https://rgbarco99.github.io' } }), oEnv)
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '3', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '4', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
   })

@@ -68,6 +68,9 @@ export async function codeKey(sCode: string, aSalt: Uint8Array<ArrayBuffer>): Pr
 /** Where an invitation is filed in the catalogue: a hash of its code, not the code. */
 export const inviteLookup = async (sNormalizedCode: string): Promise<string> => (await sha256Hex(`tienda:invitacion:${sNormalizedCode}`)).slice(0, 24)
 
+/** Where a commission («Por encargo») is filed: a hash of its code, unrelated to the invitations. */
+export const privateLookup = async (sNormalizedCode: string): Promise<string> => (await sha256Hex(`tienda:encargo:${sNormalizedCode}`)).slice(0, 24)
+
 /** Discount codes are published only as salted hashes. */
 export const discountHash = async (sNormalizedCode: string, sSalt: string): Promise<string> => (await sha256Hex(`${sSalt}:${sNormalizedCode}`)).slice(0, 24)
 

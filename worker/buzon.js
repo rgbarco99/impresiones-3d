@@ -2848,6 +2848,7 @@ function newCode(iLength = 12) {
 /** Upper case without spaces or dashes: "abcd-efgh" and "ABCDEFGH" are the same code. */
 var normalizeCode = (sCode) => sCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
 var newOrderNumber = () => `P-${newCode(5)}`;
+var newRequestNumber = () => `S-${newCode(5)}`;
 var cents = (fValue) => Math.round(fValue * 100) / 100;
 function cartTotals(aLines, oTerms, fDiscountPct = 0) {
 	const iUnits = aLines.reduce((iSum, oLine) => iSum + Math.max(0, oLine.qty), 0);
@@ -2933,6 +2934,7 @@ function checkOrder(oRequest, oContext) {
 		const oItem = typeof oLine?.id === "string" ? oSnapshot.items[oLine.id] : void 0;
 		const fPrice = oItem?.prices[sCircle];
 		if (!oItem || fPrice === void 0) return fail(409, "Un producto ya no está disponible. Recargar el catálogo.");
+		if (oItem.only && oItem.only !== oCustomer.id) return fail(403, `«${oItem.title}» es un encargo para otra persona.`);
 		if (!(iQty >= 1 && iQty <= 99)) return fail(400, "Cantidad no válida.");
 		const oSame = aItems.find((oCandidate) => oCandidate.itemId === oLine.id);
 		if (oSame) oSame.qty = Math.min(99, oSame.qty + iQty);
@@ -2979,7 +2981,53 @@ function checkOrder(oRequest, oContext) {
 		oCustomer
 	};
 }
-var MAX_CUSTOMER_ORDERS = 20;
+/** A link as typed: the scheme is added when missing; null when it is not a web address. */
+function normalizeLink(sTyped) {
+	const sTrimmed = sTyped.trim();
+	if (!sTrimmed) return null;
+	const sLink = /^https?:\/\//i.test(sTrimmed) ? sTrimmed : `https://${sTrimmed}`;
+	return /^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(sLink) && sLink.length <= 500 ? sLink : null;
+}
+/** Checks a request and builds it as an order of kind «request», without items or prices. */
+function checkRequest(oRequest, oContext) {
+	const fail = (iStatus, sMessage) => ({
+		bOk: false,
+		iStatus,
+		sMessage
+	});
+	const oCustomer = customerOfCode(text(oRequest.code, 40), oContext.aCustomers);
+	if (!oCustomer) return fail(403, "La invitación no es válida. Pedir un enlace nuevo a quien lo compartió.");
+	const sTypedLink = text(oRequest.link, 600);
+	const sLink = sTypedLink ? normalizeLink(sTypedLink) : null;
+	if (sTypedLink && !sLink) return fail(400, "El enlace no parece una dirección web.");
+	const sText = text(oRequest.text, 1e3);
+	if (!sLink && !sText) return fail(400, "Falta el enlace de la pieza o una descripción.");
+	const sPhone = /\d{6}/.test((oCustomer.contact ?? "").replace(/\D/g, "")) ? (oCustomer.contact ?? "").trim().slice(0, 30) : "";
+	return {
+		bOk: true,
+		oOrder: {
+			id: oContext.sId,
+			createdAt: oContext.sNow,
+			updatedAt: oContext.sNow,
+			number: newRequestNumber(),
+			kind: "request",
+			customerId: oCustomer.id,
+			name: oCustomer.name,
+			phone: sPhone,
+			delivery: "mano",
+			...sLink ? { link: sLink } : {},
+			...sText ? { comment: sText } : {},
+			items: [],
+			subtotal: 0,
+			fee: 0,
+			discountPct: 0,
+			discount: 0,
+			total: 0,
+			status: "Nuevo"
+		},
+		oCustomer
+	};
+}
 /** Where an accepted order stands: its sale, the assembly started by hand and the prints made for it. */
 function acceptedState(oSale, aPrints) {
 	if (oSale?.status === "Entregada") return { sState: "delivered" };
@@ -2999,7 +3047,22 @@ function acceptedState(oSale, aPrints) {
 function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 	const oCustomer = customerOfCode(sCode, aCustomers);
 	if (!oCustomer) return null;
-	return aOrders.filter((oOrder) => oOrder.customerId === oCustomer.id).sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).slice(0, MAX_CUSTOMER_ORDERS).map((oOrder) => {
+	return aOrders.filter((oOrder) => oOrder.customerId === oCustomer.id).sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).slice(0, 20).map((oOrder) => {
+		if (oOrder.kind === "request") {
+			const sState = oOrder.status === "Rechazado" ? "rejected" : oOrder.status === "Aceptado" ? "answered" : "received";
+			return {
+				number: oOrder.number,
+				createdAt: oOrder.createdAt,
+				total: 0,
+				state: sState,
+				kind: "request",
+				...oOrder.link ? { link: oOrder.link } : {},
+				...oOrder.comment ? { text: oOrder.comment } : {},
+				...oOrder.status !== "Nuevo" && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {},
+				...oOrder.status === "Aceptado" && oOrder.answerCode ? { code: oOrder.answerCode } : {},
+				items: []
+			};
+		}
 		const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : void 0;
 		const oAccepted = oOrder.status === "Aceptado" ? acceptedState(oSale, aPrints) : null;
 		const sState = oOrder.status === "Rechazado" ? "rejected" : oOrder.status === "Nuevo" ? "received" : oAccepted?.sState ?? "accepted";
@@ -3019,7 +3082,7 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 	});
 }
 // worker/src/index.ts
-var VERSION = "3";
+var VERSION = "4";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();
@@ -3147,6 +3210,33 @@ async function placeOrder(oRequest, oEnv) {
 	}
 	return reply(oRequest, oEnv, 503, { error: "El buzón está ocupado. Volver a intentarlo en unos segundos." });
 }
+/** «Solicitar pieza»: a link and/or a text, filed with the orders as a request without prices. */
+async function placeRequest(oRequest, oEnv) {
+	if (tooMany(`request:${oRequest.headers.get("CF-Connecting-IP") ?? "local"}`)) return reply(oRequest, oEnv, 429, { error: "Demasiadas solicitudes seguidas. Volver a intentarlo en unos minutos." });
+	const sBody = await oRequest.text();
+	if (sBody.length > 4e3) return reply(oRequest, oEnv, 413, { error: "Solicitud demasiado larga." });
+	let oBody;
+	try {
+		oBody = JSON.parse(sBody);
+	} catch {
+		return reply(oRequest, oEnv, 400, { error: "Solicitud no válida." });
+	}
+	for (let iAttempt = 0; iAttempt < 4; iAttempt++) {
+		const [oCustomers, oOrders] = await Promise.all([readJson(oEnv, "data/customers.json"), readJson(oEnv, ORDERS_PATH)]);
+		const oCheck = checkRequest(oBody, {
+			aCustomers: oCustomers.value?.items ?? [],
+			sNow: (/* @__PURE__ */ new Date()).toISOString(),
+			sId: crypto.randomUUID()
+		});
+		if (!oCheck.bOk) return reply(oRequest, oEnv, oCheck.iStatus, { error: oCheck.sMessage });
+		const aOrders = oOrders.value?.items ?? [];
+		if (await writeJson(oEnv, ORDERS_PATH, {
+			schemaVersion: oOrders.value?.schemaVersion ?? 1,
+			items: [...aOrders, oCheck.oOrder]
+		}, oOrders.sha, `tienda: solicitud ${oCheck.oOrder.number} de ${oCheck.oCustomer.name}`)) return reply(oRequest, oEnv, 201, { number: oCheck.oOrder.number });
+	}
+	return reply(oRequest, oEnv, 503, { error: "El buzón está ocupado. Volver a intentarlo en unos segundos." });
+}
 /** «Tus pedidos» in the shop: the orders of the invitation holder and where they are. */
 async function myOrders(oRequest, oEnv) {
 	if (tooMany(`orders:${oRequest.headers.get("CF-Connecting-IP") ?? "local"}`, 30)) return reply(oRequest, oEnv, 429, { error: "Demasiadas consultas seguidas. Volver a intentarlo en unos minutos." });
@@ -3188,6 +3278,7 @@ var src_default = { async fetch(oRequest, oEnv) {
 		if (!oEnv.GITHUB_TOKEN || !oEnv.GITHUB_REPO) return reply(oRequest, oEnv, 500, { error: "El buzón no está configurado: faltan GITHUB_TOKEN o GITHUB_REPO." });
 		if (oRequest.method === "POST" && sPath === "/pedido") return await placeOrder(oRequest, oEnv);
 		if (oRequest.method === "POST" && sPath === "/mis-pedidos") return await myOrders(oRequest, oEnv);
+		if (oRequest.method === "POST" && sPath === "/solicitud") return await placeRequest(oRequest, oEnv);
 		if (oRequest.method === "GET" && sPath === "/salud") return await health(oRequest, oEnv);
 		return reply(oRequest, oEnv, 404, { error: "No encontrado." });
 	} catch (oError) {

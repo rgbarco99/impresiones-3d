@@ -473,8 +473,10 @@ try:
     off = cpage.locator('.card').filter(has_text='Busto Spider-Man')
     assert 'card--off' in off.get_attribute('class') and 'No disponible' in off.inner_text()
     assert off.locator('.price').count() == 0 and off.get_by_role('button', name=re.compile('^Añadir')).count() == 0
-    gray = off.locator('.card__picture > :not(.pill)').first.evaluate('e => getComputedStyle(e).filter')
-    assert 'grayscale' in gray, gray
+    cpage.wait_for_timeout(1500)
+    gray = off.locator('.card__picture').evaluate("e => [...e.children].filter((c) => !c.classList.contains('pill')).map((c) => c.tagName + ' ' + c.className + ': ' + getComputedStyle(c).filter).join(' | ')")
+    print('unavailable picture:', gray)
+    assert 'grayscale' in gray, (gray, off.locator('.card__picture').inner_html()[:600])
     cpage.wait_for_timeout(500)
     cpage.screenshot(path=f'{OUT}/217-no-disponible-movil.png', full_page=True)
     off.locator('.card__picture').click()
@@ -495,6 +497,150 @@ try:
     cctx.close()
     page.goto(BASE + '#/ventas'); page.wait_for_timeout(1500)
 
+    # 10d. Commission by code: a quote outside the catalogue, only for Laura; a request answered with it
+    page.goto(BASE + '#/presupuestos?vista=calcular'); page.wait_for_timeout(1500)
+    page.get_by_role('combobox', name=re.compile('Impresión correcta')).click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Soporte mando PS5').first.click()
+    page.wait_for_timeout(1200)
+    page.get_by_role('button', name='Guardar presupuesto').click()
+    page.get_by_text('Presupuesto guardado').wait_for()
+    page.wait_for_timeout(800)
+    row = page.locator('.saved').filter(has_text='Soporte mando').first
+    row.get_by_role('button', name='Encargo por código').click()
+    d = dialog(page)
+    d.get_by_role('combobox', name='Solo para').click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Laura').first.click()
+    page.wait_for_timeout(300)
+    d.get_by_role('button', name='Crear código').click()
+    d.locator('.code').wait_for(timeout=10000)
+    pcode = d.locator('.code').inner_text().strip()
+    plink = d.get_by_label('Enlace', exact=True).input_value()
+    print('commission:', pcode, plink)
+    assert re.fullmatch(r'[A-Z0-9]{4}-[A-Z0-9]{4}', pcode) and plink.endswith('/tienda/#encargo-' + pcode), (pcode, plink)
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/220-encargo-codigo.png')
+    page.keyboard.press('Escape'); page.wait_for_timeout(500)
+    assert 'Encargo por código ' + pcode in page.locator('.saved').filter(has_text='Soporte mando').first.inner_text()
+    raw = ''
+    for _ in range(45):
+        raw = gh.files('impresiones-3d').get('public/tienda/catalogo.json', '')
+        if '"privates"' in raw: break
+        page.wait_for_timeout(1000)
+    else:
+        raise AssertionError('the commission did not go online by itself')
+    assert pcode.replace('-', '') not in raw and 'Soporte mando' not in raw
+    pcard = [g for g in data('gallery') if g.get('privateCode') == pcode.replace('-', '')][0]
+    laura_id = [c for c in coll('customers') if c['name'] == 'Laura Gómez'][0]['id']
+    assert not pcard['published'] and pcard['privateFor'] == laura_id and pcard['id'] in data('settings')['shop']['snapshot']['items'], pcard
+    print('commission online by itself, outside the catalogue')
+
+    # Laura opens the link on a new phone: invitation first, then the piece
+    cctx, cpage, api = customer_page(browser, 390, 844, 'laura-commission')
+    cpage.goto(plink.replace('https://rgbarco99.github.io/impresiones-3d/', BASE))
+    cpage.get_by_text('El encargo se abre después, con la tienda.').wait_for(timeout=15000)
+    cpage.get_by_label('Código de invitación').fill(code_laura)
+    cpage.get_by_role('button', name='Entrar').click()
+    cpage.locator('.found').wait_for(timeout=20000)
+    cpage.wait_for_timeout(800)
+    found = cpage.locator('.found').inner_text().replace('\n', ' | ')
+    print('Laura finds:', found)
+    assert 'Soporte mando' in found and '€' in found
+    cpage.screenshot(path=f'{OUT}/221-encargo-encontrado.png')
+    cpage.get_by_role('button', name=re.compile('^Añadir al pedido')).click()
+    assert not any('Soporte mando' in t for t in cpage.locator('.card__title').all_inner_texts()), 'commission shown in the catalogue'
+    cpage.reload(); cpage.get_by_text('Hola, Laura').wait_for(timeout=20000)
+    cpage.get_by_role('button', name=re.compile('Ver pedido')).click()  # the cart keeps it after a reload
+    assert 'Soporte mando' in cpage.locator('.line').first.inner_text()
+    cpage.get_by_role('button', name='Continuar').click()
+    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
+    cpage.get_by_text('Pedido enviado').wait_for(timeout=15000)
+    number3 = cpage.locator('.sent__number').inner_text()
+    cpage.get_by_role('button', name='Seguir viendo piezas').click()
+    stored = [o for o in coll('orders') if o['number'] == number3][0]
+    assert stored['items'][0]['itemId'] == pcard['id'], stored
+    print('commission ordered:', number3)
+
+    # A request: link and/or text
+    cpage.get_by_role('button', name='Por encargo').click()
+    cpage.get_by_role('tab', name='Solicitar pieza').click()
+    assert cpage.get_by_role('button', name='Enviar solicitud').is_disabled()
+    cpage.get_by_label('Enlace de la pieza').fill('no vale')
+    cpage.get_by_text('No parece una dirección web.').wait_for()
+    assert cpage.get_by_role('button', name='Enviar solicitud').is_disabled()
+    cpage.get_by_label('Enlace de la pieza').fill('makerworld.com/es/models/525704')
+    cpage.get_by_label('Descripción').fill('La planta piraña, en verde y rosa.')
+    cpage.wait_for_timeout(300)
+    cpage.screenshot(path=f'{OUT}/222-solicitud.png')
+    cpage.get_by_role('button', name='Enviar solicitud').click()
+    cpage.get_by_text(re.compile('^Solicitud enviada')).wait_for(timeout=15000)
+    snum = cpage.locator('.sent__number').inner_text()
+    cpage.locator('.v-overlay--active').get_by_role('button', name='Cerrar').first.click()
+    req = [o for o in coll('orders') if o['number'] == snum][0]
+    assert req['kind'] == 'request' and req['link'] == 'https://makerworld.com/es/models/525704' and req['comment'] == 'La planta piraña, en verde y rosa.' and req['total'] == 0, req
+    print('request stored:', snum)
+
+    # Pablo has the code but the commission is not for him
+    pctx, ppage, papi = customer_page(browser, 1280, 860, 'pablo-commission')
+    ppage.goto(BASE + '#/tienda/' + links['Pablo'].split('#')[1])
+    ppage.get_by_text('Hola, Pablo').wait_for(timeout=20000)
+    ppage.get_by_role('button', name='Por encargo').click()
+    ppage.get_by_label('Código del encargo').fill('ZZZZ-ZZZZ')
+    ppage.get_by_role('button', name='Buscar', exact=True).click()
+    ppage.get_by_text(re.compile('^No hay ningún encargo con ese código')).wait_for()
+    ppage.get_by_label('Código del encargo').fill(pcode.lower())
+    ppage.get_by_role('button', name='Buscar', exact=True).click()
+    ppage.locator('.found').wait_for(timeout=15000)
+    ppage.get_by_role('button', name=re.compile('^Añadir al pedido')).click()
+    ppage.get_by_role('button', name=re.compile('Ver pedido')).click()
+    ppage.get_by_role('button', name='Continuar').click()
+    ppage.get_by_label('Teléfono').fill('600 44 55 66')
+    ppage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
+    try:
+        ppage.get_by_text(re.compile('es un encargo para otra persona')).wait_for(timeout=15000)
+    except Exception:
+        ppage.screenshot(path=f'{OUT}/debug-pablo.png'); print('Pablo sees:', ppage.locator('.v-overlay--active').inner_text()[:500]); raise
+    print('Pablo refused:', ppage.get_by_text(re.compile('es un encargo para otra persona')).inner_text())
+    assert not papi, papi
+    pctx.close()
+
+    # The admin answers the request with the commission
+    page.goto(BASE + '#/ventas?filtro=pedidos'); page.wait_for_timeout(2000)
+    page.reload(); page.wait_for_timeout(2500)
+    rrow = page.locator('.row').filter(has_text=snum)
+    rrow.wait_for(timeout=20000)
+    print('request row:', rrow.inner_text().replace('\n', ' | '))
+    assert 'Solicitud: makerworld.com' in rrow.inner_text() and 'Nueva' in rrow.inner_text()
+    rrow.get_by_role('button', name=re.compile('^Responder la solicitud')).click()
+    d = dialog(page)
+    d.get_by_label('Respuesta para el cliente').fill('Preparada en verde y rosa.')
+    d.get_by_role('combobox', name=re.compile('Adjuntar un encargo')).click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text=pcode).first.click()
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/223-responder-solicitud.png')
+    d.get_by_role('button', name='Responder', exact=True).click()
+    try:
+        page.locator('.v-overlay--active .v-alert').filter(has_text=re.compile('Respondida')).wait_for(timeout=10000)
+    except Exception:
+        page.screenshot(path=f'{OUT}/debug-respondida.png'); raise
+    page.wait_for_timeout(2500)
+    req = [o for o in coll('orders') if o['number'] == snum][0]
+    assert req['status'] == 'Aceptado' and req['answerCode'] == pcode.replace('-', '') and req['reply'] == 'Preparada en verde y rosa.', req
+    page.keyboard.press('Escape'); page.wait_for_timeout(400)
+
+    # Laura reads the answer and opens the commission from it
+    cpage.get_by_role('button', name='Tus pedidos').click()
+    mine = cpage.locator('.mine').filter(has_text=snum)
+    mine.wait_for(timeout=15000)
+    cpage.wait_for_timeout(500)
+    print('Laura, request:', mine.inner_text().replace('\n', ' | '))
+    assert 'Respondida' in mine.inner_text() and 'Preparada en verde y rosa.' in mine.inner_text() and 'makerworld.com' in mine.inner_text()
+    cpage.screenshot(path=f'{OUT}/224-tus-pedidos-solicitud.png')
+    mine.get_by_role('button', name='Ver el encargo').click()
+    cpage.locator('.found').wait_for(timeout=15000)
+    assert not api, api
+    cctx.close()
+
     # 11. Withdrawing Pablo's invitation closes the shop to him after publishing
     page.get_by_role('tab', name=re.compile('^Clientes')).click()
     page.locator('.row').filter(has_text='Pablo').click()
@@ -514,4 +660,4 @@ try:
 finally:
     inbox.terminate()
     contents.shutdown()
-print('console errors:', [e for e in errors if '404' not in e and 'TUNNEL' not in e and 'ERR_FAILED' not in e and '409 (Conflict)' not in e] or 'none')
+print('console errors:', [e for e in errors if '404' not in e and 'TUNNEL' not in e and 'ERR_FAILED' not in e and '409 (Conflict)' not in e and not ('pablo-commission' in e and '403' in e)] or 'none')  # Pablo's refused order answers 403

@@ -214,6 +214,8 @@ export interface GalleryEntry extends BaseRecord {
   publishedAt?: IsoDateTime
   forSale?: boolean // in the shop with a price (default: yes when a price can be worked out)
   unavailable?: boolean // shown in the shop in grey and cannot be ordered (sold out, paused)
+  privateCode?: string // commission by code: ordered from «Por encargo» with it, outside the catalogue; never changes
+  privateFor?: string // customer id: only that person can order the commission
   quoteId?: string // shop prices from this quote (typed prices, extra minutes); otherwise from the rules
 }
 
@@ -356,7 +358,10 @@ export interface Order extends BaseRecord {
   discount: number
   total: number
   status: OrderStatus
-  reply?: string // message for the customer (why it was rejected), shown in «Tus pedidos»
+  reply?: string // message for the customer (why it was rejected, or the answer to a request), shown in «Tus pedidos»
+  kind?: 'request' // «Solicitar pieza»: a link and/or a text (comment) instead of items, without prices
+  link?: string // request: page of the piece wanted
+  answerCode?: string // request: commission code sent with the answer («Ver el encargo» in the shop)
   saleId?: string
   handledAt?: IsoDateTime
 }
@@ -391,6 +396,7 @@ export interface Sale extends BaseRecord {
   assemblyStartedAt?: IsoDateTime // «En montaje» for the customer until assemblyEndedAt
   assemblyEndedAt?: IsoDateTime
   madeToOrder?: { projectId: string; units: number }[] // pieces whose complete units grew for this order (undone if it is deleted)
+  linkedPrints?: string[] // prints the piece already had, taken for this order (unlinked, not deleted, if it is deleted)
   commissionPct: number // platform commission of that tier, frozen
   status: SaleStatus
   paid: boolean

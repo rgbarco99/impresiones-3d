@@ -78,7 +78,7 @@ export function useAlerts() {
 
     if (oData) {
       // Orders from the shop waiting for an answer
-      const aNew = oData.orders.filter((oOrder) => oOrder.status === 'Nuevo')
+      const aNew = oData.orders.filter((oOrder) => oOrder.status === 'Nuevo' && oOrder.kind !== 'request')
       if (aNew.length) {
         const aNames = [...new Set(aNew.map((oOrder) => customerName(oData.customers, oOrder.customerId)))]
         aResult.push({
@@ -86,6 +86,18 @@ export function useAlerts() {
           level: 'warning',
           title: aNew.length === 1 ? 'Pedido nuevo en la tienda' : `${aNew.length} pedidos nuevos en la tienda`,
           text: `${aNames.slice(0, 3).join(', ')}${aNames.length > 3 ? ` y ${aNames.length - 3} más` : ''}: ${formatEur(aNew.reduce((fSum, oOrder) => fSum + oOrder.total, 0))}. Pendiente de aceptar.`,
+          to: '/ventas?filtro=pedidos',
+        })
+      }
+      // Requests for pieces not in the catalogue («Solicitar pieza»)
+      const aRequests = oData.orders.filter((oOrder) => oOrder.status === 'Nuevo' && oOrder.kind === 'request')
+      if (aRequests.length) {
+        const aNames = [...new Set(aRequests.map((oOrder) => customerName(oData.customers, oOrder.customerId)))]
+        aResult.push({
+          id: 'requests-new',
+          level: 'warning',
+          title: aRequests.length === 1 ? 'Solicitud de pieza en la tienda' : `${aRequests.length} solicitudes de pieza en la tienda`,
+          text: `${aNames.slice(0, 3).join(', ')}${aNames.length > 3 ? ` y ${aNames.length - 3} más` : ''}. Pendiente de responder.`,
           to: '/ventas?filtro=pedidos',
         })
       }

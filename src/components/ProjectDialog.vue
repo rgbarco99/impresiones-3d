@@ -6,6 +6,7 @@ import { useOpenGuard } from '../composables/useOpenGuard'
 import {
   mdiCubeOutline,
   mdiClose,
+  mdiContentCopy,
   mdiDelete,
   mdiDotsVertical,
   mdiFileSyncOutline,
@@ -35,6 +36,7 @@ import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type T
 import { sourceKey } from '../domain/reimport'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
+import { duplicatedParts, pieceFrom, type DuplicateSource } from '../domain/duplicate'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
@@ -158,6 +160,68 @@ const addExisting = async () => {
 const detach = async (oSelected: Print) => {
   const { projectId: _sProject, plateIndex: _iPlate, ...oRest } = oSelected
   await oDataStore.upsert('prints', touch({ ...oRest, title: `${oDraft.value.name.trim()} · ${oSelected.title}` } as Print))
+}
+
+/* ── Duplicate: the parts of another piece or print, as pending ──────── */
+const bDuplicate = ref(false)
+const sDuplicateKey = ref<string | null>(null)
+const bDuplicating = ref(false)
+const aDuplicateItems = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return []
+  const aProjects = oData.projects
+    .filter((oProject) => oProject.id !== oDraft.value.id)
+    .map((oProject) => ({ oProject, aOwn: oData.prints.filter((oPrint) => oPrint.projectId === oProject.id) }))
+    .filter(({ aOwn }) => aOwn.length > 0)
+    .sort((oLeft, oRight) => oRight.oProject.updatedAt.localeCompare(oLeft.oProject.updatedAt))
+    .map(({ oProject, aOwn }) => ({
+      value: `project:${oProject.id}`,
+      title: oProject.name,
+      sSubtitle: `Pieza por partes · ${aOwn.length === 1 ? '1 parte' : `${aOwn.length} partes`}`,
+      oThumb: { photo: oProject.photo || aOwn.find((oPart) => oPart.photo)?.photo, usage: aOwn.flatMap((oPart) => oPart.usage), title: oProject.name },
+    }))
+  const aPrints = oData.prints
+    .filter((oPrint) => !oPrint.projectId && oPrint.status !== 'Fallida' && oPrint.status !== 'Cancelada')
+    .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date))
+    .map((oPrint) => ({ value: `print:${oPrint.id}`, title: oPrint.title, sSubtitle: `Impresión del ${formatShortDate(oPrint.date)} · ${oPrint.status}`, oThumb: oPrint }))
+  return [...aProjects, ...aPrints]
+})
+const oDuplicatePick = computed(() => aDuplicateItems.value.find((oItem) => oItem.value === sDuplicateKey.value) ?? null)
+const openDuplicate = () => {
+  sDuplicateKey.value = null
+  bDuplicate.value = true
+}
+async function duplicateFrom() {
+  const oData = oDataStore.oData
+  const [sKind, sId] = (sDuplicateKey.value ?? '').split(':')
+  const oProject = sKind === 'project' ? oData?.projects.find((oCandidate) => oCandidate.id === sId) : undefined
+  const oPrint = sKind === 'print' ? oData?.prints.find((oCandidate) => oCandidate.id === sId) : undefined
+  const oSource: DuplicateSource | null = oProject ? { sKind: 'project', oProject } : oPrint ? { sKind: 'print', oPrint } : null
+  if (!oData || !oSource) return
+  bDuplicating.value = true
+  try {
+    // The new piece takes what it does not have yet: name, picture, link, credits and planned plates
+    const oFrom = pieceFrom(oSource, oData.prints)
+    const oFilled = { ...oDraft.value } as Record<string, unknown>
+    for (const [sKey, oValue] of Object.entries(oFrom)) {
+      const oCurrent = oFilled[sKey]
+      if (oCurrent === undefined || oCurrent === '' || (Array.isArray(oCurrent) && !oCurrent.length)) oFilled[sKey] = oValue
+    }
+    oDraft.value = oFilled as ProjectDraft
+    const oSaved = await persist()
+    if (!oSaved) return
+    const { aParts: aCopies, iUnits } = duplicatedParts(oSource, oData.prints, oSaved.id, todayIso())
+    if (!aParts.value.length && (Number(oDraft.value.units) || 1) === 1 && iUnits > 1) {
+      oDraft.value.units = iUnits
+      await persist()
+    }
+    for (const oCopy of aCopies) await oDataStore.upsert('prints', oCopy)
+    bDuplicate.value = false
+  } catch (oError) {
+    sError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bDuplicating.value = false
+  }
 }
 
 /* ── Parts from a .3mf ──────────────────────────────────────────────── */
@@ -367,6 +431,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 <v-icon :icon="mdiPuzzleOutline" size="20" color="primary" />Partes
                 <span v-if="aParts.length" class="text-body-2 text-medium-emphasis font-weight-regular">{{ sProgress }}</span>
                 <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
+                  <v-btn v-if="!aParts.length" size="small" variant="text" :prepend-icon="mdiContentCopy" @click="openDuplicate">Duplicar otra</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="addExisting">Añadir ya hechas</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">Partes desde .3mf</v-btn>
                   <v-btn v-if="bCanReimport" size="small" variant="text" :prepend-icon="mdiFileSyncOutline" @click="oReimportInput?.click()">Actualizar desde .3mf</v-btn>
@@ -378,6 +443,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   </template>
                   <v-list density="compact">
                     <v-list-item :prepend-icon="mdiPlus" title="Parte nueva" @click="addPart" />
+                    <v-list-item v-if="!aParts.length" :prepend-icon="mdiContentCopy" title="Duplicar otra pieza" @click="openDuplicate" />
                     <v-list-item :prepend-icon="mdiCubeOutline" title="Partes desde .3mf" @click="oModelInput?.click()" />
                     <v-list-item v-if="bCanReimport" :prepend-icon="mdiFileSyncOutline" title="Actualizar desde .3mf" @click="oReimportInput?.click()" />
                     <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresiones ya hechas" @click="addExisting" />
@@ -417,7 +483,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 </v-menu>
               </div>
               <div v-if="aParts.length === 0" class="empty-parts text-body-2 text-medium-emphasis">
-                Sin partes. «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir ya hechas» agrupa impresiones ya registradas.
+                Sin partes. «Duplicar otra» copia como pendientes las partes de otra pieza o impresión, con sus tiempos, gramos e imágenes; «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir ya hechas» agrupa impresiones ya registradas.
               </div>
             </section>
 
@@ -518,6 +584,33 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
     </v-card>
 
     <PrintDialog v-model="bPartDialog" :o-print="oPart" :o-defaults="oPartDefaults" />
+    <v-dialog v-model="bDuplicate" max-width="560" :fullscreen="xs">
+      <v-card>
+        <v-card-item title="Duplicar otra pieza o impresión">
+          <template #append><v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" @click="bDuplicate = false" /></template>
+        </v-card-item>
+        <v-card-text>
+          <v-autocomplete v-model="sDuplicateKey" :items="aDuplicateItems" label="Pieza o impresión" auto-select-first hide-details autofocus>
+            <template #item="{ props: oItemProps, item }">
+              <v-list-item v-bind="oItemProps" :subtitle="item.sSubtitle">
+                <template #prepend><PrintThumb :o-print="item.oThumb" :i-size="40" class="mr-3" /></template>
+              </v-list-item>
+            </template>
+            <template #prepend-inner>
+              <PrintThumb v-if="oDuplicatePick" :o-print="oDuplicatePick.oThumb" :i-size="28" class="mr-1" />
+            </template>
+          </v-autocomplete>
+          <div class="text-caption text-medium-emphasis mt-2">
+            Sus partes se copian como pendientes, con tiempo, gramos, bobinas propuestas e imagen de cada placa (una por parte, del último intento que no falló). Lo ya impreso se queda en la original.
+          </div>
+        </v-card-text>
+        <v-card-actions class="px-4 pb-3">
+          <v-spacer />
+          <v-btn variant="text" @click="bDuplicate = false">Cancelar</v-btn>
+          <v-btn color="primary" variant="flat" :prepend-icon="mdiContentCopy" :disabled="!sDuplicateKey" :loading="bDuplicating" @click="duplicateFrom">Duplicar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <GroupPrintsDialog v-model="bGroup" :o-project="oGroupTarget" />
     <PlatePickerDialog v-model="bPicker" b-multiple :o-initial-file="oPickedFile" :a-taken-plates="aTakenPlates" @picked="addPlates" />
     <ReimportDialog v-model="bReimport" :o-project="oStoredProject" :o-initial-file="oReimportFile" @done="onReimported" />

@@ -5,12 +5,14 @@
    hands-on time, the printer, a margin and any commission; the breakdown of
    the chosen tier shows where every euro comes from. A result can be saved as
    a quote with its cost frozen. */
-import { mdiAlertOutline, mdiCalendarBlankOutline, mdiCancel, mdiChevronDown, mdiContentSaveOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
+import { mdiAlertOutline, mdiCalendarBlankOutline, mdiCancel, mdiChevronDown, mdiContentSaveOutline, mdiLockOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import PricingRulesDialog from '../components/PricingRulesDialog.vue'
 import PrintThumb from '../components/PrintThumb.vue'
+import PrivateLinkDialog from '../components/PrivateLinkDialog.vue'
+import { formatCode } from '../domain/shop'
 import QuoteDialog from '../components/QuoteDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { usePublish } from '../composables/usePublish'
@@ -483,6 +485,13 @@ const publishOne = (oQuote: Quote) => runPublish(oQuote.id, () => publishQuotes(
 const withdrawOne = (oQuote: Quote) => runPublish(oQuote.id, () => withdrawQuote(oQuote))
 const isUnavailable = (oQuote: Quote) => !!cardOfQuote(oQuote, oDataStore.oData?.gallery ?? [])?.unavailable
 const toggleUnavailable = (oQuote: Quote) => runPublish(oQuote.id, () => setQuoteUnavailable(oQuote, !isUnavailable(oQuote)))
+/* Commission by code: ordered from «Por encargo» in the shop, outside the catalogue */
+const oPrivateQuote = ref<Quote | null>(null)
+const bPrivate = computed({ get: () => !!oPrivateQuote.value, set: (bValue: boolean) => void (bValue || (oPrivateQuote.value = null)) })
+const privateCodeOf = (oQuote: Quote) => {
+  const sCode = cardOfQuote(oQuote, oDataStore.oData?.gallery ?? [])?.privateCode
+  return sCode ? formatCode(sCode) : ''
+}
 const publishAll = () => runPublish('*', () => publishQuotes(aToPublish.value))
 const thumbOfQuote = (oQuote: Quote) => {
   const oData = oDataStore.oData
@@ -861,8 +870,18 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
             <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }}<template v-if="readyOf(oQuote)"> · {{ readyOf(oQuote) === 1 ? '1 lista' : `${readyOf(oQuote)} listas` }}</template> · {{ tierSummary(oQuote) }}</div>
             <div v-if="stateOf(oQuote) === 'changed'" class="text-caption text-medium-emphasis">{{ QUOTE_SHOP_TEXT.changed }}</div>
             <div v-if="stateOf(oQuote) !== 'unpublished' && isUnavailable(oQuote)" class="text-caption text-medium-emphasis">No disponible en la tienda</div>
+            <div v-if="privateCodeOf(oQuote)" class="text-caption text-medium-emphasis">Encargo por código {{ privateCodeOf(oQuote) }}</div>
           </div>
           <div class="saved__action" @click.stop @keydown.enter.stop>
+            <v-btn
+              size="small"
+              variant="text"
+              :icon="mdiLockOutline"
+              :color="privateCodeOf(oQuote) ? 'primary' : undefined"
+              :aria-label="privateCodeOf(oQuote) ? `Encargo por código ${privateCodeOf(oQuote)}` : 'Encargo por código'"
+              :title="privateCodeOf(oQuote) ? `Encargo por código ${privateCodeOf(oQuote)}` : 'Encargo por código: pedirla en la tienda sin publicarla'"
+              @click="oPrivateQuote = oQuote"
+            />
             <v-btn
               v-if="stateOf(oQuote) === 'published'"
               size="small"
@@ -907,6 +926,7 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
     </template>
 
     <PricingRulesDialog v-model="bRules" :o-basis="oBasis" :f-hand-minutes="fExtra" :f-failure-rate="oFailures.fRate" :s-title="oPiece?.sTitle" />
+    <PrivateLinkDialog v-model="bPrivate" :o-quote="oPrivateQuote" />
     <QuoteDialog v-model="bQuote" :o-quote="oQuoteToEdit" @sell="sellQuote" />
     <v-snackbar v-model="bToast" :timeout="6000">
       {{ sToast }}

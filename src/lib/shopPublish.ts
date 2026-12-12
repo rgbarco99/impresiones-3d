@@ -13,7 +13,7 @@ import type { PrintCosts } from '../domain/calc'
 import type { DataSet, DiscountCode, Filament, GalleryEntry, IsoDate, ShopSettings } from '../domain/types'
 import { ConflictError, type FileWrite } from './github'
 import { photoCache } from './cache'
-import { codeKey, discountHash, inviteLookup, photoSecrets, randomBytes, sealBytes, sealJson, toBase64 } from './shopCrypto'
+import { codeKey, discountHash, inviteLookup, photoSecrets, privateLookup, randomBytes, sealBytes, sealJson, toBase64 } from './shopCrypto'
 import { APP_REF, DATA_REF, useAuthStore } from '../stores/auth'
 
 export interface ShopPublishResult {
@@ -110,6 +110,14 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
     }
     const aItems: ShopItem[] = []
     for (const { oItem } of oCatalogue.aRows) aItems.push({ ...oItem, photos: await sealPhotos(oItem.photos, oItem.title) })
+    // Commissions: each piece sealed with a key from its own code, filed under a hash of it
+    const oPrivates: NonNullable<ShopFile['privates']> = {}
+    for (const { oEntry, oItem } of oCatalogue.aPrivate) {
+      const sCode = normalizeCode(oEntry.privateCode!)
+      const aSalt = randomBytes(16)
+      const oSealed = await sealJson(await codeKey(sCode, aSalt), { ...oItem, photos: await sealPhotos(oItem.photos, oItem.title) })
+      oPrivates[await privateLookup(sCode)] = { ...oSealed, salt: toBase64(aSalt) }
+    }
 
     // Pieces of each person's orders that left the catalogue: title, colours and cover, only in their invitation
     const mOrdered = new Map<string, ShopOrderedItem[]>()
@@ -136,11 +144,13 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
     }
     // One sealed price list per tier, under a slot name that says nothing
     const mSlots = new Map<string, { sSlot: string; aKey: Uint8Array<ArrayBuffer> }>()
-    const oFile: ShopFile = { v: 1, generatedAt: sNow, content: await sealJson(aContentKey, oContent), tiers: {}, invites: {} }
+    const oFile: ShopFile = { v: 1, generatedAt: sNow, content: await sealJson(aContentKey, oContent), tiers: {}, invites: {}, ...(Object.keys(oPrivates).length ? { privates: oPrivates } : {}) }
     for (const oCircle of oRules.circles) {
       const oTier: ShopTier = {
         ...oCatalogue.oTerms[oCircle.key],
-        prices: Object.fromEntries(oCatalogue.aRows.filter((oRow) => oRow.oPrices?.[oCircle.key] !== undefined).map((oRow) => [oRow.oEntry.id, oRow.oPrices![oCircle.key]!])),
+        prices: Object.fromEntries(
+          [...oCatalogue.aRows, ...oCatalogue.aPrivate].filter((oRow) => oRow.oPrices?.[oCircle.key] !== undefined).map((oRow) => [oRow.oEntry.id, oRow.oPrices![oCircle.key]!]),
+        ),
       }
       const oSlot = { sSlot: toBase64(randomBytes(6)).replace(/[^A-Za-z0-9]/g, 'x'), aKey: randomBytes(32) }
       mSlots.set(oCircle.key, oSlot)

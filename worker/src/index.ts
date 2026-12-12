@@ -10,7 +10,7 @@
      GITHUB_REPO     rgbarco99/impresiones-3d-data
      ALLOWED_ORIGINS https://rgbarco99.github.io (several separated by commas) */
 
-import { checkOrder, customerOrders, type OrderRequest } from '../../src/domain/shop'
+import { checkOrder, checkRequest, customerOrders, type OrderRequest, type PieceRequest } from '../../src/domain/shop'
 import type { Customer, DiscountCode, Order, Print, Sale, Settings } from '../../src/domain/types'
 
 interface Env {
@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '3' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids
+const VERSION = '4' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -159,6 +159,31 @@ async function placeOrder(oRequest: Request, oEnv: Env): Promise<Response> {
   return reply(oRequest, oEnv, 503, { error: 'El buzón está ocupado. Volver a intentarlo en unos segundos.' })
 }
 
+/** «Solicitar pieza»: a link and/or a text, filed with the orders as a request without prices. */
+async function placeRequest(oRequest: Request, oEnv: Env): Promise<Response> {
+  const sIp = oRequest.headers.get('CF-Connecting-IP') ?? 'local'
+  // Their own quota: asking for a piece does not use up the orders of the same connection
+  if (tooMany(`request:${sIp}`)) return reply(oRequest, oEnv, 429, { error: 'Demasiadas solicitudes seguidas. Volver a intentarlo en unos minutos.' })
+  const sBody = await oRequest.text()
+  if (sBody.length > 4000) return reply(oRequest, oEnv, 413, { error: 'Solicitud demasiado larga.' })
+  let oBody: Partial<PieceRequest>
+  try {
+    oBody = JSON.parse(sBody) as Partial<PieceRequest>
+  } catch {
+    return reply(oRequest, oEnv, 400, { error: 'Solicitud no válida.' })
+  }
+  for (let iAttempt = 0; iAttempt < 4; iAttempt++) {
+    const [oCustomers, oOrders] = await Promise.all([readJson<ListFile<Customer>>(oEnv, 'data/customers.json'), readJson<ListFile<Order>>(oEnv, ORDERS_PATH)])
+    const oCheck = checkRequest(oBody, { aCustomers: oCustomers.value?.items ?? [], sNow: new Date().toISOString(), sId: crypto.randomUUID() })
+    if (!oCheck.bOk) return reply(oRequest, oEnv, oCheck.iStatus, { error: oCheck.sMessage })
+    const aOrders = oOrders.value?.items ?? []
+    const oFile: ListFile<Order> = { schemaVersion: oOrders.value?.schemaVersion ?? 1, items: [...aOrders, oCheck.oOrder] }
+    const bSaved = await writeJson(oEnv, ORDERS_PATH, oFile, oOrders.sha, `tienda: solicitud ${oCheck.oOrder.number} de ${oCheck.oCustomer.name}`)
+    if (bSaved) return reply(oRequest, oEnv, 201, { number: oCheck.oOrder.number })
+  }
+  return reply(oRequest, oEnv, 503, { error: 'El buzón está ocupado. Volver a intentarlo en unos segundos.' })
+}
+
 /** «Tus pedidos» in the shop: the orders of the invitation holder and where they are. */
 async function myOrders(oRequest: Request, oEnv: Env): Promise<Response> {
   const sIp = oRequest.headers.get('CF-Connecting-IP') ?? 'local'
@@ -196,6 +221,7 @@ export default {
       if (!oEnv.GITHUB_TOKEN || !oEnv.GITHUB_REPO) return reply(oRequest, oEnv, 500, { error: 'El buzón no está configurado: faltan GITHUB_TOKEN o GITHUB_REPO.' })
       if (oRequest.method === 'POST' && sPath === '/pedido') return await placeOrder(oRequest, oEnv)
       if (oRequest.method === 'POST' && sPath === '/mis-pedidos') return await myOrders(oRequest, oEnv)
+      if (oRequest.method === 'POST' && sPath === '/solicitud') return await placeRequest(oRequest, oEnv)
       if (oRequest.method === 'GET' && sPath === '/salud') return await health(oRequest, oEnv)
       return reply(oRequest, oEnv, 404, { error: 'No encontrado.' })
     } catch (oError) {

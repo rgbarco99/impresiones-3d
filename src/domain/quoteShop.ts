@@ -60,6 +60,20 @@ export function cardForQuote(oQuote: Quote, oData: ShopData): CardDraft {
   }
 }
 
+/**
+ * Card of a commission by code («Por encargo»): the quote's own card, or a new one
+ * made from its piece that stays out of the catalogue (a card of the same piece
+ * that sells another quote is left alone). Not saved, not stamped.
+ */
+export function privateCardForQuote(oQuote: Quote, oData: ShopData): CardDraft {
+  const oOwn = cardOfQuote(oQuote, oData.gallery)
+  if (oOwn) return { ...oOwn }
+  return { ...cardForQuote(oQuote, { ...oData, gallery: [] }), published: false }
+}
+
+/** Address of a commission: the shop's share page, which opens «Por encargo» with the code. */
+export const privateLink = (sSiteUrl: string, sFormattedCode: string): string => `${sSiteUrl}tienda/#encargo-${sFormattedCode}`
+
 /** «Publicar todo»: one quote per piece, the newest; quotes without a piece each go on their own. */
 export function quotesToPublish(aQuotes: Quote[]): Quote[] {
   const mByPiece = new Map<string, Quote>()

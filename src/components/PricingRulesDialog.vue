@@ -109,7 +109,7 @@ async function save() {
                 <v-text-field v-model.number="oDraft.minutes.plate" type="number" min="0" label="Cambio de placa" suffix="min/placa" hint="Retirar, limpiar y colocar la placa" persistent-hint />
                 <v-text-field v-model.number="oDraft.minutes.piece" type="number" min="0" label="Cada pieza" suffix="min/pieza" hint="Soportes, borde, limpieza" persistent-hint />
               </div>
-              <div class="block__text mt-3">El trabajo propio de una pieza (montaje, pegado, pintura) se indica en la calculadora.</div>
+              <div class="block__text mt-3">El trabajo propio de una pieza (montaje, pegado, pintura) se indica en Presupuestos, al calcular.</div>
             </div>
           </v-col>
           <!-- Printer and materials -->
@@ -176,7 +176,7 @@ async function save() {
         <div v-if="aPreview.length" class="text-caption text-medium-emphasis mt-1">
           A la derecha: total de un pedido de 1 unidad de «{{ sTitle }}» con estas reglas: precio por unidad + preparación, y a cuánto sale tu hora.
         </div>
-        <div v-else class="text-caption text-medium-emphasis mt-1">Con una pieza abierta en la calculadora, aquí se ve su precio con cada cambio.</div>
+        <div v-else class="text-caption text-medium-emphasis mt-1">Con una pieza abierta en Presupuestos → Calcular, aquí se ve su precio con cada cambio.</div>
       </v-card-text>
       <v-divider />
       <v-card-actions class="px-4 py-3">

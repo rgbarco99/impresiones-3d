@@ -131,7 +131,7 @@ with sync_playwright() as p:
     page.goto(BASE + '#/impresiones')
     page.locator('tr').filter(has_text='Llavero Ghostface').first.click()
     dialog(page).get_by_role('button', name='Calcular precio de venta').click()
-    page.wait_for_url(re.compile(r'.*#/calculadora.*'))
+    page.wait_for_url(re.compile(r'.*#/presupuestos.*'))
     page.get_by_text('Coste real por unidad').wait_for()
     print('print editor link -> calculator with', page.get_by_role('combobox', name='Impresión correcta o pieza por partes').input_value())
     ctx.close()

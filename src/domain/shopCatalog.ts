@@ -5,7 +5,7 @@
 
 import type { PrintCosts } from './calc'
 import { entryFilaments, entryPrints, hashText, type PublicColor } from './gallery'
-import { basisFromPrint, basisFromProject, orderFee, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
+import { basisFromPrint, basisFromProject, orderFee, pricingOf, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
 import { quoteStock } from './sales'
 import { MAX_CUSTOMER_ORDERS, type ShopSnapshot, type ShopTierTerms } from './shop'
 import type { DataSet, Filament, GalleryEntry, IsoDate } from './types'
@@ -76,6 +76,7 @@ export interface ShopFile {
   content: ShopSealed
   tiers: Record<string, ShopSealed>
   invites: Record<string, ShopSealed & { salt: string }>
+  privates?: Record<string, ShopSealed & { salt: string }> // commissions («Por encargo»): a ShopItem sealed with its code
 }
 
 export const firstName = (sName: string): string => sName.trim().split(/\s+/)[0] ?? ''
@@ -174,6 +175,7 @@ export interface CatalogueRow {
 
 export interface Catalogue {
   aRows: CatalogueRow[]
+  aPrivate: CatalogueRow[] // commissions by code, published in the catalogue or not
   oTerms: Record<CircleKey, ShopTierTerms>
   oSnapshot: ShopSnapshot
 }
@@ -187,21 +189,27 @@ export function buildCatalogue(
   fFailureRate: number,
   sNow: string,
 ): Catalogue {
+  const toRow = (oEntry: GalleryEntry): CatalogueRow => {
+    const oItem = shopItem(oEntry, oData, mFilaments)
+    const oPrices = oEntry.unavailable ? null : entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
+    return { oEntry, oItem, oPrices, sHash: cardHash(oEntry, oData, oRules) }
+  }
   const aRows = oData.gallery
     .filter((oEntry) => oEntry.published)
-    .map((oEntry) => {
-      const oItem = shopItem(oEntry, oData, mFilaments)
-      const oPrices = oEntry.unavailable ? null : entryPrices(oEntry, oData, mCosts, oRules, fFailureRate)
-      return { oEntry, oItem, oPrices, sHash: cardHash(oEntry, oData, oRules) }
-    })
+    .map(toRow)
     .sort((oLeft, oRight) => oRight.oItem.date.localeCompare(oLeft.oItem.date) || oLeft.oItem.title.localeCompare(oRight.oItem.title, 'es'))
+  const aPrivate = oData.gallery.filter((oEntry) => oEntry.privateCode).map(toRow)
   const oTerms = Object.fromEntries(oRules.circles.map((oCircle) => [oCircle.key, { fee: orderFee(oCircle, oRules), minOrder: oCircle.minOrder }])) as Record<CircleKey, ShopTierTerms>
   const oSnapshot: ShopSnapshot = {
     generatedAt: sNow,
-    items: Object.fromEntries(aRows.filter((oRow) => oRow.oPrices).map((oRow) => [oRow.oEntry.id, { title: oRow.oItem.title, prices: oRow.oPrices! }])),
+    items: Object.fromEntries(
+      [...aRows, ...aPrivate]
+        .filter((oRow) => oRow.oPrices)
+        .map((oRow) => [oRow.oEntry.id, { title: oRow.oItem.title, prices: oRow.oPrices!, ...(oRow.oEntry.privateCode && oRow.oEntry.privateFor ? { only: oRow.oEntry.privateFor } : {}) }]),
+    ),
     tiers: oTerms,
   }
-  return { aRows, oTerms, oSnapshot }
+  return { aRows, aPrivate, oTerms, oSnapshot }
 }
 
 /**
@@ -256,8 +264,14 @@ export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'setti
     .map((oEntry) => [oEntry.id, entryReady(oEntry, oData)])
     .sort()
   const aOrdered = [...orderedOutside(oData)].map(([sCustomerId, aEntries]) => [sCustomerId, aEntries.map((oEntry) => oEntry.id).sort()]).sort()
+  // Commissions go online by themselves: their code, who may order them and what was decided for their card
+  const oRules = pricingOf(oData.settings)
+  const aPrivate = oData.gallery
+    .filter((oEntry) => oEntry.privateCode)
+    .map((oEntry) => [oEntry.id, oEntry.privateCode, oEntry.privateFor ?? '', cardHash(oEntry, oData, oRules)])
+    .sort()
   // Only when there is something, so the fingerprint of a shop without them stays as it was
-  return hashText(JSON.stringify({ ...accessParts(oData), aReady, ...(aOrdered.length ? { aOrdered } : {}) }))
+  return hashText(JSON.stringify({ ...accessParts(oData), aReady, ...(aOrdered.length ? { aOrdered } : {}), ...(aPrivate.length ? { aPrivate } : {}) }))
 }
 
 export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {
