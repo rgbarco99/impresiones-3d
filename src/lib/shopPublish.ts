@@ -7,7 +7,7 @@
 
 import { OLD_GALLERY_SOURCE_DIR, PUBLIC_SITE_URL, SHOP_SOURCE_DIR } from '../config'
 import { failureRate, pricingOf } from '../domain/pricing'
-import { buildCatalogue, firstName, shopHash, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
+import { accessHash, buildCatalogue, firstName, shopHash, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
 import { normalizeCode } from '../domain/shop'
 import type { PrintCosts } from '../domain/calc'
 import type { DataSet, DiscountCode, Filament, GalleryEntry, IsoDate, ShopSettings } from '../domain/types'
@@ -36,7 +36,9 @@ async function photoBlob(sPath: string): Promise<Blob | null> {
 /** Discount codes valid today, as salted hashes. */
 async function hashedCodes(aCodes: DiscountCode[], sSalt: string, sToday: IsoDate): Promise<ShopDiscount[]> {
   const aValid = aCodes.filter((oCode) => oCode.active && (!oCode.validUntil || oCode.validUntil >= sToday))
-  return Promise.all(aValid.map(async (oCode) => ({ h: await discountHash(normalizeCode(oCode.code), sSalt), pct: oCode.pct })))
+  return Promise.all(
+    aValid.map(async (oCode) => ({ h: await discountHash(normalizeCode(oCode.code), sSalt), pct: oCode.pct, ...(oCode.note?.trim() ? { note: oCode.note.trim() } : {}) })),
+  )
 }
 
 /** Static page at tienda/: link previews show a neutral card; browsers go on to the shop keeping the code after #. */
@@ -176,7 +178,7 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
       .filter((oEntry): oEntry is GalleryEntry => !!oEntry)
     return {
       aEntries,
-      oShop: { ...oShop, publishedAt: sNow, publishedHash: shopHash(oCatalogue, oData), snapshot: oCatalogue.oSnapshot },
+      oShop: { ...oShop, publishedAt: sNow, publishedHash: shopHash(oCatalogue, oData), accessHash: accessHash(oData), snapshot: oCatalogue.oSnapshot },
       iItems: aItems.length,
       iInvites,
       iFiles: aFiles.length,

@@ -5,6 +5,7 @@ import { mdiClose, mdiContentCopy, mdiDelete, mdiRefresh, mdiStorefrontOutline, 
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { useOpenGuard } from '../composables/useOpenGuard'
+import { inviteIsServed, oShopLive } from '../composables/shopLive'
 import { PUBLIC_SITE_URL } from '../config'
 import { whatsappNumber } from '../domain/orders'
 import { pricingOf, tierLabel } from '../domain/pricing'
@@ -36,6 +37,24 @@ const aCircles = computed(() => pricingOf(oDataStore.oData?.settings ?? {}).circ
 const aOthers = computed(() =>
   (oDataStore.oData?.customers ?? []).filter((oCustomer) => oCustomer.id !== oDraft.value?.id).map((oCustomer) => ({ title: oCustomer.name, value: oCustomer.id })),
 )
+/* Whether this invitation already opens the shop online (it is published by itself after saving) */
+const bServed = ref(false)
+watch(
+  () => [oDraft.value?.invite?.code, oShopLive.sState, oShopLive.aLookups] as const,
+  async ([sCode]) => (bServed.value = !!sCode && (await inviteIsServed(sCode))),
+  { immediate: true },
+)
+const bSavedInvite = computed(() => {
+  const oSaved = oDataStore.oData?.customers.find((oCustomer) => oCustomer.id === oDraft.value?.id)
+  return !!oSaved?.invite && !oSaved.invite.revoked && oSaved.invite.code === oDraft.value?.invite?.code
+})
+const sInviteState = computed(() => {
+  if (bServed.value) return 'Invitación activa: el enlace ya abre la tienda.'
+  if (!bSavedInvite.value) return 'Se activa al guardar: la tienda se publica sola y el enlace funciona en 1–2 min.'
+  if (oShopLive.sState === 'publishing' || oShopLive.sState === 'deploying') return 'Publicando: el enlace funcionará en 1–2 min.'
+  if (oShopLive.sState === 'error') return `La tienda no se ha publicado: ${oShopLive.sError}`
+  return 'Pendiente de publicar.'
+})
 const bExisting = computed(() => !!oDataStore.oData?.customers.some((oCustomer) => oCustomer.id === oDraft.value?.id))
 const iSales = computed(() => (oDataStore.oData?.sales ?? []).filter((oSale) => oSale.customerId === oDraft.value?.id).length)
 const sDuplicate = computed(() => {
@@ -115,8 +134,9 @@ async function remove() {
         <div class="invite mt-5">
           <div class="d-flex align-center ga-2 mb-1"><v-icon :icon="mdiStorefrontOutline" size="20" color="primary" /><span class="font-weight-bold">Invitación a la tienda</span></div>
           <template v-if="bInvited">
-            <div class="text-body-2 text-medium-emphasis mb-2">Abre el catálogo con los precios de su tier. Se activa, o se retira, al publicar la tienda en Galería.</div>
-            <v-text-field :model-value="sLink" label="Enlace" readonly hide-details density="compact" class="invite__link" @focus="($event.target as HTMLInputElement).select()" />
+            <div class="text-body-2 text-medium-emphasis mb-1">Abre el catálogo con los precios de su tier.</div>
+            <div class="text-body-2 mb-2" :class="bServed ? 'text-success' : 'text-medium-emphasis'" role="status">{{ sInviteState }}</div>
+            <v-text-field :model-value="sLink" label="Enlace" readonly hide-details density="compact" class="invite__link mt-3" @focus="($event.target as HTMLInputElement).select()" />
             <div class="d-flex flex-wrap ga-2 mt-2">
               <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiContentCopy" @click="copyLink">Copiar enlace</v-btn>
               <v-btn size="small" variant="tonal" :prepend-icon="mdiWhatsapp" :href="sWhatsapp" target="_blank" rel="noopener">WhatsApp</v-btn>
@@ -126,7 +146,7 @@ async function remove() {
             <div v-if="sCopied" class="text-caption text-medium-emphasis mt-1">{{ sCopied }}</div>
           </template>
           <template v-else>
-            <div class="text-body-2 text-medium-emphasis mb-2">{{ oDraft.invite?.revoked ? 'Invitación retirada: el enlace deja de funcionar al publicar la tienda.' : 'Sin invitación: no puede ver la tienda.' }}</div>
+            <div class="text-body-2 text-medium-emphasis mb-2">{{ oDraft.invite?.revoked ? 'Invitación retirada: al guardar, la tienda se publica sola y el enlace deja de funcionar en 1–2 min.' : 'Sin invitación: no puede ver la tienda.' }}</div>
             <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiStorefrontOutline" @click="invite">Crear invitación</v-btn>
           </template>
         </div>

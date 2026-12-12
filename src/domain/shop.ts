@@ -3,7 +3,7 @@
    an order is checked. Only type imports, so the inbox bundles this file alone. */
 
 import type { CircleKey } from './pricing'
-import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem } from './types'
+import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Sale } from './types'
 
 /** Prices the inbox checks orders against, saved privately at every publish. */
 export interface ShopSnapshot {
@@ -180,4 +180,50 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
     status: 'Nuevo',
   }
   return { bOk: true, oOrder, oCustomer }
+}
+
+/* ── Orders as the customer sees them («Tus pedidos») ─────────────────── */
+
+export type CustomerOrderState = 'received' | 'rejected' | 'accepted' | 'ready' | 'delivered'
+
+export const CUSTOMER_ORDER_TEXT: Record<CustomerOrderState, string> = {
+  received: 'Recibido',
+  rejected: 'Rechazado',
+  accepted: 'Aceptado: en preparación',
+  ready: 'Listo para entregar',
+  delivered: 'Entregado',
+}
+
+export interface CustomerOrder {
+  number: string
+  createdAt: string
+  total: number
+  state: CustomerOrderState
+  reply?: string
+  items: { title: string; qty: number }[]
+}
+
+const MAX_CUSTOMER_ORDERS = 20
+
+/** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
+export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: Pick<Sale, 'id' | 'status'>[]): CustomerOrder[] | null {
+  const oCustomer = customerOfCode(sCode, aCustomers)
+  if (!oCustomer) return null
+  return aOrders
+    .filter((oOrder) => oOrder.customerId === oCustomer.id)
+    .sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt))
+    .slice(0, MAX_CUSTOMER_ORDERS)
+    .map((oOrder) => {
+      const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : undefined
+      const sState: CustomerOrderState =
+        oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Nuevo' ? 'received' : oSale?.status === 'Entregada' ? 'delivered' : oSale?.status === 'Lista' ? 'ready' : 'accepted'
+      return {
+        number: oOrder.number,
+        createdAt: oOrder.createdAt,
+        total: oOrder.total,
+        state: sState,
+        ...(oOrder.status === 'Rechazado' && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {}),
+        items: oOrder.items.map((oItem) => ({ title: oItem.title, qty: oItem.qty })),
+      }
+    })
 }

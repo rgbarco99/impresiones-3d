@@ -78,12 +78,23 @@ async function remove() {
       </v-card-item>
       <v-divider />
       <v-card-text>
-        <div class="d-flex ga-2 align-start">
-          <v-text-field v-model="oDraft.code" label="Código" :error-messages="sCodeError" class="code" @blur="oDraft.code = normalizeCode(oDraft.code)" />
-          <v-btn :icon="mdiDiceMultipleOutline" variant="tonal" class="mt-2" aria-label="Generar otro código" title="Generar otro código" @click="oDraft.code = newCode(6)" />
-        </div>
-        <v-text-field v-model.number="oDraft.pct" type="number" min="1" max="100" label="Descuento" suffix="%" :hint="fPct === 100 ? 'Pedido gratis, preparación incluida' : `Se descuenta del total del pedido`" persistent-hint />
-        <div class="text-subtitle-2 mt-4 mb-2">Usos</div>
+        <v-text-field v-model="oDraft.code" label="Código" :error-messages="sCodeError" @blur="oDraft.code = normalizeCode(oDraft.code)">
+          <template #append-inner>
+            <v-btn :icon="mdiDiceMultipleOutline" size="small" variant="text" aria-label="Generar otro código" title="Generar otro código" @mousedown.stop @click.stop="oDraft.code = newCode(6)" />
+          </template>
+        </v-text-field>
+        <v-text-field
+          v-model.number="oDraft.pct"
+          type="number"
+          min="1"
+          max="100"
+          label="Descuento"
+          suffix="%"
+          class="mt-3"
+          :hint="fPct === 100 ? 'Pedido gratis, preparación incluida' : 'Se descuenta del total del pedido'"
+          persistent-hint
+        />
+        <div class="text-subtitle-2 mt-5 mb-2">Usos</div>
         <v-btn-toggle v-model="sUses" mandatory divided variant="outlined" density="comfortable" color="primary">
           <v-btn value="once">Una vez</v-btn>
           <v-btn value="some">Varias</v-btn>
@@ -91,11 +102,11 @@ async function remove() {
         </v-btn-toggle>
         <v-text-field v-if="sUses === 'some'" v-model.number="iSome" type="number" min="2" label="Número de usos" class="mt-3 uses" hide-details />
         <div class="text-caption text-medium-emphasis mt-2">{{ iUsed === 1 ? 'Usado 1 vez.' : `Usado ${iUsed} veces.` }} Los pedidos rechazados devuelven el uso.</div>
-        <v-autocomplete v-model="oDraft.customerId" :items="aCustomers" label="Solo para" clearable class="mt-4" hint="Vacío: sirve a cualquiera con invitación" persistent-hint />
-        <v-text-field v-model="oDraft.validUntil" type="date" label="Válido hasta" clearable class="mt-2" />
-        <v-text-field v-model="oDraft.note" label="Nota" hide-details />
+        <v-autocomplete v-model="oDraft.customerId" :items="aCustomers" label="Solo para" clearable class="mt-5" hint="Vacío: sirve a cualquiera con invitación" persistent-hint />
+        <v-text-field v-model="oDraft.validUntil" type="date" label="Válido hasta" clearable class="mt-4" hint="Vacío: no caduca" persistent-hint />
+        <v-text-field v-model="oDraft.note" label="Nota para el cliente" class="mt-4" hint="Se muestra en la tienda al aplicar el código" persistent-hint />
         <v-switch v-model="oDraft.active" color="primary" label="Activo" hide-details density="compact" class="mt-2" />
-        <div class="text-caption text-medium-emphasis">Los cambios llegan a la tienda al publicarla; el buzón de pedidos los comprueba al momento.</div>
+        <div class="text-caption text-medium-emphasis">Al guardar, la tienda se publica sola; el código funciona en cuanto termina el despliegue (1–2 min).</div>
       </v-card-text>
       <v-divider />
       <v-card-actions class="px-4 py-3">

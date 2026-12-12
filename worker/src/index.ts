@@ -10,8 +10,8 @@
      GITHUB_REPO     rgbarco99/impresiones-3d-data
      ALLOWED_ORIGINS https://rgbarco99.github.io (several separated by commas) */
 
-import { checkOrder, type OrderRequest } from '../../src/domain/shop'
-import type { Customer, DiscountCode, Order, Settings } from '../../src/domain/types'
+import { checkOrder, customerOrders, type OrderRequest } from '../../src/domain/shop'
+import type { Customer, DiscountCode, Order, Sale, Settings } from '../../src/domain/types'
 
 interface Env {
   GITHUB_TOKEN: string
@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '1'
+const VERSION = '2' // 2: «Tus pedidos» (POST /mis-pedidos)
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -159,6 +159,28 @@ async function placeOrder(oRequest: Request, oEnv: Env): Promise<Response> {
   return reply(oRequest, oEnv, 503, { error: 'El buzón está ocupado. Volver a intentarlo en unos segundos.' })
 }
 
+/** «Tus pedidos» in the shop: the orders of the invitation holder and where they are. */
+async function myOrders(oRequest: Request, oEnv: Env): Promise<Response> {
+  const sIp = oRequest.headers.get('CF-Connecting-IP') ?? 'local'
+  if (tooMany(`orders:${sIp}`, 30)) return reply(oRequest, oEnv, 429, { error: 'Demasiadas consultas seguidas. Volver a intentarlo en unos minutos.' })
+  const sBody = await oRequest.text()
+  if (sBody.length > 500) return reply(oRequest, oEnv, 413, { error: 'Consulta no válida.' })
+  let sCode = ''
+  try {
+    sCode = String((JSON.parse(sBody) as { code?: unknown }).code ?? '')
+  } catch {
+    return reply(oRequest, oEnv, 400, { error: 'Consulta no válida.' })
+  }
+  const [oCustomers, oOrders, oSales] = await Promise.all([
+    readJson<ListFile<Customer>>(oEnv, 'data/customers.json'),
+    readJson<ListFile<Order>>(oEnv, ORDERS_PATH),
+    readJson<ListFile<Sale>>(oEnv, 'data/sales.json'),
+  ])
+  const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [])
+  if (!aOrders) return reply(oRequest, oEnv, 403, { error: 'Invitación no válida.' })
+  return reply(oRequest, oEnv, 200, { orders: aOrders })
+}
+
 /** For «Probar» in Ajustes: the token can read the data repo and the shop is published. */
 async function health(oRequest: Request, oEnv: Env): Promise<Response> {
   const oSettings = await readJson<Settings>(oEnv, 'data/settings.json')
@@ -172,6 +194,7 @@ export default {
       if (oRequest.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(oRequest, oEnv) })
       if (!oEnv.GITHUB_TOKEN || !oEnv.GITHUB_REPO) return reply(oRequest, oEnv, 500, { error: 'El buzón no está configurado: faltan GITHUB_TOKEN o GITHUB_REPO.' })
       if (oRequest.method === 'POST' && sPath === '/pedido') return await placeOrder(oRequest, oEnv)
+      if (oRequest.method === 'POST' && sPath === '/mis-pedidos') return await myOrders(oRequest, oEnv)
       if (oRequest.method === 'GET' && sPath === '/salud') return await health(oRequest, oEnv)
       return reply(oRequest, oEnv, 404, { error: 'No encontrado.' })
     } catch (oError) {

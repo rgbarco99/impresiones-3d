@@ -10,6 +10,7 @@ import { createRecord, touch } from '../domain/records'
 import { buildCatalogue, shopHash } from '../domain/shopCatalog'
 import type { GalleryEntry, Quote } from '../domain/types'
 import { publishShop } from '../lib/shopPublish'
+import { markPublishError, markPublishing, watchDeploy } from './shopLive'
 import { useDataStore } from '../stores/data'
 
 const bPublishing = ref(false)
@@ -50,15 +51,20 @@ export function usePublish() {
   async function publish(): Promise<string> {
     if (!oDataStore.oData || bPublishing.value) return ''
     bPublishing.value = true
+    markPublishing()
     try {
       await oDataStore.flush()
       const oResult = await publishShop(oDataStore.oData!, mFilaments.value, mCosts.value, todayIso())
       for (const oEntry of oResult.aEntries) await oDataStore.upsert('gallery', touch<GalleryEntry>(oEntry))
       await oDataStore.saveSettings({ ...oDataStore.oData!.settings, shop: oResult.oShop })
       await oDataStore.flush()
+      watchDeploy(oResult.oShop.publishedAt)
       const sItems = oResult.iItems === 1 ? '1 pieza' : `${oResult.iItems} piezas`
       const sInvites = oResult.iInvites === 1 ? '1 invitación' : `${oResult.iInvites} invitaciones`
       return `Tienda publicada: ${sItems} y ${sInvites}. Visible en uno o dos minutos, cuando termine el despliegue.`
+    } catch (oError) {
+      markPublishError(oError instanceof Error ? oError.message : String(oError))
+      throw oError
     } finally {
       bPublishing.value = false
     }

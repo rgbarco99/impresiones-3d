@@ -46,6 +46,10 @@ const aCustomers = computed(() => [...(oDataStore.oData?.customers ?? [])].sort(
 
 /* ── Draft ──────────────────────────────────────────────────────────── */
 const oDraft = ref<Sale | null>(null)
+/* A sale made from a shop order keeps what the order states: lines, tier,
+   fee and discount are fixed; delivery, payment, dates and notes stay open. */
+const oFromOrder = computed(() => (oDraft.value?.orderId ? oDataStore.oData?.orders.find((oOrder) => oOrder.id === oDraft.value?.orderId) ?? null : null))
+const bFromOrder = computed(() => !!oDraft.value?.orderId)
 const bExisting = computed(() => !!oDataStore.oData?.sales.some((oSale) => oSale.id === oDraft.value?.id))
 const bConfirm = ref(false)
 const sError = ref('')
@@ -489,7 +493,8 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             :items="aCustomerItems"
             label="Cliente"
             placeholder="Nombre de un cliente o uno nuevo"
-            clearable
+            :readonly="bFromOrder"
+            :clearable="!bFromOrder"
             hide-details="auto"
             :hint="sNewName ? 'Cliente nuevo: se guarda con el tier elegido.' : ''"
             persistent-hint
@@ -507,7 +512,10 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             hide-details
           />
         </div>
-        <div class="tiers mt-3" role="radiogroup" aria-label="Tier de la venta">
+        <v-alert v-if="bFromOrder" type="info" variant="tonal" density="compact" class="mt-3">
+          Venta del pedido {{ oFromOrder?.number ?? 'de la tienda' }} ({{ oCircle.publicName }}): lo vendido y los importes son los del pedido. Aquí se registran la entrega y el cobro.
+        </v-alert>
+        <div v-else class="tiers mt-3" role="radiogroup" aria-label="Tier de la venta">
           <v-chip
             v-for="oTier in oRules.circles"
             :key="oTier.key"
@@ -520,12 +528,25 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             {{ xs ? oTier.publicName : tierLabel(oTier) }}
           </v-chip>
         </div>
-        <div v-if="oPickedCustomer && oPickedCustomer.circle !== oDraft.circle" class="text-caption text-medium-emphasis mt-1">
+        <div v-if="!bFromOrder && oPickedCustomer && oPickedCustomer.circle !== oDraft.circle" class="text-caption text-medium-emphasis mt-1">
           El tier de {{ oPickedCustomer.name }} es {{ oRules.circles.find((oTier) => oTier.key === oPickedCustomer!.circle)?.publicName }}; esta venta usa {{ oCircle.publicName }}.
         </div>
 
         <!-- Lines -->
         <div class="text-subtitle-2 mt-5 mb-2">Qué se vende</div>
+        <template v-if="bFromOrder">
+          <div v-for="oLine in oDraft.lines" :key="oLine.id" class="fixed-line">
+            <div class="min-w-0">
+              <div class="font-weight-medium">{{ oLine.units }} × {{ oLine.title }}</div>
+              <div class="text-caption text-medium-emphasis">{{ formatEur(oLine.price) }}/ud · coste {{ formatEur(oLine.unitCost) }}/ud</div>
+            </div>
+            <div class="line__total text-tabular">
+              <div class="font-weight-medium">{{ formatEur((oLine.price || 0) * (oLine.units || 0)) }}</div>
+              <div class="text-caption" :class="oLine.price - oLine.unitCost < -0.004 ? 'text-error' : 'text-medium-emphasis'">{{ sSigned((oLine.price - oLine.unitCost) * (oLine.units || 0)) }}</div>
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <div v-for="oLine in oDraft.lines" :key="oLine.id" class="line">
           <div class="line__main">
             <v-autocomplete
@@ -595,6 +616,7 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
           </div>
         </div>
         <v-btn variant="text" :prepend-icon="mdiPlus" class="mt-1" @click="addLine">Añadir línea</v-btn>
+        </template>
 
         <!-- Delivery and payment -->
         <v-row class="mt-3" align="center">
@@ -622,7 +644,7 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             <div class="font-weight-medium">Preparación y entrega</div>
             <div class="text-caption text-medium-emphasis">
               {{ oCircle.publicName }}: {{ formatEur(oSuggestedFee.fFee) }}<template v-if="oSuggestedFee.fTopUp">, con {{ formatEur(oSuggestedFee.fTopUp) }} hasta el pedido mínimo de {{ formatEur(oCircle.minOrder) }}</template><template v-if="oDraft.orderCost">; embalaje {{ formatEur(oDraft.orderCost) }} de coste</template>
-              <button v-if="bFeeTyped && Math.abs(oDraft.orderFee - oSuggestedFee.fFee) > 0.004" type="button" class="link ml-2" @click="useSuggestedFee">Usar {{ formatEur(oSuggestedFee.fFee) }}</button>
+              <button v-if="!bFromOrder && bFeeTyped && Math.abs(oDraft.orderFee - oSuggestedFee.fFee) > 0.004" type="button" class="link ml-2" @click="useSuggestedFee">Usar {{ formatEur(oSuggestedFee.fFee) }}</button>
             </div>
           </div>
           <v-text-field
@@ -633,6 +655,7 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             hide-details
             density="compact"
             class="fee__field"
+            :readonly="bFromOrder"
             @update:model-value="typeFee($event)"
           />
         </div>
@@ -642,13 +665,13 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
         <div v-for="(oExtra, iIndex) in oDraft.extras" :key="iIndex" class="extra">
           <v-text-field v-model="oExtra.label" label="Concepto" hide-details density="compact" />
           <v-text-field v-model.number="oExtra.cost" type="number" min="0" step="0.1" label="Coste" suffix="€" hide-details density="compact" />
-          <v-text-field v-model.number="oExtra.charged" type="number" min="0" step="0.1" label="Cobrado" suffix="€" hide-details density="compact" />
+          <v-text-field v-model.number="oExtra.charged" type="number" min="0" step="0.1" label="Cobrado" suffix="€" hide-details density="compact" :readonly="bFromOrder && !!oExtra.charged" />
           <v-btn :icon="mdiDelete" variant="text" size="small" :aria-label="`Quitar ${oExtra.label}`" @click="removeExtra(iIndex)" />
         </div>
         <div class="d-flex flex-wrap align-center ga-3">
           <v-btn variant="text" :prepend-icon="mdiPlus" @click="addExtra">Envío, embalaje u otro</v-btn>
           <v-spacer />
-          <v-text-field v-model.number="oDraft.discount" type="number" min="0" step="0.5" label="Descuento" suffix="€" hide-details density="compact" class="pay__method" />
+          <v-text-field v-model.number="oDraft.discount" type="number" min="0" step="0.5" label="Descuento" suffix="€" hide-details density="compact" class="pay__method" :readonly="bFromOrder" />
         </div>
 
         <!-- Summary -->
@@ -682,7 +705,7 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
         <template v-if="bExisting">
           <v-btn v-if="!bConfirm" :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirm = true">Eliminar</v-btn>
           <v-btn v-else color="error" variant="flat" @click="remove">Confirmar eliminación</v-btn>
-          <v-btn variant="text" :prepend-icon="mdiContentCopy" @click="duplicate">Repetir</v-btn>
+          <v-btn v-if="!bFromOrder" variant="text" :prepend-icon="mdiContentCopy" @click="duplicate">Repetir</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
@@ -737,6 +760,16 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
 }
 .line__price {
   flex: 0 0 116px;
+}
+.fixed-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.fixed-line > :first-child {
+  flex: 1;
 }
 .line__total {
   flex: 0 0 88px;

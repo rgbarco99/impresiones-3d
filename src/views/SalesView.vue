@@ -9,6 +9,7 @@ import {
   mdiCashRegister,
   mdiCheck,
   mdiClose,
+  mdiDeleteOutline,
   mdiMagnify,
   mdiPackageVariantClosedCheck,
   mdiPhoneOutline,
@@ -21,8 +22,10 @@ import {
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
+import ShopLiveChip from '../components/ShopLiveChip.vue'
 import CustomerDialog from '../components/CustomerDialog.vue'
 import DiscountDialog from '../components/DiscountDialog.vue'
+import SaleCollage from '../components/SaleCollage.vue'
 import { useLookups } from '../composables/useLookups'
 import { editSale, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
@@ -30,6 +33,7 @@ import { ORDER_STATUS_COLOR, saleFromOrder, whatsappNumber } from '../domain/ord
 import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
 import { touch } from '../domain/records'
 import { customerFigures, customerName, isDone, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
+import { orderPictures, salePictures } from '../domain/salePictures'
 import { discountUses } from '../domain/shop'
 import { periodRange, type StatsPeriod } from '../domain/stats'
 import type { Customer, DiscountCode, Order, PaymentMethod, Sale } from '../domain/types'
@@ -95,7 +99,7 @@ const aRows = computed(() => {
       return sText.toLocaleLowerCase('es').includes(sQuery)
     })
     .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt))
-    .map((oSale) => ({ oSale, oTotals: saleTotals(oSale) }))
+    .map((oSale) => ({ oSale, oTotals: saleTotals(oSale), aPictures: oDataStore.oData ? salePictures(oSale, oDataStore.oData) : [] }))
 })
 const sFilterNote = computed(() =>
   sFilter.value === 'pending' ? 'Sin entregar o sin cobrar, de cualquier fecha.' : sFilter.value === 'done' ? 'Entregadas y cobradas en el periodo.' : 'Pendientes de cualquier fecha y terminadas del periodo.',
@@ -117,12 +121,16 @@ const bOnlyNew = ref(false)
 const aOrderRows = computed(() =>
   [...aOrders.value]
     .filter((oOrder) => !bOnlyNew.value || oOrder.status === 'Nuevo')
-    .sort((oLeft, oRight) => Number(oRight.status === 'Nuevo') - Number(oLeft.status === 'Nuevo') || oRight.createdAt.localeCompare(oLeft.createdAt)),
+    .sort((oLeft, oRight) => Number(oRight.status === 'Nuevo') - Number(oLeft.status === 'Nuevo') || oRight.createdAt.localeCompare(oLeft.createdAt))
+    .map((oOrder) => ({ oOrder, aPictures: oDataStore.oData ? orderPictures(oOrder, oDataStore.oData) : [] })),
 )
 const oOpenOrder = ref<Order | null>(null)
 const bOrder = computed({ get: () => !!oOpenOrder.value, set: (bValue: boolean) => void (bValue || (oOpenOrder.value = null)) })
 const itemsText = (oOrder: Order) => oOrder.items.map((oItem) => (oItem.qty > 1 ? `${oItem.qty} × ${oItem.title}` : oItem.title)).join(', ')
 
+/* An order already states what was sold and at what price: accepting it turns
+   it into a sale straight away, without opening the editor. */
+const oOrderToast = ref<{ bShow: boolean; sText: string; oSale: Sale | null }>({ bShow: false, sText: '', oSale: null })
 async function acceptOrder(oOrder: Order) {
   const oData = oDataStore.oData
   if (!oData) return
@@ -132,10 +140,38 @@ async function acceptOrder(oOrder: Order) {
   const oCustomer = oData.customers.find((oCandidate) => oCandidate.id === oOrder.customerId)
   if (oCustomer && !oCustomer.contact) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, contact: oOrder.phone }))
   oOpenOrder.value = null
-  editSale(oSale)
+  oOrderToast.value = { bShow: true, sText: `Pedido ${oOrder.number} aceptado: venta creada en Pendientes.`, oSale }
+}
+
+/* Rejecting asks for an optional reason; the customer reads it in «Tus pedidos» */
+const sOrderStep = ref<'view' | 'reject' | 'delete'>('view')
+const sRejectReason = ref('')
+const bDeleteSaleToo = ref(true)
+function openOrder(oOrder: Order, sStep: 'view' | 'reject' = 'view') {
+  oOpenOrder.value = oOrder
+  sOrderStep.value = sStep
+  sRejectReason.value = ''
+  bDeleteSaleToo.value = true
 }
 async function rejectOrder(oOrder: Order) {
-  await oDataStore.upsert('orders', touch<Order>({ ...oOrder, status: 'Rechazado', handledAt: new Date().toISOString() }))
+  const sReply = sRejectReason.value.trim()
+  const oRejected = touch<Order>({ ...oOrder, status: 'Rechazado', reply: sReply || undefined, handledAt: new Date().toISOString() })
+  await oDataStore.upsert('orders', oRejected)
+  oOpenOrder.value = oRejected
+  sOrderStep.value = 'view'
+}
+const sNoticeText = (oOrder: Order) =>
+  oOrder.status === 'Rechazado' ? `Hola ${oOrder.name.split(' ')[0]}, el pedido ${oOrder.number} no se puede atender${oOrder.reply ? `: ${oOrder.reply}` : '.'}` : ''
+const sWhatsappHref = (oOrder: Order) => {
+  const sText = sNoticeText(oOrder)
+  return `https://wa.me/${whatsappNumber(oOrder.phone)}${sText ? `?text=${encodeURIComponent(sText)}` : ''}`
+}
+
+/* Test orders or ones settled by word of mouth can go away, with their sale */
+async function deleteOrder(oOrder: Order) {
+  const oSale = saleOf(oOrder)
+  if (oSale && bDeleteSaleToo.value) await oDataStore.remove('sales', oSale.id)
+  await oDataStore.remove('orders', oOrder.id)
   oOpenOrder.value = null
 }
 const saleOf = (oOrder: Order) => aSales.value.find((oSale) => oSale.id === oOrder.saleId)
@@ -242,7 +278,8 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
       </div>
       <div class="text-caption text-medium-emphasis mb-2">{{ sFilterNote }}</div>
       <v-card v-if="aRows.length" border flat>
-        <div v-for="{ oSale, oTotals } in aRows" :key="oSale.id" class="row" role="button" tabindex="0" @click="editSale(oSale)" @keydown.enter="editSale(oSale)">
+        <div v-for="{ oSale, oTotals, aPictures } in aRows" :key="oSale.id" class="row" role="button" tabindex="0" @click="editSale(oSale)" @keydown.enter="editSale(oSale)">
+          <SaleCollage :a-pictures="aPictures" :i-size="xs ? 44 : 52" />
           <div class="row__main">
             <div class="d-flex align-center ga-2 min-w-0">
               <span class="font-weight-medium text-truncate">{{ customerName(aCustomers, oSale.customerId) }}</span>
@@ -297,7 +334,8 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
         <div class="text-caption text-medium-emphasis">Llegan desde la tienda a través del buzón de pedidos. Al aceptar uno se crea la venta con sus precios.</div>
       </div>
       <v-card v-if="aOrderRows.length" border flat>
-        <div v-for="oOrder in aOrderRows" :key="oOrder.id" class="row" role="button" tabindex="0" @click="oOpenOrder = oOrder" @keydown.enter="oOpenOrder = oOrder">
+        <div v-for="{ oOrder, aPictures } in aOrderRows" :key="oOrder.id" class="row" role="button" tabindex="0" @click="openOrder(oOrder)" @keydown.enter="openOrder(oOrder)">
+          <SaleCollage :a-pictures="aPictures" :i-size="xs ? 44 : 52" />
           <div class="row__main">
             <div class="d-flex align-center ga-2 min-w-0">
               <span class="font-weight-medium text-truncate">{{ customerName(aCustomers, oOrder.customerId) }}</span>
@@ -316,7 +354,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
           <div class="row__actions">
             <template v-if="oOrder.status === 'Nuevo'">
               <v-btn :icon="mdiCheck" size="small" variant="tonal" color="success" :aria-label="`Aceptar el pedido ${oOrder.number}`" @click.stop="acceptOrder(oOrder)" />
-              <v-btn :icon="mdiClose" size="small" variant="text" :aria-label="`Rechazar el pedido ${oOrder.number}`" @click.stop="rejectOrder(oOrder)" />
+              <v-btn :icon="mdiClose" size="small" variant="text" :aria-label="`Rechazar el pedido ${oOrder.number}`" @click.stop="openOrder(oOrder, 'reject')" />
             </template>
           </div>
         </div>
@@ -331,6 +369,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
     <template v-else-if="sTab === 'customers'">
       <div class="toolbar mb-3">
         <v-text-field v-model="sSearch" :prepend-inner-icon="mdiMagnify" placeholder="Buscar cliente" density="compact" clearable hide-details class="toolbar__search" />
+        <ShopLiveChip />
         <v-spacer />
         <v-btn variant="tonal" :prepend-icon="mdiAccountPlusOutline" @click="openCustomer(null)">Nuevo cliente</v-btn>
       </div>
@@ -366,6 +405,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
     <template v-else>
       <div class="toolbar mb-3">
         <div class="text-caption text-medium-emphasis">Para pedidos de la tienda: una vez, varias o sin límite; para cualquiera con invitación o para una persona.</div>
+        <ShopLiveChip />
         <v-spacer />
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="openCode(null)">Nuevo código</v-btn>
       </div>
@@ -406,22 +446,77 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             <div class="text-body-2">{{ oOpenOrder.delivery === 'envio' ? `Envío a ${oOpenOrder.address}` : 'Entrega en mano' }}</div>
             <div v-if="oOpenOrder.comment" class="text-body-2 mt-2 comment">«{{ oOpenOrder.comment }}»</div>
           </div>
+          <v-alert v-if="oOpenOrder.status === 'Rechazado'" type="error" variant="tonal" density="compact" class="mt-3">
+            Rechazado{{ oOpenOrder.handledAt ? ` el ${formatDateTime(oOpenOrder.handledAt)}` : '' }}.
+            {{ oOpenOrder.reply ? `Motivo visible en la tienda: «${oOpenOrder.reply.replace(/\.$/, '')}».` : 'Sin motivo: en la tienda solo figura como rechazado.' }}
+          </v-alert>
           <div class="d-flex flex-wrap ga-2 mt-3">
-            <v-btn size="small" variant="tonal" :prepend-icon="mdiWhatsapp" :href="`https://wa.me/${whatsappNumber(oOpenOrder.phone)}`" target="_blank" rel="noopener">WhatsApp</v-btn>
+            <v-btn size="small" variant="tonal" :prepend-icon="mdiWhatsapp" :href="sWhatsappHref(oOpenOrder)" target="_blank" rel="noopener">
+              {{ oOpenOrder.status === 'Rechazado' ? 'Avisar por WhatsApp' : 'WhatsApp' }}
+            </v-btn>
             <v-btn size="small" variant="tonal" :prepend-icon="mdiPhoneOutline" :href="`tel:${oOpenOrder.phone.replace(/\s/g, '')}`">Llamar</v-btn>
             <v-btn v-if="saleOf(oOpenOrder)" size="small" variant="text" @click="editSale(saleOf(oOpenOrder)!)">Ver la venta</v-btn>
           </div>
+
+          <!-- Reject: optional reason for the customer -->
+          <div v-if="sOrderStep === 'reject'" class="step mt-4">
+            <v-textarea
+              v-model="sRejectReason"
+              label="Motivo para el cliente (opcional)"
+              hint="Se muestra en «Tus pedidos» de la tienda junto al estado Rechazado."
+              persistent-hint
+              rows="2"
+              auto-grow
+              autofocus
+              counter="200"
+              maxlength="200"
+            />
+          </div>
+
+          <!-- Delete -->
+          <div v-if="sOrderStep === 'delete'" class="step mt-4">
+            <div class="text-body-2">El pedido {{ oOpenOrder.number }} desaparece de la lista y de «Tus pedidos» en la tienda.</div>
+            <v-checkbox
+              v-if="saleOf(oOpenOrder)"
+              v-model="bDeleteSaleToo"
+              :label="`Eliminar también la venta del ${formatShortDate(saleOf(oOpenOrder)!.date)}`"
+              hide-details
+              density="compact"
+              class="mt-1"
+            />
+          </div>
         </v-card-text>
-        <template v-if="oOpenOrder.status === 'Nuevo'">
-          <v-divider />
-          <v-card-actions class="px-4 py-3">
-            <v-btn variant="text" color="error" @click="rejectOrder(oOpenOrder)">Rechazar</v-btn>
+        <v-divider />
+        <v-card-actions class="px-4 py-3 flex-wrap ga-2">
+          <template v-if="sOrderStep === 'reject'">
             <v-spacer />
-            <v-btn color="primary" variant="flat" :prepend-icon="mdiCheck" @click="acceptOrder(oOpenOrder)">Aceptar y crear la venta</v-btn>
-          </v-card-actions>
-        </template>
+            <v-btn variant="text" @click="sOrderStep = 'view'">Cancelar</v-btn>
+            <v-btn color="error" variant="flat" @click="rejectOrder(oOpenOrder)">Rechazar pedido</v-btn>
+          </template>
+          <template v-else-if="sOrderStep === 'delete'">
+            <v-spacer />
+            <v-btn variant="text" @click="sOrderStep = 'view'">Cancelar</v-btn>
+            <v-btn color="error" variant="flat" @click="deleteOrder(oOpenOrder)">Confirmar eliminación</v-btn>
+          </template>
+          <template v-else>
+            <v-btn :icon="mdiDeleteOutline" variant="text" color="error" aria-label="Eliminar pedido" title="Eliminar pedido" @click="sOrderStep = 'delete'" />
+            <v-spacer />
+            <template v-if="oOpenOrder.status === 'Nuevo'">
+              <v-btn variant="text" color="error" @click="sOrderStep = 'reject'">Rechazar</v-btn>
+              <v-btn color="primary" variant="flat" :prepend-icon="mdiCheck" @click="acceptOrder(oOpenOrder)">Aceptar y crear la venta</v-btn>
+            </template>
+            <v-btn v-else variant="text" @click="oOpenOrder = null">Cerrar</v-btn>
+          </template>
+        </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <v-snackbar v-model="oOrderToast.bShow" :timeout="8000" color="surface-variant">
+      {{ oOrderToast.sText }}
+      <template #actions>
+        <v-btn v-if="oOrderToast.oSale" variant="text" @click="(oOrderToast.bShow = false), editSale(oOrderToast.oSale!)">Ver la venta</v-btn>
+      </template>
+    </v-snackbar>
 
     <CustomerDialog v-model="bCustomer" :o-customer="oCustomerToEdit" />
     <DiscountDialog v-model="bCode" :o-code="oCodeToEdit" />
@@ -429,6 +524,10 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
 </template>
 
 <style scoped>
+.step {
+  padding-top: 12px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -499,7 +598,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
     row-gap: 6px;
   }
   .row__main {
-    flex-basis: calc(100% - 110px);
+    flex-basis: calc(100% - 168px);
   }
   .row__money {
     flex-basis: 80px;

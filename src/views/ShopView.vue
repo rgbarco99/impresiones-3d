@@ -5,7 +5,7 @@
    again against the private data. In preview mode (signed in) the same page
    is built from the local data for any tier, and orders are not sent. */
 import '@fontsource-variable/archivo/wdth.css'
-import { mdiCheckCircle, mdiClose, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiMinus, mdiPlus, mdiShoppingOutline, mdiTimerOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -13,7 +13,7 @@ import ShopPicture from '../components/shop/ShopPicture.vue'
 import { SHOP_URL } from '../config'
 import { usePublish } from '../composables/usePublish'
 import { pricingOf, type CircleKey } from '../domain/pricing'
-import { cartTotals, formatCode, normalizeCode, type OrderRequest } from '../domain/shop'
+import { cartTotals, CUSTOMER_ORDER_TEXT, formatCode, normalizeCode, type CustomerOrder, type OrderRequest } from '../domain/shop'
 import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopTier } from '../domain/shopCatalog'
 import type { OrderDelivery } from '../domain/types'
 import { formatEur } from '../lib/format'
@@ -84,7 +84,7 @@ async function unlock(sTyped: string) {
     storage.set(CODE_KEY, null)
     sError.value =
       oError instanceof Error && oError.message === 'code'
-        ? 'Código no válido o sin acceso. Pedir un enlace nuevo a quien lo compartió.'
+        ? 'No se encuentra esta invitación. Si es nueva, se activa en un par de minutos: volver a abrir el enlace entonces. Si no, pedir un enlace nuevo a quien lo compartió.'
         : 'El catálogo no está disponible ahora. Volver a intentarlo en unos minutos.'
     sPhase.value = 'locked'
   }
@@ -116,12 +116,6 @@ if (!oProps.bPreview) {
   if (sFromLink) void oRouter.replace('/tienda') // the code does not stay in the address bar
   if (sFromLink || sRemembered) void unlock(sFromLink || sRemembered)
   else sPhase.value = 'locked'
-}
-const forget = () => {
-  storage.set(CODE_KEY, null)
-  oContent.value = null
-  sCodeInput.value = ''
-  sPhase.value = 'locked'
 }
 
 /* ── Catalogue ──────────────────────────────────────────────────────── */
@@ -160,9 +154,35 @@ const aLines = computed(() =>
     .map((oLine) => ({ ...oLine, unitPrice: priceOf(oLine.oItem)! })),
 )
 
+/* «Tus pedidos»: where each order is, asked to the inbox with the invitation code */
+const bMyOrders = ref(false)
+const bMyOrdersBusy = ref(false)
+const aMyOrders = ref<CustomerOrder[]>([])
+const sMyOrdersError = ref('')
+async function openMyOrders() {
+  bMyOrders.value = true
+  sMyOrdersError.value = ''
+  const sEndpoint = oContent.value?.endpoint
+  if (!sEndpoint) return void (sMyOrdersError.value = 'Los pedidos aún no están activados en esta tienda.')
+  bMyOrdersBusy.value = true
+  try {
+    const oResponse = await fetch(`${sEndpoint}/mis-pedidos`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: sCode.value }) })
+    if (oResponse.status === 404) throw new Error('El estado de los pedidos todavía no se puede consultar aquí.')
+    const oBody = (await oResponse.json()) as { orders?: CustomerOrder[]; error?: string }
+    if (!oResponse.ok) throw new Error(oBody.error ?? 'No se ha podido consultar el estado de los pedidos.')
+    aMyOrders.value = oBody.orders ?? []
+  } catch (oError) {
+    sMyOrdersError.value = oError instanceof Error && oError.message !== 'Failed to fetch' ? oError.message : 'No se ha podido consultar el estado de los pedidos.'
+  } finally {
+    bMyOrdersBusy.value = false
+  }
+}
+const sOrderDate = (sIso: string) => new Date(sIso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
+const sOrderItems = (oOrder: CustomerOrder) => oOrder.items.map((oItem) => (oItem.qty > 1 ? `${oItem.qty} × ${oItem.title}` : oItem.title)).join(', ')
+
 /* Discount code: checked against the published hashes; the inbox checks it again */
 const sDiscountInput = ref('')
-const oDiscount = ref<{ sCode: string; fPct: number } | null>(null)
+const oDiscount = ref<{ sCode: string; fPct: number; sNote?: string } | null>(null)
 const sDiscountError = ref('')
 async function applyDiscount() {
   sDiscountError.value = ''
@@ -175,7 +195,7 @@ async function applyDiscount() {
     sDiscountError.value = 'Código de descuento no válido.'
     return
   }
-  oDiscount.value = { sCode: sWanted, fPct: oFound.pct }
+  oDiscount.value = { sCode: sWanted, fPct: oFound.pct, ...(oFound.note ? { sNote: oFound.note } : {}) }
   sDiscountInput.value = ''
 }
 const oTotals = computed(() => cartTotals(aLines.value, { fee: oTier.value?.fee ?? 0, minOrder: oTier.value?.minOrder ?? 0 }, oDiscount.value?.fPct ?? 0))
@@ -301,6 +321,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
             <span>{{ sUnits(aItems.length) }}</span>
             <span v-if="iReady"><span class="dot dot--ready" />{{ iReady === 1 ? '1 lista ya' : `${iReady} listas ya` }}</span>
             <span v-if="oTier.minOrder">Pedido mínimo {{ formatEur(oTier.minOrder) }}</span>
+            <button v-if="!bPreview && oContent.endpoint" type="button" class="facts-btn" @click="openMyOrders">
+              <v-icon :icon="mdiClipboardTextClockOutline" size="16" />Tus pedidos
+            </button>
           </div>
         </div>
       </header>
@@ -342,7 +365,6 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         </div>
         <footer class="foot">
           <span>Precios por pieza. La preparación y la entrega se suman una vez por pedido{{ oTier.fee ? ` (${formatEur(oTier.fee)})` : '' }}.</span>
-          <button v-if="!bPreview" type="button" class="link" @click="forget">Usar otro código</button>
         </footer>
       </main>
 
@@ -409,6 +431,30 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         </div>
       </v-dialog>
 
+      <!-- Orders already sent -->
+      <v-dialog v-model="bMyOrders" :fullscreen="smAndDown" max-width="520" scrollable>
+        <div class="order shop-vars">
+          <div class="order__head">
+            <h2 class="order__title">Tus pedidos</h2>
+            <button type="button" class="icon-btn" aria-label="Cerrar" @click="bMyOrders = false"><v-icon :icon="mdiClose" /></button>
+          </div>
+          <div class="order__scroll">
+            <div v-if="bMyOrdersBusy" class="empty">Consultando…</div>
+            <div v-else-if="sMyOrdersError" class="empty">{{ sMyOrdersError }}</div>
+            <div v-else-if="!aMyOrders.length" class="empty">Todavía no hay pedidos.</div>
+            <div v-for="oMine in bMyOrdersBusy ? [] : aMyOrders" :key="oMine.number" class="mine">
+              <div class="mine__head">
+                <strong>{{ oMine.number }}</strong>
+                <span class="state" :class="`state--${oMine.state}`">{{ CUSTOMER_ORDER_TEXT[oMine.state] }}</span>
+              </div>
+              <div class="mine__meta">{{ sOrderDate(oMine.createdAt) }} · {{ formatEur(oMine.total) }}</div>
+              <div class="mine__items">{{ sOrderItems(oMine) }}</div>
+              <p v-if="oMine.reply" class="mine__reply">{{ oMine.reply }}</p>
+            </div>
+          </div>
+        </div>
+      </v-dialog>
+
       <!-- Order -->
       <v-dialog v-model="bCart" :fullscreen="smAndDown" max-width="520" scrollable>
         <div class="order shop-vars">
@@ -421,7 +467,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
           <div v-if="sStep === 'sent' && oSent" class="sent">
             <v-icon :icon="mdiCheckCircle" size="56" class="sent__icon" />
             <div class="sent__number">{{ oSent.sNumber }}</div>
-            <p>Total {{ formatEur(oSent.fTotal) }}. El pedido queda pendiente de confirmar; la confirmación llega por mensaje al teléfono indicado.</p>
+            <p>Total {{ formatEur(oSent.fTotal) }}. El pedido queda pendiente de confirmar: su estado se consulta en «Tus pedidos» y la confirmación llega también por mensaje al teléfono indicado.</p>
             <button type="button" class="btn btn--dark" @click="bCart = false">Seguir viendo piezas</button>
           </div>
 
@@ -458,6 +504,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <p v-if="oDiscount" class="ok">
                   Código {{ oDiscount.sCode }}: {{ oDiscount.fPct === 100 ? 'pedido gratis' : `${oDiscount.fPct} % de descuento` }}.
                   <button type="button" class="link" @click="oDiscount = null">Quitar</button>
+                  <span v-if="oDiscount.sNote" class="ok__note">{{ oDiscount.sNote }}</span>
                 </p>
               </div>
 
@@ -1306,5 +1353,70 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
     max-height: none;
     height: 100%;
   }
+}
+.ok__note {
+  display: block;
+  margin-top: 4px;
+  font-style: italic;
+}
+.facts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--plate);
+  background: var(--gold);
+  cursor: pointer;
+}
+.facts-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.mine {
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(31, 35, 42, 0.1);
+}
+.mine__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mine__meta,
+.mine__items {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-top: 2px;
+}
+.mine__reply {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(179, 38, 30, 0.08);
+  font-size: 0.875rem;
+}
+.state {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(31, 35, 42, 0.08);
+}
+.state--accepted {
+  background: rgba(217, 164, 65, 0.22);
+  color: var(--gold-deep);
+}
+.state--ready,
+.state--delivered {
+  background: rgba(46, 125, 79, 0.14);
+  color: var(--ready);
+}
+.state--rejected {
+  background: rgba(179, 38, 30, 0.12);
+  color: #b3261e;
 }
 </style>

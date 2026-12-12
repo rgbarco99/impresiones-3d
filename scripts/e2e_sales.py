@@ -124,7 +124,7 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/124-ventas.png')
 
     # 6. Quote → order (Encargada, unpaid)
-    page.goto(BASE + '#/calculadora')
+    page.goto(BASE + '#/calculadora?vista=calcular')
     page.get_by_role('button', name='A mano').click()
     page.get_by_role('spinbutton', name='Filamento').fill('120')
     page.get_by_role('button', name='Guardar presupuesto').click()

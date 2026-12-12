@@ -2,7 +2,9 @@
 publicación cifrada (sin textos legibles en el repo público), vista previa por tier, tienda abierta con el
 enlace de invitación (código en el #), carrito, código de descuento, pedido al buzón real (worker en Node
 contra el GitHub falso), código de un solo uso, aviso en Inicio, aceptar el pedido como venta, invitación
-retirada, y capturas en escritorio y móvil."""
+retirada, y capturas en escritorio y móvil.
+12/12 01:00: estado «en línea» tras publicar, aceptar sin abrir el editor (venta de pedido en solo lectura),
+«Tus pedidos» en la tienda, rechazo con motivo visible para el cliente y borrado de pedidos."""
 import base64, hashlib, json, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -70,6 +72,7 @@ try:
     browser = p.chromium.launch()
     ctx = context(browser, 1600, 1000)
     ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
+    ctx.route(re.compile(r'.*/impresiones-3d/tienda/.*'), shop_route)  # the deployed shop, for the live status
     page = ctx.new_page(); watch(page, 'admin')
     login(page, True)
 
@@ -151,6 +154,8 @@ try:
     page.get_by_role('button', name=re.compile('^Publicar tienda')).click()
     page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
     print(page.get_by_text(re.compile('^Tienda publicada')).inner_text())
+    page.locator('.shop-live').get_by_text('Tienda en línea y al día').wait_for(timeout=20000)
+    print('live status:', page.locator('.shop-live').inner_text())
     page.wait_for_timeout(3000)
     pub = {k: v for k, v in gh.files('impresiones-3d').items() if k.startswith('public/tienda/') or k.startswith('public/galeria/')}
     print('public files:', sorted(pub))
@@ -233,7 +238,7 @@ try:
     cpage.goto(BASE + '#/tienda')
     cpage.get_by_label('Código de invitación').fill('ABCD-EFGH-JKMN')
     cpage.get_by_role('button', name='Entrar').click()
-    cpage.get_by_text(re.compile('^Código no válido')).wait_for(timeout=15000)
+    cpage.get_by_text(re.compile('^No se encuentra esta invitación')).wait_for(timeout=15000)
     cpage.screenshot(path=f'{OUT}/208-acceso.png')
     cpage.get_by_label('Código de invitación').fill(links['Pablo'].split('#')[1])
     cpage.get_by_role('button', name='Entrar').click()
@@ -262,21 +267,99 @@ try:
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/211-pedido-admin.png')
     dialog(page).get_by_role('button', name='Aceptar y crear la venta').click()
-    dialog(page).locator('.head').get_by_text(re.compile('^Venta del')).wait_for()
-    page.wait_for_timeout(400)
-    page.screenshot(path=f'{OUT}/212-venta-del-pedido.png')
-    dialog(page).get_by_role('button', name='Guardar', exact=True).click()
-    page.wait_for_timeout(2500)
+    page.get_by_text(re.compile(r'^Pedido P-\w+ aceptado: venta creada')).wait_for()
+    page.wait_for_timeout(500)
+    assert page.locator('.v-overlay--active .v-dialog').count() == 0, 'accepting opened an editor'
+    page.wait_for_timeout(2000)
     sale = [s for s in coll('sales') if s.get('orderId') == orders[0]['id']][0]
     order = [o for o in coll('orders') if o['id'] == orders[0]['id']][0]
     assert order['status'] == 'Aceptado' and order['saleId'] == sale['id'] and sale['discount'] == orders[0]['discount'] and not sale['paid'], (order, sale)
     print('sale from order:', sale['status'], [(l['title'], l['units'], l['price'], round(l['unitCost'], 3)) for l in sale['lines']], 'fee', sale['orderFee'], 'discount', sale['discount'])
+    page.get_by_role('button', name='Ver la venta').click()
+    sd = dialog(page)
+    sd.get_by_text('Venta del pedido').wait_for()
+    assert sd.get_by_role('button', name='Añadir línea').count() == 0 and sd.get_by_role('button', name='Repetir').count() == 0
+    assert not sd.get_by_label('Cliente').is_editable() and not sd.get_by_label('Cobro').is_editable() and not sd.get_by_label('Descuento').is_editable()
+    assert sd.locator('.fixed-line').count() == len(sale['lines'])
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/212-venta-del-pedido.png')
+    sd.get_by_role('button', name='Entregada', exact=True).click()
+    sd.get_by_role('button', name='Guardar', exact=True).click()
+    page.wait_for_timeout(2500)
+    sale2 = [s for s in coll('sales') if s['id'] == sale['id']][0]
+    assert sale2['status'] == 'Entregada' and sale2['lines'] == sale['lines'] and sale2['orderFee'] == sale['orderFee'], sale2
+    print('order sale: delivery editable, lines and amounts kept')
     page.get_by_role('tab', name='Ventas').click()
     page.wait_for_timeout(400)
     figs = page.locator('.figures').inner_text().replace('\n', ' | ')
     print('figures:', figs)
     assert 'Beneficio a futuro' in figs
+    try:
+        page.locator('.row').first.locator('.collage img').first.wait_for(timeout=10000)
+    except Exception:
+        page.screenshot(path=f'{OUT}/debug-collage.png')
+        print('row html:', page.locator('.row').first.inner_html()[:1500])
+        raise
+    print('sale row pictures:', page.locator('.row').first.locator('.collage__cell').count())
     page.screenshot(path=f'{OUT}/213-ventas.png')
+
+    # 10b. Laura follows her orders in the shop; a second one is rejected with a reason, then deleted
+    cctx, cpage, api = customer_page(browser, 390, 844, 'laura-orders')
+    cpage.goto(BASE + '#/tienda/' + code_laura)
+    cpage.get_by_text('Hola, Laura').wait_for(timeout=20000)
+    assert cpage.get_by_text('Usar otro código').count() == 0
+    cpage.get_by_role('button', name='Tus pedidos').click()
+    mine = cpage.locator('.mine')
+    mine.first.wait_for(timeout=15000)
+    print('Laura, her orders:', mine.first.inner_text().replace('\n', ' | '))
+    assert number in mine.first.inner_text() and 'Entregado' in mine.first.inner_text()
+    cpage.get_by_role('button', name='Cerrar').click()
+    cpage.locator('.card').filter(has_text='Ghostface').get_by_role('button', name=re.compile('^Añadir')).click()
+    cpage.get_by_role('button', name=re.compile('Ver pedido')).click()
+    cpage.get_by_role('button', name='Continuar').click()
+    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
+    cpage.get_by_text('Pedido enviado').wait_for(timeout=15000)
+    number2 = cpage.locator('.sent__number').inner_text()
+    cpage.get_by_role('button', name='Seguir viendo piezas').click()
+
+    page.goto(BASE + '#/ventas?filtro=pedidos')
+    page.wait_for_timeout(2500)
+    page.reload(); page.wait_for_timeout(2500)
+    page.locator('.row').filter(has_text=number2).wait_for(timeout=20000)
+    page.locator('.row').filter(has_text=number2).get_by_role('button', name=re.compile('^Rechazar el pedido')).click()
+    d = dialog(page)
+    d.get_by_label('Motivo para el cliente (opcional)').fill('Sin filamento de ese color hasta enero.')
+    page.screenshot(path=f'{OUT}/214-rechazo-motivo.png')
+    d.get_by_role('button', name='Rechazar pedido').click()
+    d.get_by_text('Motivo visible en la tienda').wait_for()
+    href = d.get_by_role('link', name='Avisar por WhatsApp').get_attribute('href')
+    assert 'wa.me/34600112233?text=' in href and 'enero' in href, href
+    page.screenshot(path=f'{OUT}/215-pedido-rechazado.png')
+    page.wait_for_timeout(2500)
+    rejected = [o for o in coll('orders') if o['number'] == number2][0]
+    assert rejected['status'] == 'Rechazado' and rejected['reply'] == 'Sin filamento de ese color hasta enero.', rejected
+
+    cpage.get_by_role('button', name='Tus pedidos').click()
+    cpage.locator('.mine').filter(has_text=number2).wait_for(timeout=15000)
+    row2 = cpage.locator('.mine').filter(has_text=number2)
+    print('Laura sees the rejection:', row2.inner_text().replace('\n', ' | '))
+    assert 'Rechazado' in row2.inner_text() and 'enero' in row2.inner_text()
+    cpage.wait_for_timeout(300)
+    cpage.screenshot(path=f'{OUT}/216-tus-pedidos-movil.png')
+    cpage.get_by_role('button', name='Cerrar').click()
+
+    d.get_by_role('button', name='Eliminar pedido').click()
+    d.get_by_role('button', name='Confirmar eliminación').click()
+    page.wait_for_timeout(2500)
+    assert not [o for o in coll('orders') if o['number'] == number2], 'order not deleted'
+    cpage.get_by_role('button', name='Tus pedidos').click()
+    cpage.locator('.mine').first.wait_for(timeout=15000)
+    cpage.wait_for_timeout(500)
+    assert cpage.locator('.mine').filter(has_text=number2).count() == 0 and cpage.locator('.mine').count() == 1
+    print('deleted order gone from the shop list')
+    assert not api, api
+    cctx.close()
 
     # 11. Withdrawing Pablo's invitation closes the shop to him after publishing
     page.get_by_role('tab', name=re.compile('^Clientes')).click()
@@ -290,7 +373,7 @@ try:
     page.wait_for_timeout(2500)
     cctx, cpage, api = customer_page(browser, 1280, 860, 'pablo-out')
     cpage.goto(BASE + '#/tienda/' + links['Pablo'].split('#')[1])
-    cpage.get_by_text(re.compile('^Código no válido')).wait_for(timeout=15000)
+    cpage.get_by_text(re.compile('^No se encuentra esta invitación')).wait_for(timeout=15000)
     print('withdrawn invitation refused')
     cctx.close()
     browser.close()

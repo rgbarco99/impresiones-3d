@@ -1,4 +1,6 @@
-"""Calculadora 12/12: «Guardar presupuesto» in the sticky header with everything in view (breakdown
+"""Calculadora 12/12 (tab order and save flow updated 12/12 01:00): Presupuestos is the first tab and
+the default view; saving resets the calculator and shows the list with the new row highlighted.
+Calculadora 12/12: «Guardar presupuesto» in the sticky header with everything in view (breakdown
 folded), quotes in their own tab with a green / grey dot; «Publicar» puts the piece on sale at the
 quote's prices (card created or reused) and publishes the shop; «Retirar» and «Publicar todo»."""
 import re, sys
@@ -17,6 +19,12 @@ with sync_playwright() as p:
     page = ctx.new_page(); watch(page, 'desk')
     login(page, True)
     page.goto(BASE + '#/calculadora'); page.wait_for_timeout(1000)
+    tabs = page.get_by_role('tab').all_inner_texts()
+    print('tabs:', tabs)
+    assert 'Presupuestos' in tabs[0], tabs
+    page.get_by_text('Calcular un presupuesto').wait_for()
+    page.get_by_role('button', name='Calcular un presupuesto').click()
+    page.wait_for_url(re.compile(r'.*vista=calcular.*'))
     pick(page, 'Soporte mando PS5')
     h = page.evaluate('document.documentElement.scrollHeight')
     print('page height at 1536x864:', h)
@@ -30,11 +38,17 @@ with sync_playwright() as p:
     assert page.get_by_role('button', name='Guardar presupuesto').is_visible(), 'save button left the screen'
     page.get_by_role('button', name='Guardar presupuesto').click()
     page.get_by_text('Presupuesto guardado').wait_for()
+    page.wait_for_timeout(300)
+    assert 'vista=calcular' not in page.url, page.url
+    assert page.locator('.saved--new').count() == 1 and 'Soporte' in page.locator('.saved--new').inner_text()
+    print('saved -> list with the new row highlighted')
+    page.screenshot(path=f'{OUT}/329-guardado-resaltado.png')
+    page.get_by_role('tab', name=re.compile('Calcular')).click()
+    page.wait_for_timeout(500)
+    assert page.get_by_role('combobox', name=re.compile('Impresión correcta')).input_value() == '', 'calculator not reset'
     pick(page, 'Gato de Schr')
     page.get_by_role('button', name='Guardar presupuesto').click()
-    page.get_by_text('Presupuesto guardado').wait_for()
-
-    page.get_by_role('tab', name=re.compile('Presupuestos')).click()
+    page.get_by_text('Presupuesto guardado').last.wait_for()
     page.wait_for_timeout(600)
     rows = page.locator('.saved')
     assert rows.count() == 2
@@ -70,7 +84,7 @@ with sync_playwright() as p:
     ctx = context(browser, 390, 844)
     page = ctx.new_page(); watch(page, 'phone')
     login(page, False)
-    page.goto(BASE + '#/calculadora'); page.wait_for_timeout(1000)
+    page.goto(BASE + '#/calculadora?vista=calcular'); page.wait_for_timeout(1000)
     pick(page, 'Soporte mando PS5')
     page.screenshot(path=f'{OUT}/332-calculadora-movil.png')
     page.goto(BASE + '#/calculadora?vista=presupuestos'); page.wait_for_timeout(1000)

@@ -261,6 +261,7 @@ export interface ShopSettings {
   secret?: string // derives the photo keys; never published
   publishedAt?: IsoDateTime
   publishedHash?: string // fingerprint of the published catalogue
+  accessHash?: string // fingerprint of invitations, tiers, codes and texts when published
   snapshot?: ShopSnapshot // what the inbox checks orders against
 }
 
@@ -350,6 +351,7 @@ export interface Order extends BaseRecord {
   discount: number
   total: number
   status: OrderStatus
+  reply?: string // message for the customer (why it was rejected), shown in «Tus pedidos»
   saleId?: string
   handledAt?: IsoDateTime
 }

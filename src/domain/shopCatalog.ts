@@ -31,6 +31,7 @@ export interface ShopItem {
 export interface ShopDiscount {
   h: string // salted hash of the code
   pct: number
+  note?: string // shown to the customer when the code is applied
 }
 
 /** Sealed with the content key: the same for every visitor. */
@@ -175,14 +176,20 @@ export function buildCatalogue(
 }
 
 /** Fingerprint of everything a publish depends on besides the cards: invitations, discount codes, terms and texts. */
-export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {
+/** What opens the shop and what it says to everyone: invitations (code, tier, name), discount codes and texts. */
+function accessParts(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>) {
   const aInvites = oData.customers
     .filter((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked)
     .map((oCustomer) => [oCustomer.id, oCustomer.invite!.code, oCustomer.circle, firstName(oCustomer.name)])
     .sort()
-  const aCodes = oData.discounts.map((oCode) => [oCode.code, oCode.pct, oCode.active, oCode.customerId ?? '', oCode.validUntil ?? '']).sort()
+  const aCodes = oData.discounts.map((oCode) => [oCode.code, oCode.pct, oCode.active, oCode.customerId ?? '', oCode.validUntil ?? '', oCode.note?.trim() ?? '']).sort()
   const oShop = oData.settings.shop
-  return hashText(
-    JSON.stringify({ aRows: oCatalogue.aRows.map((oRow) => oRow.sHash), oTerms: oCatalogue.oTerms, aInvites, aCodes, sName: oShop?.name ?? '', sWelcome: oShop?.welcome ?? '', sEndpoint: oShop?.endpoint ?? '' }),
-  )
+  return { aInvites, aCodes, sName: oShop?.name ?? '', sWelcome: oShop?.welcome ?? '', sEndpoint: oShop?.endpoint ?? '' }
+}
+
+/** Changes here go online by themselves (useShopLive); cards wait for «Publicar tienda». */
+export const accessHash = (oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string => hashText(JSON.stringify(accessParts(oData)))
+
+export function shopHash(oCatalogue: Catalogue, oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'>): string {
+  return hashText(JSON.stringify({ aRows: oCatalogue.aRows.map((oRow) => oRow.sHash), oTerms: oCatalogue.oTerms, ...accessParts(oData) }))
 }

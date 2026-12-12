@@ -140,8 +140,29 @@ function checkOrder(oRequest, oContext) {
 		oCustomer
 	};
 }
+var MAX_CUSTOMER_ORDERS = 20;
+/** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
+function customerOrders(sCode, aCustomers, aOrders, aSales) {
+	const oCustomer = customerOfCode(sCode, aCustomers);
+	if (!oCustomer) return null;
+	return aOrders.filter((oOrder) => oOrder.customerId === oCustomer.id).sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).slice(0, MAX_CUSTOMER_ORDERS).map((oOrder) => {
+		const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : void 0;
+		const sState = oOrder.status === "Rechazado" ? "rejected" : oOrder.status === "Nuevo" ? "received" : oSale?.status === "Entregada" ? "delivered" : oSale?.status === "Lista" ? "ready" : "accepted";
+		return {
+			number: oOrder.number,
+			createdAt: oOrder.createdAt,
+			total: oOrder.total,
+			state: sState,
+			...oOrder.status === "Rechazado" && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {},
+			items: oOrder.items.map((oItem) => ({
+				title: oItem.title,
+				qty: oItem.qty
+			}))
+		};
+	});
+}
 // worker/src/index.ts
-var VERSION = "1";
+var VERSION = "2";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();
@@ -269,6 +290,26 @@ async function placeOrder(oRequest, oEnv) {
 	}
 	return reply(oRequest, oEnv, 503, { error: "El buzón está ocupado. Volver a intentarlo en unos segundos." });
 }
+/** «Tus pedidos» in the shop: the orders of the invitation holder and where they are. */
+async function myOrders(oRequest, oEnv) {
+	if (tooMany(`orders:${oRequest.headers.get("CF-Connecting-IP") ?? "local"}`, 30)) return reply(oRequest, oEnv, 429, { error: "Demasiadas consultas seguidas. Volver a intentarlo en unos minutos." });
+	const sBody = await oRequest.text();
+	if (sBody.length > 500) return reply(oRequest, oEnv, 413, { error: "Consulta no válida." });
+	let sCode = "";
+	try {
+		sCode = String(JSON.parse(sBody).code ?? "");
+	} catch {
+		return reply(oRequest, oEnv, 400, { error: "Consulta no válida." });
+	}
+	const [oCustomers, oOrders, oSales] = await Promise.all([
+		readJson(oEnv, "data/customers.json"),
+		readJson(oEnv, ORDERS_PATH),
+		readJson(oEnv, "data/sales.json")
+	]);
+	const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? []);
+	if (!aOrders) return reply(oRequest, oEnv, 403, { error: "Invitación no válida." });
+	return reply(oRequest, oEnv, 200, { orders: aOrders });
+}
 /** For «Probar» in Ajustes: the token can read the data repo and the shop is published. */
 async function health(oRequest, oEnv) {
 	const oSettings = await readJson(oEnv, "data/settings.json");
@@ -288,6 +329,7 @@ var src_default = { async fetch(oRequest, oEnv) {
 		});
 		if (!oEnv.GITHUB_TOKEN || !oEnv.GITHUB_REPO) return reply(oRequest, oEnv, 500, { error: "El buzón no está configurado: faltan GITHUB_TOKEN o GITHUB_REPO." });
 		if (oRequest.method === "POST" && sPath === "/pedido") return await placeOrder(oRequest, oEnv);
+		if (oRequest.method === "POST" && sPath === "/mis-pedidos") return await myOrders(oRequest, oEnv);
 		if (oRequest.method === "GET" && sPath === "/salud") return await health(oRequest, oEnv);
 		return reply(oRequest, oEnv, 404, { error: "No encontrado." });
 	} catch (oError) {

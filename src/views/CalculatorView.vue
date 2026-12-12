@@ -379,11 +379,15 @@ async function saveDraft() {
     if (oTwin) {
       oToastQuote.value = oTwin
       sToast.value = `Ya existe un presupuesto igual: «${oTwin.title}».`
+      resetCalculator()
+      showQuote(oTwin.id)
       return
     }
     await oDataStore.upsert('quotes', oQuote)
     oToastQuote.value = oQuote
     sToast.value = `Presupuesto guardado: «${oQuote.title}».`
+    resetCalculator()
+    showQuote(oQuote.id)
   } finally {
     bSaving.value = false
   }
@@ -403,10 +407,28 @@ const sellQuote = (oQuote: Quote) => sell({ quoteId: oQuote.id })
 /* ── Two views: the calculator and the saved quotes (?vista=presupuestos) ── */
 const oRouter = useRouter()
 type CalcView = 'calc' | 'quotes'
+/* The quotes come first; calculating is a step to add one (or a link with ?impresion=) */
 const sView = computed<CalcView>({
-  get: () => (oRoute.query.vista === 'presupuestos' ? 'quotes' : 'calc'),
-  set: (sValue) => void oRouter.replace({ query: { ...oRoute.query, vista: sValue === 'quotes' ? 'presupuestos' : undefined } }),
+  get: () => (oRoute.query.vista === 'calcular' || oRoute.query.impresion ? 'calc' : 'quotes'),
+  set: (sValue) => void oRouter.replace({ query: { ...oRoute.query, impresion: undefined, vista: sValue === 'calc' ? 'calcular' : undefined } }),
 })
+/** Quote just saved, briefly marked in the list. */
+const sHighlight = ref('')
+function showQuote(sId: string) {
+  sHighlight.value = sId
+  sView.value = 'quotes'
+  setTimeout(() => (sHighlight.value === sId ? (sHighlight.value = '') : undefined), 4000)
+}
+/** After saving, the calculator starts empty for the next one. */
+function resetCalculator() {
+  sItemId.value = null
+  freePlateUrls()
+  oFile.value = null
+  aPlateIndexes.value = []
+  mTyped.value = {}
+  iUnits.value = 1
+  fHandMinutes.value = 0
+}
 
 /* The step-by-step breakdown stays folded unless it was left open */
 const BREAKDOWN_KEY = 'calculadora:desglose'
@@ -470,8 +492,8 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
     <!-- Header: always in view, with the actions of the open view -->
     <div class="calc-head">
       <v-tabs v-model="sView" density="comfortable" color="primary" class="calc-head__tabs">
-        <v-tab value="calc">Calcular</v-tab>
         <v-tab value="quotes">Presupuestos<span class="calc-head__count">{{ aSaved.length }}</span></v-tab>
+        <v-tab value="calc">Calcular</v-tab>
       </v-tabs>
       <v-spacer />
       <template v-if="sView === 'calc'">
@@ -795,7 +817,7 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
         <span>Publicar pone la pieza a la venta con esos precios; una pieza se vende con un solo presupuesto.</span>
       </div>
       <v-card v-if="aSaved.length" border flat>
-        <div v-for="oQuote in aSaved" :key="oQuote.id" class="saved" role="button" tabindex="0" @click="openQuote(oQuote)" @keydown.enter="openQuote(oQuote)">
+        <div v-for="oQuote in aSaved" :key="oQuote.id" class="saved" :class="{ 'saved--new': oQuote.id === sHighlight }" role="button" tabindex="0" @click="openQuote(oQuote)" @keydown.enter="openQuote(oQuote)">
           <span
             class="qdot"
             :class="stateOf(oQuote) === 'published' ? 'bg-success' : 'qdot--off'"
@@ -835,7 +857,10 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
           </div>
         </div>
       </v-card>
-      <v-card v-else border flat class="pa-6 text-center text-medium-emphasis">Sin presupuestos guardados. «Guardar presupuesto» en Calcular los añade aquí.</v-card>
+      <v-card v-else border flat class="pa-6 text-center text-medium-emphasis">
+        <div class="mb-3">Sin presupuestos guardados.</div>
+        <v-btn color="primary" variant="tonal" @click="sView = 'calc'">Calcular un presupuesto</v-btn>
+      </v-card>
     </template>
 
     <PricingRulesDialog v-model="bRules" :o-basis="oBasis" :f-hand-minutes="fExtra" :f-failure-rate="oFailures.fRate" :s-title="oPiece?.sTitle" />
@@ -1249,6 +1274,10 @@ const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud' : `${oQuote.
 }
 .qdot--off {
   background: rgba(var(--v-theme-on-surface), 0.28);
+}
+.saved--new {
+  background: rgba(var(--v-theme-primary), 0.12);
+  transition: background 1s;
 }
 .saved__action {
   flex: none;

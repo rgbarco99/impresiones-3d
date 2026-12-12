@@ -22,7 +22,7 @@ with sync_playwright() as p:
     login(page, True)
 
     # 1. Piece in parts, picked from a list with pictures
-    page.goto(BASE + '#/calculadora')
+    page.goto(BASE + '#/calculadora?vista=calcular')
     page.get_by_role('combobox', name='Impresión correcta o pieza por partes').click()
     item = page.locator('.v-overlay--active .v-list-item').filter(has_text='Soporte mando PS5 GTA VI').first
     assert item.locator('.thumb, img, [class*=thumb]').count() > 0, 'no picture in the picker'
@@ -79,7 +79,15 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/104-venta-desde-presupuesto.png')
     sd.get_by_role('button', name='Cancelar').click()
 
-    # 5. Rules: your hourly rate with live preview
+    # 5. Rules: your hourly rate with live preview (saving left the quotes list open)
+    assert 'vista=calcular' not in page.url
+    page.get_by_role('tab', name='Calcular').click()
+    assert page.get_by_role('combobox', name='Impresión correcta o pieza por partes').input_value() == '', 'calculator not reset after saving'
+    page.get_by_role('combobox', name='Impresión correcta o pieza por partes').click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Soporte mando PS5 GTA VI').first.click()
+    page.get_by_text('Coste real por unidad').wait_for()
+    page.get_by_role('spinbutton', name='Trabajo extra en esta pieza').fill('5')
+    page.wait_for_timeout(300)
     page.get_by_role('button', name='Reglas de precio').click()
     d = dialog(page)
     before = d.locator('.tier-rule').nth(3).locator('.tier-rule__price').inner_text()
@@ -99,7 +107,7 @@ with sync_playwright() as p:
     print('rules saved: 20 €/h')
 
     # 6. Sliced .3mf: plate pictures, estimate, licence warning
-    page.goto(BASE + '#/calculadora')
+    page.goto(BASE + '#/calculadora?vista=calcular')
     page.get_by_role('button', name='Fichero .3mf').click()
     with page.expect_file_chooser() as fc:
         page.get_by_text('Seleccionar o arrastrar un .3mf laminado').click()
@@ -131,7 +139,7 @@ with sync_playwright() as p:
     ctx = context(browser, 390, 844)
     page = ctx.new_page(); watch(page, 'phone')
     login(page, False)
-    page.goto(BASE + '#/calculadora')
+    page.goto(BASE + '#/calculadora?vista=calcular')
     page.get_by_role('combobox', name='Impresión correcta o pieza por partes').click()
     page.locator('.v-overlay--active .v-list-item').filter(has_text='Soporte mando PS5 GTA VI').first.click()
     page.get_by_text('Coste real por unidad').wait_for()

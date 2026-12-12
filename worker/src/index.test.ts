@@ -94,8 +94,34 @@ describe('order inbox', () => {
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '1', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '2', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
+  })
+
+  it('tells the invitation holder where their orders are, and nobody else', async () => {
+    const oOrder = (sId: string, sStatus: string, oFields: Record<string, unknown> = {}) => ({
+      id: sId, createdAt: `2026-12-1${sId.length}T10:00:00Z`, updatedAt: '', number: `P-${sId.toUpperCase()}`, customerId: 'ana', name: 'Ana', phone: '600',
+      delivery: 'mano', items: [{ itemId: 'soporte', title: 'Soporte', qty: 2, unitPrice: 3.5 }], subtotal: 7, fee: 1.5, discountPct: 0, discount: 0, total: 8.5, status: sStatus, ...oFields,
+    })
+    vi.stubGlobal(
+      'fetch',
+      fakeGitHub({
+        ...oSeed,
+        'data/orders.json': { schemaVersion: 1, items: [oOrder('a', 'Rechazado', { reply: 'Sin ese color' }), oOrder('bb', 'Aceptado', { saleId: 's1' }), oOrder('ccc', 'Nuevo'), { ...oOrder('dddd', 'Nuevo'), customerId: 'otro' }] },
+        'data/sales.json': { schemaVersion: 1, items: [{ id: 's1', status: 'Lista' }] },
+      }).fnFetch,
+    )
+    const ask = (sCode: string) =>
+      worker.fetch(new Request('https://buzon.test/mis-pedidos', { method: 'POST', headers: { 'CF-Connecting-IP': '10.0.0.9' }, body: JSON.stringify({ code: sCode }) }), oEnv)
+    const oResponse = await ask('abcd-efgh-jkmn')
+    expect(oResponse.status).toBe(200)
+    const { orders: aOrders } = (await oResponse.json()) as { orders: { number: string; state: string; reply?: string }[] }
+    expect(aOrders.map((oItem) => [oItem.number, oItem.state, oItem.reply])).toEqual([
+      ['P-CCC', 'received', undefined],
+      ['P-BB', 'ready', undefined],
+      ['P-A', 'rejected', 'Sin ese color'],
+    ])
+    expect((await ask('NOPE-NOPE-NOPE')).status).toBe(403)
   })
 })

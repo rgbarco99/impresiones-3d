@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShopLiveChip from '../components/ShopLiveChip.vue'
 import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiStorefrontOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
@@ -346,8 +347,9 @@ const sBuild = `${__APP_BUILD__.sha}, compilada el ${new Date(__APP_BUILD__.date
         </v-row>
         <div class="text-body-2 text-medium-emphasis mt-2">
           {{ sPublished ? `Publicada el ${formatDate(sPublished)}` : 'Sin publicar' }} · {{ iInvites === 1 ? '1 invitación activa' : `${iInvites} invitaciones activas` }}.
-          Los cambios de nombre, texto o buzón llegan a la tienda al publicarla en Galería.
+          Nombre, texto, buzón, invitaciones y códigos se publican solos al guardarlos; las fichas, con «Publicar tienda» en Galería.
         </div>
+        <ShopLiveChip class="mt-2" />
         <div class="d-flex flex-wrap ga-2 mt-3">
           <v-btn variant="text" size="small" :href="`${REPO_URL}/README.md`" target="_blank" rel="noopener">Cómo crear el buzón</v-btn>
           <v-btn variant="text" size="small" :href="`${REPO_URL}/buzon.js`" target="_blank" rel="noopener">Código del buzón</v-btn>

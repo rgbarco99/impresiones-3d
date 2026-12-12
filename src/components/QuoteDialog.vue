@@ -145,9 +145,9 @@ async function remove() {
               inputmode="decimal"
               :aria-label="`Precio ${oTier.oCircle.publicName}`"
             />
-            <span class="text-right text-tabular">{{ formatEur(oTier.oQuote.fTotal) }}<span v-if="oTier.oQuote.fFee" class="d-block text-caption text-medium-emphasis">con {{ formatEur(oTier.oQuote.fFee) }} de preparación</span></span>
+            <span class="text-right text-tabular">{{ formatEur(oTier.oQuote.fTotal) }}<span v-if="oTier.oQuote.fFee" class="d-block text-caption text-medium-emphasis text-no-wrap">con {{ formatEur(oTier.oQuote.fFee) }} de preparación</span></span>
             <span class="text-right text-tabular" :class="{ 'text-error': oTier.oQuote.fProfit < -0.004 }">{{ sSigned(oTier.oQuote.fProfit) }}</span>
-            <span class="text-right text-tabular text-medium-emphasis">{{ oTier.oQuote.fHandHours > 0 && oTier.oQuote.fProfit > 0 ? `${formatEur(oTier.oQuote.fHourly)}/h` : '—' }}</span>
+            <span class="text-right text-tabular text-medium-emphasis text-no-wrap">{{ oTier.oQuote.fHandHours > 0 && oTier.oQuote.fProfit > 0 ? `${formatEur(oTier.oQuote.fHourly)}/h` : '—' }}</span>
           </div>
         </div>
 
@@ -200,7 +200,7 @@ async function remove() {
 }
 .tier {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) 130px 90px 100px 64px;
+  grid-template-columns: minmax(140px, 1fr) 130px minmax(190px, auto) 90px 84px;
   align-items: center;
   gap: 10px;
   padding: 4px 8px;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShopLiveChip from '../components/ShopLiveChip.vue'
 /* Gallery cards: the pieces of the private shop. Drafts, published ones and
    changes not online yet; publishing writes the encrypted shop (no costs) to
    the app repo in one commit. */
@@ -106,7 +107,8 @@ async function publish() {
         <v-btn value="draft">Borradores</v-btn>
       </v-btn-toggle>
       <v-spacer />
-      <div class="d-flex flex-wrap ga-2">
+      <div class="d-flex flex-wrap align-center ga-2">
+        <ShopLiveChip />
         <v-btn variant="text" :prepend-icon="mdiEyeOutline" to="/tienda-vista">{{ xs ? 'Ver' : 'Vista previa' }}</v-btn>
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiCloudUploadOutline" :loading="bPublishing" :disabled="iPending === 0" @click="publish">
           {{ xs ? 'Publicar' : 'Publicar tienda' }}<template v-if="iPending">&nbsp;({{ iPending }})</template>
