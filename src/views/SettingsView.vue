@@ -107,6 +107,7 @@ const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
   if (!oDraft.value) return
   oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
 }
+const INBOX_VERSION = 2
 const sProbe = ref('')
 const bProbing = ref(false)
 async function probe() {
@@ -116,9 +117,11 @@ async function probe() {
   sProbe.value = ''
   try {
     const oResponse = await fetch(`${sEndpoint}/salud`)
-    const oAnswer = (await oResponse.json()) as { ok?: boolean; repo?: string; published?: string | null; error?: string }
+    const oAnswer = (await oResponse.json()) as { ok?: boolean; version?: string; repo?: string; published?: string | null; error?: string }
+    /* Version 2 answers «Tus pedidos»; an older worker still takes orders */
+    const sOutdated = Number(oAnswer.version ?? 1) < INBOX_VERSION ? ' Versión antigua del buzón: sin «Tus pedidos» hasta pegar el worker/buzon.js nuevo en Cloudflare.' : ''
     sProbe.value = oAnswer.ok
-      ? `Buzón en marcha con ${oAnswer.repo}. ${oAnswer.published ? `Precios de la tienda publicada el ${formatDate(oAnswer.published)}.` : 'La tienda aún no se ha publicado.'}`
+      ? `Buzón en marcha con ${oAnswer.repo}. ${oAnswer.published ? `Precios de la tienda publicada el ${formatDate(oAnswer.published)}.` : 'La tienda aún no se ha publicado.'}${sOutdated}`
       : `El buzón responde con un error: ${oAnswer.error ?? oResponse.status}.`
   } catch {
     sProbe.value = 'Sin respuesta del buzón: comprobar la dirección, que el worker esté desplegado y que ALLOWED_ORIGINS incluya esta web.'
