@@ -165,7 +165,7 @@ const sLostOf = (aParts: Print[]) =>
           <div v-if="sLostOf(oSummary.aParts) > 0" class="text-caption text-error">{{ formatEur(sLostOf(oSummary.aParts)) }} en fallos</div>
         </div>
         <v-btn
-          v-if="oSummary.iDone > 0"
+          v-if="oSummary.iDone + oSummary.iOpen > 0"
           :icon="mdiCalculatorVariantOutline"
           variant="text"
           aria-label="Calcular precio de venta"

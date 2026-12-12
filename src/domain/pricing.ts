@@ -121,6 +121,7 @@ export interface CostBasis {
   fPlates?: number // plates per unit (plate changes); missing in old quotes = one per unit
   bFailuresIncluded: boolean // a piece in parts already carries its own failed attempts
   bEstimated: boolean // from a slicing or typed values, not from a finished print
+  iOpenParts?: number // piece in progress: parts not printed yet, counted with their sliced time and grams
 }
 
 const perUnit = (oCosts: Pick<PrintCosts, 'fFilament' | 'fElectricity' | 'fAmortization' | 'fHours' | 'fGrams'>, iUnits: number) => {
@@ -134,16 +135,23 @@ const perUnit = (oCosts: Pick<PrintCosts, 'fFilament' | 'fElectricity' | 'fAmort
   }
 }
 
+/** A print: its real cost once closed; still to print (pending or running), what its slicing says. */
 export function basisFromPrint(oPrint: Print, oCosts: PrintCosts): CostBasis {
-  return { ...perUnit(oCosts, oPrint.units), fPlates: 1 / Math.max(1, oPrint.units || 1), bFailuresIncluded: false, bEstimated: false }
+  return { ...perUnit(oCosts, oPrint.units), fPlates: 1 / Math.max(1, oPrint.units || 1), bFailuresIncluded: false, bEstimated: !isClosed(oPrint) }
 }
 
-/** Piece in parts: every closed part, failed attempts included, over the complete pieces. */
+/**
+ * Piece in parts: every closed part, failed attempts included, plus the parts still
+ * to print (pending or running) with their sliced time, grams and proposed spools,
+ * over the complete pieces. With parts still to print it is an estimate.
+ */
 export function basisFromProject(sProjectId: string, iPieces: number, aPrints: Print[], mCosts: Map<string, PrintCosts>): CostBasis {
   const oSum = { fFilament: 0, fElectricity: 0, fAmortization: 0, fHours: 0, fGrams: 0 }
   let iPlates = 0
+  let iOpen = 0
   for (const oPrint of aPrints) {
-    if (oPrint.projectId !== sProjectId || !isClosed(oPrint)) continue
+    if (oPrint.projectId !== sProjectId) continue
+    if (!isClosed(oPrint)) iOpen++
     iPlates++ // failed attempts also took a plate change
     const oCosts = mCosts.get(oPrint.id)
     if (!oCosts) continue
@@ -153,7 +161,7 @@ export function basisFromProject(sProjectId: string, iPieces: number, aPrints: P
     oSum.fHours += oCosts.fHours
     oSum.fGrams += oCosts.fGrams
   }
-  return { ...perUnit(oSum, iPieces), fPlates: iPlates / Math.max(1, iPieces), bFailuresIncluded: true, bEstimated: false }
+  return { ...perUnit(oSum, iPieces), fPlates: iPlates / Math.max(1, iPieces), bFailuresIncluded: true, bEstimated: iOpen > 0, ...(iOpen ? { iOpenParts: iOpen } : {}) }
 }
 
 /** Average price per gram of the spools of a material type (PLA, PETG…), or of all spools. */

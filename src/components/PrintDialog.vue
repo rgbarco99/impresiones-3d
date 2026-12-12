@@ -564,6 +564,15 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Horas de máquina</span><span>{{ formatNumber(Math.round(oCosts.fHours * 100) / 100) }} h</span></div>
                 <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Filamento gastado</span><span>{{ formatNumber(Math.round(oCosts.fGrams * 100) / 100) }} g</span></div>
 
+                <v-btn
+                  v-if="oDraft.id && !oDraft.projectId && (oDraft.status === 'Pendiente' || oDraft.status === 'En curso')"
+                  size="small"
+                  variant="text"
+                  class="mt-2 px-0 d-block"
+                  @click="goToPrice"
+                >
+                  Calcular precio de venta
+                </v-btn>
                 <template v-if="oDraft.id && oDraft.status === 'OK' && !oDraft.projectId">
                   <v-btn size="small" variant="text" class="mt-2 px-0 d-block" @click="goToPrice">Calcular precio de venta</v-btn>
                   <div v-if="oStock" class="d-flex align-center ga-2">

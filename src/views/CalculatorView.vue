@@ -80,22 +80,25 @@ interface PickItem {
 const aItems = computed<PickItem[]>(() => {
   const oData = oDataStore.oData
   if (!oData) return []
+  // Pieces finished or still being made (the parts to print count with their slicing)
   const aProjects = oData.projects
     .map((oProject) => ({ oProject, oSummary: projectSummary(oProject, oData.prints, mCosts.value) }))
-    .filter(({ oSummary }) => oSummary.iDone > 0)
+    .filter(({ oSummary }) => oSummary.iDone + oSummary.iOpen > 0)
     .map(({ oProject, oSummary }) => ({
       value: oProject.id,
       title: oProject.name,
-      sSubtitle: `Pieza por partes · ${oProject.units === 1 ? '1 pieza' : `${oProject.units} piezas`} · ${formatEur(oSummary.fPerUnit)}/pieza`,
+      sSubtitle: oSummary.iOpen
+        ? `Pieza por partes en marcha · ${oSummary.iDone} de ${oSummary.iDone + oSummary.iOpen} partes hechas · coste estimado`
+        : `Pieza por partes · ${oProject.units === 1 ? '1 pieza' : `${oProject.units} piezas`} · ${formatEur(oSummary.fPerUnit)}/pieza`,
       oThumb: { photo: oProject.photo || oSummary.aParts.find((oPart) => oPart.photo)?.photo, usage: oSummary.aParts.flatMap((oPart) => oPart.usage), title: oProject.name },
     }))
   const aPrints = oData.prints
-    .filter((oPrint) => !oPrint.projectId && oPrint.status === 'OK')
+    .filter((oPrint) => !oPrint.projectId && (oPrint.status === 'OK' || oPrint.status === 'Pendiente' || oPrint.status === 'En curso'))
     .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date))
     .map((oPrint) => ({
       value: oPrint.id,
       title: oPrint.title,
-      sSubtitle: `${formatDate(oPrint.date)} · ${oPrint.units === 1 ? '1 ud' : `${oPrint.units} uds`} · ${formatEur((mCosts.value.get(oPrint.id)?.fTotal ?? 0) / Math.max(1, oPrint.units))}/ud`,
+      sSubtitle: `${formatDate(oPrint.date)} · ${oPrint.units === 1 ? '1 ud' : `${oPrint.units} uds`} · ${formatEur((mCosts.value.get(oPrint.id)?.fTotal ?? 0) / Math.max(1, oPrint.units))}/ud${oPrint.status === 'OK' ? '' : ` · ${oPrint.status.toLowerCase()}, coste estimado`}`,
       oThumb: oPrint,
     }))
   return [...aProjects, ...aPrints]
@@ -620,6 +623,12 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
             <div class="d-flex align-baseline flex-wrap ga-2 mt-4">
               <div class="text-body-2 text-medium-emphasis">{{ oBasis.bEstimated ? 'Coste estimado por unidad' : 'Coste real por unidad' }}</div>
               <div class="cost__value text-tabular">{{ formatEur(fMachine + fFailureCost) }}</div>
+            </div>
+            <div v-if="oBasis.iOpenParts" class="text-caption text-medium-emphasis">
+              Pieza en marcha: lo ya impreso con su coste real y {{ oBasis.iOpenParts === 1 ? 'la parte que falta' : `las ${oBasis.iOpenParts} partes que faltan` }} con su tiempo y gramos laminados y las bobinas propuestas, a las tarifas de hoy.
+            </div>
+            <div v-else-if="oBasis.bEstimated && oPrint && oPrint.status !== 'OK'" class="text-caption text-medium-emphasis">
+              Impresión {{ oPrint.status.toLowerCase() }}: tiempo y gramos laminados con las bobinas propuestas, a las tarifas de hoy.
             </div>
             <div class="cost__bar my-2" role="img" :aria-label="aCostBar.map((oPart) => `${oPart.sLabel} ${formatEur(oPart.fValue)}`).join(', ')">
               <span v-for="oPart in aCostBar" :key="oPart.sLabel" :style="{ flexGrow: Math.max(oPart.fValue, 0.0001), background: oPart.sColor }" />

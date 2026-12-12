@@ -5,6 +5,7 @@ import {
   averagePricePerGram,
   basisFromManual,
   basisFromPlates,
+  basisFromPrint,
   basisFromProject,
   DEFAULT_PRICING,
   failureRate,
@@ -166,7 +167,7 @@ describe('cost basis', () => {
     expect(oManual.fFilament).toBeCloseTo(2, 6)
     expect(oManual.fElectricity).toBeCloseTo((0.047 + 0.11) * 0.156, 6)
   })
-  it('sums a piece in parts, failed attempts included, over the complete pieces', () => {
+  it('sums a piece in parts, failed attempts and parts still to print included, over the complete pieces', () => {
     const aPrints: Print[] = [
       { id: 'a', createdAt: '', updatedAt: '', title: 'a', date: '2026-12-01', status: 'OK', units: 1, minutes: 60, usage: [{ filamentId: 'negro', grams: 30 }], projectId: 'p' },
       { id: 'b', createdAt: '', updatedAt: '', title: 'b', date: '2026-12-02', status: 'Fallida', completedPct: 50, units: 1, minutes: 60, usage: [{ filamentId: 'negro', grams: 30 }], projectId: 'p' },
@@ -175,8 +176,18 @@ describe('cost basis', () => {
     const mFilaments = new Map(aFilaments.map((oFilament) => [oFilament.id, oFilament]))
     const mCosts = new Map(aPrints.map((oPrint) => [oPrint.id, printCosts(oPrint, oData, mFilaments)]))
     const oPiece = basisFromProject('p', 2, aPrints, mCosts)
-    expect(oPiece.fFilament).toBeCloseTo((30 * 0.02 + 15 * 0.02) / 2, 6)
+    // Done part, half of the failed attempt and the pending part with its sliced grams
+    expect(oPiece.fFilament).toBeCloseTo((30 * 0.02 + 15 * 0.02 + 30 * 0.02) / 2, 6)
+    expect(oPiece.fMinutes).toBe((60 + 30 + 60) / 2)
+    expect(oPiece.fPlates).toBe(3 / 2)
     expect(oPiece.bFailuresIncluded).toBe(true)
+    expect(oPiece.bEstimated).toBe(true)
+    expect(oPiece.iOpenParts).toBe(1)
+    const oFinished = basisFromProject('p', 2, aPrints.slice(0, 2), mCosts)
+    expect(oFinished.bEstimated).toBe(false)
+    expect(oFinished).not.toHaveProperty('iOpenParts')
+    expect(basisFromPrint(aPrints[2]!, mCosts.get('c')!).bEstimated).toBe(true)
+    expect(basisFromPrint(aPrints[0]!, mCosts.get('a')!).bEstimated).toBe(false)
     expect(failureRate(aPrints, mCosts, TODAY, 90).iFailed).toBe(1)
     expect(failureRate(aPrints, mCosts, TODAY, 90).fRate).toBeCloseTo(mCosts.get('b')!.fTotal / mCosts.get('a')!.fTotal, 6)
   })
