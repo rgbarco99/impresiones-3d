@@ -208,16 +208,43 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
 /* Model pages a link may point to; image servers (MakerWorld covers on bblmw.com) are left out */
 const MODEL_SITES = /^https?:\/\/(www\.)?(makerworld\.com|printables\.com|thingiverse\.com|cults3d\.com|myminifactory\.com)\//i
 
-/** The model page named by the metadata: a link to a model site, or MakerWorld's model and profile ids. */
+/* Descriptions are HTML that MakerWorld stores escaped once more (&#34; &gt; …) */
+const HTML_ENTITIES: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' }
+const decodeEntities = (sText: string): string =>
+  sText.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (sWhole, sCode: string) => {
+    if (sCode[0] !== '#') return HTML_ENTITIES[sCode.toLowerCase()] ?? sWhole
+    const iCode = sCode[1].toLowerCase() === 'x' ? parseInt(sCode.slice(2), 16) : parseInt(sCode.slice(1), 10)
+    return Number.isFinite(iCode) ? String.fromCodePoint(iCode) : sWhole
+  })
+
+/* Free-text fields: their links usually point to other models (remixed original, related kits) */
+const DESCRIPTION_KEYS = new Set(['Description', 'ProfileDescription'])
+
+function modelLinkIn(sValue: string): string | undefined {
+  // Entities are decoded until stable: some files escape the HTML twice
+  let sText = sValue
+  for (let sPrevious = ''; sPrevious !== sText; ) [sPrevious, sText] = [sText, decodeEntities(sText)]
+  for (const oFound of sText.matchAll(/https?:\/\/[^\s"'<>]+/g)) {
+    if (MODEL_SITES.test(oFound[0])) return oFound[0].replace(/[).,;]+$/, '')
+  }
+  return undefined
+}
+
+/** The model page named by the metadata: a link to a model site, MakerWorld's ids, or else a link in the description. */
 export function modelUrlOf(oMeta: Record<string, string>): string | undefined {
-  for (const sValue of Object.values(oMeta)) {
-    const oFound = /https?:\/\/[^\s"'<>]+/.exec(sValue)
-    if (oFound && MODEL_SITES.test(oFound[0])) return oFound[0].replace(/[).,;]+$/, '')
+  const aEntries = Object.entries(oMeta)
+  for (const [sKey, sValue] of aEntries) {
+    const sLink = DESCRIPTION_KEYS.has(sKey) ? undefined : modelLinkIn(sValue)
+    if (sLink) return sLink
   }
   const sModelId = oMeta.DesignModelId ?? oMeta.ModelId
   if (sModelId && /^\d+$/.test(sModelId)) {
     const sProfileId = oMeta.DesignProfileId ?? oMeta.ProfileId
     return `https://makerworld.com/es/models/${sModelId}${sProfileId && /^\d+$/.test(sProfileId) ? `#profileId-${sProfileId}` : ''}`
+  }
+  for (const [sKey, sValue] of aEntries) {
+    const sLink = DESCRIPTION_KEYS.has(sKey) ? modelLinkIn(sValue) : undefined
+    if (sLink) return sLink
   }
   return undefined
 }
