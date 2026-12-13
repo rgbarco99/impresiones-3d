@@ -246,11 +246,11 @@ const makeProject = async (oProject: Project) => {
   await goToProject(oProject)
 }
 
-/* What each print is made for: «P-C9HNN · Ivan» */
+/* What a piece or single print is made for: «P-C9HNN · Ivan». The piece holds it, never its parts */
 const mSaleTags = computed(() => (oDataStore.oData ? saleTags(oDataStore.oData) : new Map<string, string>()))
 const tagsOf = (oRow: Row): string[] => {
-  const aSaleIds = oRow.bProject ? oRow.aParts.map((oPart) => oPart.oPrint.saleId) : [oRow.oPrint.saleId]
-  return [...new Set(aSaleIds.filter((sId): sId is string => !!sId))].map((sId) => mSaleTags.value.get(sId) ?? 'Venta')
+  const sSaleId = oRow.bProject ? oRow.oProject.saleId : oRow.oPrint.saleId
+  return sSaleId ? [mSaleTags.value.get(sSaleId) ?? 'Venta'] : []
 }
 
 const openRow = (oRow: Row) => (oRow.bProject ? openProject(oRow.oProject) : openEditor(oRow.oPrint))

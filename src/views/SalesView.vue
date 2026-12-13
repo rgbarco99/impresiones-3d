@@ -35,7 +35,7 @@ import { editSale, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
 import { saleWork } from '../domain/orderLines'
 import { ORDER_STATUS_COLOR, saleFromOrder, whatsappNumber } from '../domain/orders'
-import { workForOrder } from '../domain/orderWork'
+import { undoWork, workForOrder } from '../domain/orderWork'
 import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
 import { touch } from '../domain/records'
 import { customerFigures, customerName, isDone, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
@@ -167,7 +167,7 @@ async function acceptOrder(oOrder: Order) {
   const oData = oDataStore.oData
   if (!oData) return
   const oNewSale = saleFromOrder(oOrder, oData, mCosts.value, oRules.value, failureRate(oData.prints, mCosts.value, sToday, oRules.value.failureWindowDays).fRate)
-  // Made to order: its pending prints (a copy of the print, or a new set of parts) linked to the sale
+  // Made to order: a new piece of its own for a piece in parts (or the one under way), a copy for a single print
   const oWork = oNewSale.status === 'Encargada' ? workForOrder(oOrder, oNewSale, oData, sToday) : { oSale: oNewSale, aPrints: [], aProjects: [] }
   const oSale = oWork.oSale
   for (const oProject of oWork.aProjects) await oDataStore.upsert('projects', touch<Project>(oProject))
@@ -182,13 +182,17 @@ async function acceptOrder(oOrder: Order) {
   }
   if (oCustomer && Object.keys(oKept).length) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, ...oKept }))
   oOpenOrder.value = null
-  const iLinked = oSale.linkedPrints?.length ?? 0
-  const iPrints = oWork.aPrints.length - iLinked
+  const iNewPieces = oSale.madePieces?.length ?? 0
+  const iTakenPieces = oWork.aProjects.length - iNewPieces
+  const iNewPrints = oWork.aPrints.filter((oPrint) => !oPrint.projectId).length - (oSale.linkedPrints?.length ?? 0)
+  const iTakenPrints = oSale.linkedPrints?.length ?? 0
   const aWork = [
-    ...(iPrints ? [iPrints === 1 ? '1 impresión pendiente nueva' : `${iPrints} impresiones pendientes nuevas`] : []),
-    ...(iLinked ? [iLinked === 1 ? '1 impresión que ya tenía la pieza' : `${iLinked} impresiones que ya tenía la pieza`] : []),
+    ...(iNewPieces ? [iNewPieces === 1 ? '1 pieza nueva en Proyectos' : `${iNewPieces} piezas nuevas en Proyectos`] : []),
+    ...(iTakenPieces ? [iTakenPieces === 1 ? '1 pieza que ya estaba en marcha' : `${iTakenPieces} piezas que ya estaban en marcha`] : []),
+    ...(iNewPrints ? [iNewPrints === 1 ? '1 impresión pendiente nueva' : `${iNewPrints} impresiones pendientes nuevas`] : []),
+    ...(iTakenPrints ? [iTakenPrints === 1 ? '1 impresión que ya estaba pendiente' : `${iTakenPrints} impresiones que ya estaban pendientes`] : []),
   ]
-  const sWork = aWork.length ? ` Para él: ${aWork.join(' y ')} (al marcarlas «Hecha», el cliente ve el avance).` : ''
+  const sWork = aWork.length ? ` Para él: ${aWork.join(', ')} (al marcarlas «Hecha», el cliente ve el avance).` : ''
   oOrderToast.value = { bShow: true, sText: `Pedido ${oOrder.number} aceptado: venta creada en Pendientes.${sWork}`, oSale }
 }
 
@@ -201,11 +205,11 @@ async function finishAssembly(oSale: Sale) {
 }
 /** Units ready of a sale made to order («Listas 1/2»), or plates of its one piece under way («Placas 7/20»). */
 const workChipOf = (oSale: Sale): { sText: string; bDone: boolean } | null => {
-  const aWork = saleWork(oSale, oDataStore.oData?.prints ?? [])
-  if (!aWork.some((oWork) => oWork.oPlan.make > 0)) return null
+  const aWork = oDataStore.oData ? saleWork(oSale, oDataStore.oData) : []
+  if (!aWork.some((oWork) => oWork.iMake > 0)) return null
   const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0)
   const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0)
-  const oCurrent = aWork.find((oWork) => oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits)?.oCurrent
+  const oCurrent = aWork.find((oWork) => oWork.oCurrent?.bPiece && oWork.oCurrent.iTotal > 1 && oWork.iReady < oWork.iUnits)?.oCurrent
   return { sText: iUnits === 1 && oCurrent ? `Placas ${oCurrent.iDone}/${oCurrent.iTotal}` : `Listas ${iReady}/${iUnits}`, bDone: iReady >= iUnits }
 }
 
@@ -270,20 +274,12 @@ const sWhatsappHref = (oOrder: Order) => {
 async function deleteOrder(oOrder: Order) {
   const oSale = saleOf(oOrder)
   if (oSale && bDeleteSaleToo.value) {
-    // Its prints not started yet go too, and the pieces lose the units added for it
-    const oData = oDataStore.oData
-    const setLinked = new Set(oSale.linkedPrints ?? [])
-    for (const oPrint of (oData?.prints ?? []).filter((oCandidate) => oCandidate.saleId === oSale.id)) {
-      // The piece already had these: they go back to it; the ones made for the order and not started go away
-      if (setLinked.has(oPrint.id)) {
-        const { saleId: _sSale, ...oRest } = oPrint
-        await oDataStore.upsert('prints', touch(oRest as typeof oPrint))
-      } else if (oPrint.status === 'Pendiente') await oDataStore.remove('prints', oPrint.id)
-    }
-    for (const oMade of oSale.madeToOrder ?? []) {
-      const oProject = oData?.projects.find((oCandidate) => oCandidate.id === oMade.projectId)
-      if (oProject) await oDataStore.upsert('projects', touch<Project>({ ...oProject, units: Math.max(1, oProject.units - oMade.units) }))
-    }
+    // Pieces and prints made for it and not started go too; the rest stay, free of the order
+    const oUndo = undoWork(oSale, oDataStore.oData!)
+    for (const sId of oUndo.aRemovePrints) await oDataStore.remove('prints', sId)
+    for (const sId of oUndo.aRemoveProjects) await oDataStore.remove('projects', sId)
+    for (const oPrint of oUndo.aPrints) await oDataStore.upsert('prints', oPrint)
+    for (const oProject of oUndo.aProjects) await oDataStore.upsert('projects', oProject)
     await oDataStore.remove('sales', oSale.id)
   }
   await oDataStore.remove('orders', oOrder.id)
@@ -291,7 +287,7 @@ async function deleteOrder(oOrder: Order) {
 }
 const iPendingWork = (oOrder: Order) => {
   const oSale = saleOf(oOrder)
-  return oSale ? (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.saleId === oSale.id && oPrint.status === 'Pendiente' && !oSale.linkedPrints?.includes(oPrint.id)).length : 0
+  return oSale && oDataStore.oData ? undoWork(oSale, oDataStore.oData).aRemovePrints.length : 0
 }
 const saleOf = (oOrder: Order) => aSales.value.find((oSale) => oSale.id === oOrder.saleId)
 

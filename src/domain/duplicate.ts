@@ -2,9 +2,22 @@
    copied as pending prints with their times, grams, proposed spools, plate
    pictures and link, so a piece is repeated without typing its plates again. */
 
-import { partTemplates } from './orderWork'
 import { createRecord } from './records'
 import type { IsoDate, Print, Project } from './types'
+
+const bLost = (oPrint: Pick<Print, 'status'>) => oPrint.status === 'Fallida' || oPrint.status === 'Cancelada'
+
+/** One template per part of a piece (by plate, or by title when it has none): its latest print that did not fail. */
+export function partTemplates(aParts: Print[]): { aTemplates: Print[]; iSets: number } {
+  const mByPart = new Map<string, Print[]>()
+  for (const oPart of [...aParts].sort((oLeft, oRight) => oLeft.createdAt.localeCompare(oRight.createdAt))) {
+    if (bLost(oPart)) continue
+    const sKey = oPart.plateIndex !== undefined ? `plate:${oPart.plateIndex}` : `title:${oPart.title}`
+    mByPart.set(sKey, [...(mByPart.get(sKey) ?? []), oPart])
+  }
+  const aGroups = [...mByPart.values()]
+  return { aTemplates: aGroups.map((aGroup) => aGroup[aGroup.length - 1]), iSets: Math.max(1, ...aGroups.map((aGroup) => aGroup.length)) }
+}
 
 export type DuplicateSource = { sKind: 'project'; oProject: Project } | { sKind: 'print'; oPrint: Print }
 
@@ -19,6 +32,7 @@ function pendingCopy(oTemplate: Print, sProjectId: string, sToday: IsoDate): Pri
     completedPct: _iPct,
     startedAt: _sStarted,
     saleId: _sSale,
+    saleLine: _sLine,
     notes: _sNotes,
     designer: _sDesigner,
     license: _sLicense,

@@ -107,13 +107,13 @@ const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
   if (!oDraft.value) return
   oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
 }
-const INBOX_VERSION = 6
+const INBOX_VERSION = 7
 /* What an older inbox lacks; it still takes orders */
 const INBOX_FEATURES: [number, string][] = [
   [3, 'el avance de «Tus pedidos»'],
   [4, '«Solicitar pieza»'],
   [5, 'el teléfono y la dirección guardados en los pedidos'],
-  [6, 'el avance por pieza en «Tus pedidos»'],
+  [7, 'el avance por pieza en «Tus pedidos»'],
 ]
 const missingFeatures = (iVersion: number) => {
   const aMissing = INBOX_FEATURES.filter(([iSince]) => iVersion < iSince).map(([, sFeature]) => sFeature)

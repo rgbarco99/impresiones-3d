@@ -99,8 +99,8 @@ export interface Print extends BaseRecord {
   colors?: string[]
   notes?: string
   projectId?: string // part of a print in several parts
-  saleId?: string // printed for this sale (a shop order made to order): its progress shows in «Tus pedidos»
-  saleLine?: string // line of that sale it is made for (since 13/12/2026; older prints are matched by piece)
+  saleId?: string // a single print made for this sale (a part of a piece never has it: the piece does)
+  saleLine?: string // line of that sale
   plateIndex?: number // plate number in the .3mf
   rates?: FrozenRates
 }
@@ -154,6 +154,8 @@ export interface Project extends BaseRecord {
   commercialUse?: boolean
   plates?: Plate[] // planned plates, filled by the .3mf importer (phase 2)
   tracked?: boolean // a project, listed in Proyectos: created there or from Impresiones («Crear proyecto»), or taken by an order
+  saleId?: string // the order (its sale) this piece is made for: the piece holds it, its parts never do
+  saleLine?: string // line of that sale
 }
 
 /* ── Maintenance ──────────────────────────────────────────────────── */
@@ -386,14 +388,7 @@ export interface SaleLine {
   suggestedPrice: number // per unit, by the tier rule when the line was set
   unitCost: number // real cost per unit, frozen when the line was set
   handMinutes: number // extra hands-on minutes per unit
-  plan?: LinePlan // shop order accepted: units from the ready stock and units made for it
-}
-
-/** Where the units of an order line come from, fixed when the order is accepted. */
-export interface LinePlan {
-  stock: number // handed from the units ready for sale
-  make: number // made for the order: whole sets of parts or whole prints, so it can exceed what is missing
-  perSet: number // units one set of parts (or one print) makes
+  fromStock?: number // shop order accepted: units handed from the ones ready for sale; the rest come from the pieces and prints made for the line
 }
 
 export interface SaleExtra {
@@ -408,8 +403,9 @@ export interface Sale extends BaseRecord {
   circle: CircleKey // tier the prices came from
   assemblyStartedAt?: IsoDateTime // «En montaje» for the customer until assemblyEndedAt
   assemblyEndedAt?: IsoDateTime
-  madeToOrder?: { projectId: string; units: number }[] // pieces whose complete units grew for this order (undone if it is deleted)
-  linkedPrints?: string[] // prints the piece already had, taken for this order (unlinked, not deleted, if it is deleted)
+  madeToOrder?: { projectId: string; units: number }[] // before 14/12/2026: units added to a piece for this order (undone if it is deleted)
+  madePieces?: string[] // pieces created for this order (removed with it while nothing of them is printed)
+  linkedPrints?: string[] // single prints still to be made, taken for this order (unlinked, not deleted, if it is deleted)
   commissionPct: number // platform commission of that tier, frozen
   status: SaleStatus
   paid: boolean

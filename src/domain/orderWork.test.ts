@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { lineWork } from './orderLines'
-import { workForOrder } from './orderWork'
+import { undoWork, workForOrder } from './orderWork'
 import type { GalleryEntry, Order, Print, Project, Quote, Sale } from './types'
 
 const sNow = '2026-12-12T10:00:00Z'
@@ -30,18 +30,18 @@ describe('work for an order made to order', () => {
   it('copies the print as pending for the sale, and the sale counts against the new print', () => {
     const oWork = workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 2, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 2 }]), oData, '2026-12-12')
     expect(oWork.aPrints).toHaveLength(1)
-    expect(oWork.aPrints[0]).toMatchObject({ title: 'Llavero Ghostface (x4)', status: 'Pendiente', units: 4, saleId: 's1', date: '2026-12-12', notes: 'Para el pedido P-ABCDE' })
+    expect(oWork.aPrints[0]).toMatchObject({ title: 'Llavero Ghostface (x4)', status: 'Pendiente', units: 4, saleId: 's1', saleLine: 'l0', date: '2026-12-12' })
     expect(oWork.aPrints[0]).not.toHaveProperty('rates')
     expect(oWork.aPrints[0]).not.toHaveProperty('startedAt')
-    expect(oWork.oSale.lines[0].printId).toBe(oWork.aPrints[0].id)
+    expect(oWork.oSale.lines[0]).toMatchObject({ printId: oWork.aPrints[0].id, fromStock: 0 })
   })
   it('prints as many plates as the units need', () => {
     const oWork = workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 9, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 9 }]), oData, '2026-12-12')
     expect(oWork.aPrints).toHaveLength(3)
     // 3 plates of 4 for 9: 3 more than ordered
-    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 12, perSet: 4 })
+    expect(lineWork(oWork.oSale, oWork.oSale.lines[0], { prints: oWork.aPrints, projects: [] })).toMatchObject({ iMake: 12, iSurplus: 3 })
   })
-  it('takes what is ready and makes the rest, line by line', () => {
+  it('takes what is ready and makes a new piece for the rest, line by line', () => {
     const oWork = workForOrder(
       order([
         { itemId: 'g-ready', title: 'Llavero', qty: 5, unitPrice: 3 },
@@ -51,34 +51,36 @@ describe('work for an order made to order', () => {
       oData,
       '2026-12-12',
     )
-    expect(oWork.oSale.lines.map((oLine) => oLine.plan)).toEqual([
-      { stock: 3, make: 4, perSet: 4 },
-      { stock: 0, make: 2, perSet: 1 },
+    expect(oWork.oSale.lines.map((oLine) => oLine.fromStock)).toEqual([3, 0])
+    // Two busts, each a piece of its own made for the line; its parts hold no order
+    expect(oWork.aProjects.map((oPiece) => [oPiece.name, oPiece.units, oPiece.saleId, oPiece.saleLine, oPiece.tracked])).toEqual([
+      ['Busto (1 de 2)', 1, 's1', 'l1', true],
+      ['Busto (2 de 2)', 1, 's1', 'l1', true],
     ])
-    expect(oWork.aPrints.map((oPrint) => [oPrint.saleLine, oPrint.projectId ?? '', oPrint.title])).toEqual([
-      ['l0', '', 'Llavero Ghostface (x4)'],
-      ['l1', 'busto', 'Cabeza'],
-      ['l1', 'busto', 'Cuerpo'],
-      ['l1', 'busto', 'Cabeza'],
-      ['l1', 'busto', 'Cuerpo'],
+    expect(oWork.oSale.madePieces).toEqual(oWork.aProjects.map((oPiece) => oPiece.id))
+    expect(oWork.aPrints.map((oPrint) => [oPrint.projectId ?? '', oPrint.title, oPrint.saleId ?? ''])).toEqual([
+      ['', 'Llavero Ghostface (x4)', 's1'],
+      [oWork.aProjects[0].id, 'Cabeza', ''],
+      [oWork.aProjects[0].id, 'Cuerpo', ''],
+      [oWork.aProjects[1].id, 'Cabeza', ''],
+      [oWork.aProjects[1].id, 'Cuerpo', ''],
     ])
   })
-  it('makes a new set of parts for a piece and adds its complete units', () => {
+  it('leaves the piece of the card as it was', () => {
     const oWork = workForOrder(order([{ itemId: 'g-busto', title: 'Busto', qty: 1, unitPrice: 20 }]), sale([{ source: 'project', projectId: 'busto' }]), oData, '2026-12-12')
-    expect(oWork.aPrints.map((oPrint) => [oPrint.title, oPrint.plateIndex, oPrint.projectId])).toEqual([
-      ['Cabeza', 1, 'busto'],
-      ['Cuerpo', 2, 'busto'],
+    expect(oWork.aProjects).toHaveLength(1)
+    expect(oWork.aProjects[0]).toMatchObject({ name: 'Busto', units: 1, saleId: 's1', saleLine: 'l0' })
+    expect(oWork.aProjects[0].id).not.toBe('busto')
+    expect(oWork.aPrints.map((oPrint) => [oPrint.title, oPrint.plateIndex, oPrint.status])).toEqual([
+      ['Cabeza', 1, 'Pendiente'],
+      ['Cuerpo', 2, 'Pendiente'],
     ])
-    expect(oWork.aProjects).toEqual([{ ...oBusto, units: 2, tracked: true }])
-    expect(oWork.oSale.madeToOrder).toEqual([{ projectId: 'busto', units: 1 }])
-    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 1, perSet: 1 })
-    expect(oWork.aPrints.every((oPrint) => oPrint.saleLine === 'l0')).toBe(true)
   })
   it('creates nothing for the units ready in the quote', () => {
     const oWork = workForOrder(order([{ itemId: 'g-ready', title: 'Llavero', qty: 3, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 3 }]), oData, '2026-12-12')
     expect(oWork.aPrints).toHaveLength(0)
-    expect(oWork.oSale.lines[0].printId).toBe('llavero')
-    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 3, make: 0, perSet: 1 })
+    expect(oWork.aProjects).toHaveLength(0)
+    expect(oWork.oSale.lines[0]).toMatchObject({ printId: 'llavero', fromStock: 3 })
   })
 })
 
@@ -92,33 +94,54 @@ describe('a piece being made when its order arrives', () => {
   const oPlant = { id: 'planta', createdAt: sNow, updatedAt: sNow, name: 'Planta', units: 1 } as Project
   const oPlantData = { ...oData, prints: aPlant, projects: [oPlant], gallery: [card('g-planta', { projectId: 'planta', published: false, privateCode: 'ABCDEFGH' })] }
   const plantOrder = (iQty: number) => order([{ itemId: 'g-planta', title: 'Planta', qty: iQty, unitPrice: 40 }])
-  it('takes its parts for the order instead of printing another set', () => {
+  it('the order takes the piece itself; its parts stay as they are', () => {
     const oWork = workForOrder(plantOrder(1), sale([{ source: 'project', projectId: 'planta' }]), oPlantData, '2026-12-12')
-    expect(oWork.aPrints.map((oPrint) => [oPrint.id, oPrint.saleId])).toEqual([
-      ['cabeza', 's1'],
-      ['hojas', 's1'],
-      ['maceta', 's1'],
-    ])
-    expect(oWork.aProjects).toEqual([{ ...oPlant, tracked: true }])
-    expect(oWork.oSale.linkedPrints).toEqual(['cabeza', 'hojas', 'maceta'])
-    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 1, perSet: 1 })
-    expect(oWork.oSale.madeToOrder).toBeUndefined()
-    // One plant: the parts it already had, one of three done and one printing
-    expect(lineWork(oWork.oSale, oWork.oSale.lines[0], oWork.aPrints)).toMatchObject({ iUnits: 1, iReady: 0, oCurrent: { iDone: 1, iTotal: 3, bRunning: true } })
+    expect(oWork.aPrints).toEqual([])
+    expect(oWork.aProjects).toHaveLength(1)
+    expect(oWork.aProjects[0]).toMatchObject({ id: 'planta', saleId: 's1', saleLine: 'l0', tracked: true })
+    expect(oWork.oSale.madePieces).toBeUndefined()
+    // One plant: one of three plates done and one printing
+    expect(lineWork(oWork.oSale, oWork.oSale.lines[0], { prints: aPlant, projects: oWork.aProjects })).toMatchObject({ iUnits: 1, iReady: 0, oCurrent: { iDone: 1, iTotal: 3, bRunning: true } })
   })
-  it('adds a new set for the units beyond the piece being made', () => {
+  it('makes a new piece for the units beyond the one being made', () => {
     const oWork = workForOrder(plantOrder(2), sale([{ source: 'project', projectId: 'planta' }]), oPlantData, '2026-12-12')
-    expect(oWork.aPrints.filter((oPrint) => oPrint.status === 'Pendiente' && !aPlant.some((oOld) => oOld.id === oPrint.id))).toHaveLength(3)
-    expect(oWork.oSale.madeToOrder).toEqual([{ projectId: 'planta', units: 1 }])
+    expect(oWork.aProjects.map((oPiece) => oPiece.id === 'planta')).toEqual([true, false])
+    expect(oWork.aPrints.filter((oPrint) => oPrint.projectId === oWork.aProjects[1].id)).toHaveLength(3)
+    expect(oWork.oSale.madePieces).toEqual([oWork.aProjects[1].id])
   })
-  it('leaves alone a piece already sold to someone', () => {
-    const oSold = { ...oPlantData, prints: aPlant.map((oPrint) => (oPrint.id === 'cabeza' ? { ...oPrint, saleId: 'other' } : oPrint)) }
-    expect(workForOrder(plantOrder(1), sale([{ source: 'project', projectId: 'planta' }]), oSold, '2026-12-12').oSale.linkedPrints).toBeUndefined()
+  it('leaves alone a piece already made for someone', () => {
+    const oSold = { ...oPlantData, projects: [{ ...oPlant, saleId: 'other' }] }
+    const oWork = workForOrder(plantOrder(1), sale([{ source: 'project', projectId: 'planta' }]), oSold, '2026-12-12')
+    expect(oWork.aProjects.map((oPiece) => oPiece.id === 'planta')).toEqual([false])
   })
   it('takes a pending print for its order', () => {
     const oPending = { ...oData, prints: [makePrint({ id: 'llavero', title: 'Llavero', units: 4, status: 'Pendiente' })] }
     const oWork = workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 2, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 2 }]), oPending, '2026-12-12')
     expect(oWork.aPrints.map((oPrint) => [oPrint.id, oPrint.saleId])).toEqual([['llavero', 's1']])
     expect(oWork.oSale.lines[0].printId).toBe('llavero')
+  })
+})
+
+describe('deleting the sale of an order', () => {
+  it('removes new pieces with nothing printed and frees the rest', () => {
+    const oWork = workForOrder(
+      order([{ itemId: 'g-busto', title: 'Busto', qty: 2, unitPrice: 20 }]),
+      sale([{ source: 'project', projectId: 'busto', units: 2 }]),
+      oData,
+      '2026-12-12',
+    )
+    const [oFirst, oSecond] = oWork.aProjects
+    const aPrints = oWork.aPrints.map((oPrint) => (oPrint.projectId === oFirst.id ? { ...oPrint, status: 'OK' as const } : oPrint))
+    const oUndo = undoWork(oWork.oSale, { prints: aPrints, projects: oWork.aProjects })
+    expect(oUndo.aRemoveProjects).toEqual([oSecond.id])
+    expect(oUndo.aRemovePrints).toEqual(aPrints.filter((oPrint) => oPrint.projectId === oSecond.id).map((oPrint) => oPrint.id))
+    expect(oUndo.aProjects.map((oPiece) => [oPiece.id, oPiece.saleId])).toEqual([[oFirst.id, undefined]])
+  })
+  it('a piece the order took stays, without the order', () => {
+    const oPiece = { id: 'planta', createdAt: sNow, updatedAt: sNow, name: 'Planta', units: 1, saleId: 's1', saleLine: 'l0', tracked: true } as Project
+    const oUndo = undoWork({ id: 's1' }, { prints: [], projects: [oPiece] })
+    expect(oUndo.aRemoveProjects).toEqual([])
+    expect(oUndo.aProjects[0]).not.toHaveProperty('saleId')
+    expect(oUndo.aProjects[0]).toMatchObject({ tracked: true })
   })
 })

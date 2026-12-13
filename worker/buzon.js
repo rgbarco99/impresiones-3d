@@ -3,98 +3,65 @@ Generado desde worker/src/index.ts con «npm run build:worker»; instrucciones e
 Variables: GITHUB_TOKEN (secreto), GITHUB_REPO, ALLOWED_ORIGINS. */
 // src/domain/orderLines.ts
 var bLost = (oPrint) => oPrint.status === "Fallida" || oPrint.status === "Cancelada";
-var partKey = (oPrint) => `${oPrint.plateIndex ?? oPrint.title}`;
-/** Prints made for one line of the sale. */
-function linePrints(oSale, oLine, aPrints) {
-	return aPrints.filter((oPrint) => {
-		if (oPrint.saleId !== oSale.id) return false;
-		if (oPrint.saleLine) return oPrint.saleLine === oLine.id;
-		if (oSale.lines.length === 1) return true;
-		return oLine.projectId ? oPrint.projectId === oLine.projectId : !oPrint.projectId;
-	});
-}
-/** Most attempts that did not fail of any one part: the sets of parts under way or made. */
-function setsIn(aPrints) {
-	const mLive = /* @__PURE__ */ new Map();
-	for (const oPrint of aPrints) if (!bLost(oPrint)) mLive.set(partKey(oPrint), (mLive.get(partKey(oPrint)) ?? 0) + 1);
-	return Math.max(0, ...mLive.values());
-}
-/** The line's plan; lines accepted before plans existed get one worked out from their prints. */
-function linePlan(oSale, oLine, aLinePrints) {
-	if (oLine.plan) return oLine.plan;
-	const iUnits = Math.max(0, oLine.units || 0);
-	if (!aLinePrints.length) return {
-		stock: iUnits,
-		make: 0,
-		perSet: 1
-	};
-	if (oLine.projectId) {
-		const iMadeUnits = (oSale.madeToOrder ?? []).filter((oMade) => oMade.projectId === oLine.projectId).reduce((iSum, oMade) => iSum + oMade.units, 0);
-		const bLinked = aLinePrints.some((oPrint) => oSale.linkedPrints?.includes(oPrint.id));
-		const iNewSets = setsIn(aLinePrints) - (bLinked ? 1 : 0);
-		const iPerSet = iMadeUnits && iNewSets > 0 ? Math.max(1, Math.round(iMadeUnits / iNewSets)) : 1;
-		const iMake = iMadeUnits + (bLinked ? iPerSet : 0);
-		return {
-			stock: Math.max(0, iUnits - iMake),
-			make: iMake,
-			perSet: iPerSet
-		};
+/** Made for this line: assigned to the sale and the line (or to the only line of an older sale). */
+var forLine = (oItem, oSale, oLine) => oItem.saleId === oSale.id && (oItem.saleLine ? oItem.saleLine === oLine.id : oSale.lines.length === 1);
+function pieceWork(oPiece, aPrints) {
+	const mDone = /* @__PURE__ */ new Map();
+	let bRunning = false;
+	for (const oPrint of aPrints) {
+		if (oPrint.projectId !== oPiece.id || bLost(oPrint)) continue;
+		const sKey = `${oPrint.plateIndex ?? oPrint.title}`;
+		mDone.set(sKey, (mDone.get(sKey) ?? false) || oPrint.status === "OK");
+		bRunning ||= oPrint.status === "En curso";
 	}
-	const iPerSet = Math.max(1, aLinePrints[0].units || 1);
-	const iMake = (aLinePrints.filter((oPrint) => !bLost(oPrint)).length || aLinePrints.length) * iPerSet;
+	const iDone = [...mDone.values()].filter(Boolean).length;
 	return {
-		stock: Math.max(0, iUnits - iMake),
-		make: iMake,
-		perSet: iPerSet
+		sId: oPiece.id,
+		sName: oPiece.name,
+		bPiece: true,
+		iUnits: Math.max(1, oPiece.units || 1),
+		bDone: mDone.size > 0 && iDone === mDone.size,
+		iDone,
+		iTotal: mDone.size,
+		bRunning
 	};
 }
-function lineWork(oSale, oLine, aPrints) {
-	const aLinePrints = linePrints(oSale, oLine, aPrints);
-	const oPlan = linePlan(oSale, oLine, aLinePrints);
+var printWork = (oPrint) => ({
+	sId: oPrint.id,
+	sName: oPrint.title,
+	bPiece: false,
+	iUnits: Math.max(1, oPrint.units || 1),
+	bDone: oPrint.status === "OK",
+	iDone: Number(oPrint.status === "OK"),
+	iTotal: 1,
+	bRunning: oPrint.status === "En curso"
+});
+function lineWork(oSale, oLine, oData) {
+	const aItems = [...oData.projects.filter((oPiece) => forLine(oPiece, oSale, oLine)).map((oPiece) => pieceWork(oPiece, oData.prints)), ...oData.prints.filter((oPrint) => !oPrint.projectId && !bLost(oPrint) && forLine(oPrint, oSale, oLine)).map(printWork)];
 	const iUnits = Math.max(0, oLine.units || 0);
-	const iSets = oPlan.make > 0 ? Math.ceil(oPlan.make / Math.max(1, oPlan.perSet)) : 0;
-	let iSetsDone = 0;
-	let iPlates = 1;
-	let oCurrent;
-	const bRunning = aLinePrints.some((oPrint) => oPrint.status === "En curso");
-	if (oLine.projectId) {
-		const mDone = /* @__PURE__ */ new Map();
-		for (const oPrint of aLinePrints) mDone.set(partKey(oPrint), (mDone.get(partKey(oPrint)) ?? 0) + Number(oPrint.status === "OK"));
-		iPlates = Math.max(1, mDone.size);
-		iSetsDone = mDone.size ? Math.min(iSets, ...mDone.values()) : 0;
-		if (iSetsDone < iSets) oCurrent = {
-			iDone: [...mDone.values()].filter((iDone) => iDone > iSetsDone).length,
-			iTotal: iPlates,
-			bRunning
-		};
-	} else {
-		iSetsDone = Math.min(iSets, aLinePrints.filter((oPrint) => oPrint.status === "OK").length);
-		if (iSetsDone < iSets && bRunning) oCurrent = {
-			iDone: 0,
-			iTotal: 1,
-			bRunning
-		};
-	}
-	const iMadeDone = Math.min(oPlan.make, iSetsDone * oPlan.perSet);
+	const iMake = aItems.reduce((iSum, oItem) => iSum + oItem.iUnits, 0);
+	const iFromStock = Math.min(iUnits, Math.max(0, oLine.fromStock ?? (iMake ? iUnits - iMake : iUnits)));
+	const iMadeDone = aItems.filter((oItem) => oItem.bDone).reduce((iSum, oItem) => iSum + oItem.iUnits, 0);
+	const aOpen = aItems.filter((oItem) => !oItem.bDone);
+	const oCurrent = aOpen.find((oItem) => oItem.bRunning || oItem.iDone > 0) ?? aOpen[0];
 	return {
 		sLineId: oLine.id,
 		sTitle: oLine.title,
 		iUnits,
-		oPlan,
-		iReady: Math.min(iUnits, oPlan.stock + iMadeDone),
-		iSurplus: Math.max(0, oPlan.stock + oPlan.make - iUnits),
-		iSurplusReady: Math.max(0, oPlan.stock + iMadeDone - iUnits),
-		iSets,
-		iSetsDone,
-		iPlates,
-		...oCurrent ? { oCurrent } : {},
-		aPrints: aLinePrints
+		iFromStock,
+		iMake,
+		iReady: Math.min(iUnits, iFromStock + iMadeDone),
+		iSurplus: Math.max(0, iFromStock + iMake - iUnits),
+		iSurplusReady: Math.max(0, iFromStock + iMadeDone - iUnits),
+		aItems,
+		...oCurrent ? { oCurrent } : {}
 	};
 }
-/** Work behind every line of a sale; empty for sales that are not from a shop order and have no prints made for them. */
-function saleWork(oSale, aPrints) {
-	if (!oSale.orderId && !aPrints.some((oPrint) => oPrint.saleId === oSale.id)) return [];
-	return (oSale.lines ?? []).map((oLine) => lineWork(oSale, oLine, aPrints));
+/** Work behind every line of a sale; empty for sales that are not from a shop order and have nothing made for them. */
+function saleWork(oSale, oData) {
+	const bAssigned = oData.projects.some((oPiece) => oPiece.saleId === oSale.id) || oData.prints.some((oPrint) => !oPrint.projectId && oPrint.saleId === oSale.id);
+	if (!oSale.orderId && !bAssigned) return [];
+	return (oSale.lines ?? []).map((oLine) => lineWork(oSale, oLine, oData));
 }
 // src/domain/bambuColors.ts
 var BAMBU_LINES = [
@@ -3122,26 +3089,26 @@ function checkRequest(oRequest, oContext) {
 	};
 }
 /** Where an accepted order stands: its sale, the assembly started by hand and, line by line, the units made for it. */
-function acceptedState(oSale, aPrints) {
+function acceptedState(oSale, oWork) {
 	if (oSale?.status === "Entregada") return { sState: "delivered" };
 	if (oSale?.status === "Lista") return { sState: "ready" };
-	const aWork = oSale ? saleWork(oSale, aPrints) : [];
-	const aItems = aWork.map((oWork) => ({
-		ready: oWork.iReady,
-		...oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits ? { plates: {
-			done: oWork.oCurrent.iDone,
-			total: oWork.oCurrent.iTotal
+	const aWork = oSale ? saleWork(oSale, oWork) : [];
+	const aItems = aWork.map((oLine) => ({
+		ready: oLine.iReady,
+		...oLine.oCurrent?.bPiece && oLine.oCurrent.iTotal > 1 && oLine.iReady < oLine.iUnits ? { plates: {
+			done: oLine.oCurrent.iDone,
+			total: oLine.oCurrent.iTotal
 		} } : {},
-		...oWork.oCurrent?.bRunning && oWork.iReady < oWork.iUnits ? { printing: true } : {}
+		...oLine.oCurrent?.bRunning && oLine.iReady < oLine.iUnits ? { printing: true } : {}
 	}));
 	if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return {
 		sState: "assembling",
 		...aItems.length ? { aItems } : {}
 	};
-	const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0);
-	const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0);
-	const bMoving = aWork.some((oWork) => oWork.iSetsDone > 0 || oWork.oCurrent && (oWork.oCurrent.iDone > 0 || oWork.oCurrent.bRunning));
-	const bMadeToOrder = aWork.some((oWork) => oWork.oPlan.make > 0);
+	const iUnits = aWork.reduce((iSum, oLine) => iSum + oLine.iUnits, 0);
+	const iReady = aWork.reduce((iSum, oLine) => iSum + oLine.iReady, 0);
+	const bMoving = aWork.some((oLine) => oLine.aItems.some((oItem) => oItem.bDone || oItem.iDone > 0 || oItem.bRunning));
+	const bMadeToOrder = aWork.some((oLine) => oLine.iMake > 0);
 	if (iUnits > 0 && bMadeToOrder && (bMoving || iReady > 0)) return {
 		sState: "preparing",
 		oProgress: {
@@ -3156,7 +3123,10 @@ function acceptedState(oSale, aPrints) {
 	};
 }
 /** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
-function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
+function customerOrders(sCode, aCustomers, aOrders, aSales, oWork = {
+	prints: [],
+	projects: []
+}) {
 	const oCustomer = customerOfCode(sCode, aCustomers);
 	if (!oCustomer) return null;
 	return aOrders.filter((oOrder) => oOrder.customerId === oCustomer.id).sort((oLeft, oRight) => oRight.createdAt.localeCompare(oLeft.createdAt)).slice(0, 20).map((oOrder) => {
@@ -3176,7 +3146,7 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 			};
 		}
 		const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : void 0;
-		const oAccepted = oOrder.status === "Aceptado" ? acceptedState(oSale, aPrints) : null;
+		const oAccepted = oOrder.status === "Aceptado" ? acceptedState(oSale, oWork) : null;
 		const sState = oOrder.status === "Rechazado" ? "rejected" : oOrder.status === "Nuevo" ? "received" : oAccepted?.sState ?? "accepted";
 		return {
 			number: oOrder.number,
@@ -3195,7 +3165,7 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 	});
 }
 // worker/src/index.ts
-var VERSION = "6";
+var VERSION = "7";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();
@@ -3361,13 +3331,17 @@ async function myOrders(oRequest, oEnv) {
 	} catch {
 		return reply(oRequest, oEnv, 400, { error: "Consulta no válida." });
 	}
-	const [oCustomers, oOrders, oSales, oPrints] = await Promise.all([
+	const [oCustomers, oOrders, oSales, oPrints, oProjects] = await Promise.all([
 		readJson(oEnv, "data/customers.json"),
 		readJson(oEnv, ORDERS_PATH),
 		readJson(oEnv, "data/sales.json"),
-		readJson(oEnv, "data/prints.json")
+		readJson(oEnv, "data/prints.json"),
+		readJson(oEnv, "data/projects.json")
 	]);
-	const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [], oPrints.value?.items ?? []);
+	const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [], {
+		prints: oPrints.value?.items ?? [],
+		projects: oProjects.value?.items ?? []
+	});
 	if (!aOrders) return reply(oRequest, oEnv, 403, { error: "Invitación no válida." });
 	return reply(oRequest, oEnv, 200, { orders: aOrders });
 }

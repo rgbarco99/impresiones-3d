@@ -2,7 +2,7 @@
 /* One sale: customer and tier, what is sold, delivery and payment. Each line
    takes the price of the customer's tier unless one is typed; its real cost
    is frozen when the line is set, so past profit does not change later. */
-import { mdiClose, mdiContentCopy, mdiDelete, mdiPlus } from '@mdi/js'
+import { mdiClose, mdiContentCopy, mdiDelete, mdiFolderArrowRightOutline, mdiPlus } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -10,8 +10,8 @@ import { useLookups } from '../composables/useLookups'
 import { useOpenGuard } from '../composables/useOpenGuard'
 import type { SellFrom } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
-import { PRINT_STATUS_COLOR } from '../domain/options'
-import { lineLabel, saleWork, type LineWork } from '../domain/orderLines'
+import { lineLabel, saleWork, type ItemWork, type LineWork } from '../domain/orderLines'
+import { undoWork } from '../domain/orderWork'
 import { failureRate, pricingOf, tierLabel, type CircleKey } from '../domain/pricing'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import {
@@ -53,30 +53,34 @@ const oDraft = ref<Sale | null>(null)
    fee and discount are fixed; delivery, payment, dates and notes stay open. */
 const oFromOrder = computed(() => (oDraft.value?.orderId ? oDataStore.oData?.orders.find((oOrder) => oOrder.id === oDraft.value?.orderId) ?? null : null))
 const bFromOrder = computed(() => !!oDraft.value?.orderId)
-/* Prints made for this order and how far they are */
-/* Line by line: units from stock, sets or prints made for it and how far they are */
+/* Line by line: units from stock, and the pieces and prints made for it with how far they are */
 const aLineWork = computed<LineWork[]>(() => {
-  const oSale = oDataStore.oData?.sales.find((oCandidate) => oCandidate.id === oDraft.value?.id)
-  return oSale ? saleWork(oSale, oDataStore.oData?.prints ?? []) : []
+  const oData = oDataStore.oData
+  const oSale = oData?.sales.find((oCandidate) => oCandidate.id === oDraft.value?.id)
+  return oSale && oData ? saleWork(oSale, oData) : []
 })
 const planText = (oWork: LineWork): string => {
-  const { stock: iStock, make: iMake, perSet: iPerSet } = oWork.oPlan
+  const iPieces = oWork.aItems.filter((oItem) => oItem.bPiece).length
+  const iPrints = oWork.aItems.length - iPieces
   const aBits: string[] = []
-  if (iStock) aBits.push(`${iStock} de las listas para vender`)
-  if (iMake) {
-    const bPiece = oWork.iPlates > 1 || !!oDataStore.oData?.sales.find((oSale) => oSale.id === oDraft.value?.id)?.lines.find((oLine) => oLine.id === oWork.sLineId)?.projectId
-    const sWhat = bPiece ? (oWork.iSets === 1 ? 'juego de placas' : 'juegos de placas') : oWork.iSets === 1 ? 'impresión' : 'impresiones'
-    aBits.push(`${oWork.iSets} ${sWhat} para el pedido${iPerSet > 1 ? ` (${iPerSet} por ${bPiece ? 'juego' : 'placa'})` : ''}`)
-  }
+  if (oWork.iFromStock) aBits.push(`${oWork.iFromStock} de las listas para vender`)
+  if (iPieces) aBits.push(`${iPieces} ${iPieces === 1 ? 'pieza' : 'piezas'} para el pedido`)
+  if (iPrints) aBits.push(`${iPrints} ${iPrints === 1 ? 'impresión' : 'impresiones'} para el pedido`)
   if (oWork.iSurplus) aBits.push(`sobran ${oWork.iSurplus}, que pasan a listas para vender al terminar`)
   return aBits.join(' · ')
 }
-const oRouter = useRouter()
-const goToProject = (sProjectId: string) => {
-  bOpen.value = false
-  void oRouter.push({ path: '/proyectos', query: { pieza: sProjectId } })
+const itemText = (oItem: ItemWork) => {
+  if (oItem.bDone) return 'hecha'
+  if (oItem.bPiece) return `${oItem.iDone} de ${oItem.iTotal} placas`
+  return oItem.bRunning ? 'imprimiéndose' : 'pendiente'
 }
-const projectOfLine = (sLineId: string) => oDraft.value?.lines.find((oLine) => oLine.id === sLineId)?.projectId
+const oRouter = useRouter()
+/* A piece made for the order opens in Proyectos */
+const goToPiece = (oItem: ItemWork) => {
+  if (!oItem.bPiece) return
+  bOpen.value = false
+  void oRouter.push({ path: '/proyectos', query: { pieza: oItem.sId } })
+}
 const bExisting = computed(() => !!oDataStore.oData?.sales.some((oSale) => oSale.id === oDraft.value?.id))
 const bConfirm = ref(false)
 const sError = ref('')
@@ -466,6 +470,15 @@ async function save() {
 
 async function remove() {
   if (!oDraft.value) return
+  // Pieces and prints made for it and not started go too; the rest stay, free of the sale
+  const oSaved = oDataStore.oData?.sales.find((oCandidate) => oCandidate.id === oDraft.value?.id)
+  if (oSaved && oDataStore.oData) {
+    const oUndo = undoWork(oSaved, oDataStore.oData)
+    for (const sId of oUndo.aRemovePrints) await oDataStore.remove('prints', sId)
+    for (const sId of oUndo.aRemoveProjects) await oDataStore.remove('projects', sId)
+    for (const oPrint of oUndo.aPrints) await oDataStore.upsert('prints', oPrint)
+    for (const oProject of oUndo.aProjects) await oDataStore.upsert('projects', oProject)
+  }
   await oDataStore.remove('sales', oDraft.value.id)
   bOpen.value = false
 }
@@ -547,11 +560,21 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
             <div class="d-flex align-center flex-wrap ga-2">
               <span class="font-weight-medium">{{ oWork.sTitle }}<template v-if="oWork.iUnits > 1"> ×{{ oWork.iUnits }}</template></span>
               <span class="text-body-2 text-medium-emphasis">{{ lineLabel(oWork) }}</span>
-              <v-btn v-if="projectOfLine(oWork.sLineId)" size="x-small" variant="text" color="primary" @click="goToProject(projectOfLine(oWork.sLineId)!)">Ir al proyecto</v-btn>
             </div>
             <div v-if="planText(oWork)" class="text-caption text-medium-emphasis">{{ planText(oWork) }}</div>
-            <div v-if="oWork.aPrints.length" class="d-flex flex-wrap ga-1 mt-1">
-              <v-chip v-for="oPrint in oWork.aPrints" :key="oPrint.id" size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPrint.status]">{{ oPrint.title }} · {{ oPrint.status }}</v-chip>
+            <div v-if="oWork.aItems.length" class="d-flex flex-wrap ga-1 mt-1">
+              <v-chip
+                v-for="oItem in oWork.aItems"
+                :key="oItem.sId"
+                size="small"
+                variant="tonal"
+                :color="oItem.bDone ? 'success' : oItem.bRunning ? 'info' : undefined"
+                :prepend-icon="oItem.bPiece ? mdiFolderArrowRightOutline : undefined"
+                :title="oItem.bPiece ? 'Ir al proyecto' : undefined"
+                @click="goToPiece(oItem)"
+              >
+                {{ oItem.sName }} · {{ itemText(oItem) }}
+              </v-chip>
             </div>
           </div>
           <div v-if="oDraft.assemblyStartedAt" class="text-body-2">{{ oDraft.assemblyEndedAt ? 'Montaje terminado' : 'En montaje' }}</div>

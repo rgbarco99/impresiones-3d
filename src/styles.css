@@ -94,6 +94,10 @@ html {
 .editor__status {
   flex: 0 0 180px;
 }
+/* The order a piece or single print is made for, next to its status */
+.editor__order {
+  flex: 0 0 230px;
+}
 .editor__grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 348px;
@@ -129,6 +133,10 @@ html {
   .editor__status {
     flex: 1 1 100%;
     order: 3;
+  }
+  .editor__order {
+    flex: 1 1 100%;
+    order: 4;
   }
   .editor__actions {
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom));

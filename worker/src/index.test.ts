@@ -142,7 +142,7 @@ describe('order inbox', () => {
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '6', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '7', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
   })
@@ -165,15 +165,18 @@ describe('order inbox', () => {
             { ...oOrder('dddd', 'Nuevo'), customerId: 'otro' },
             oOrder('eeeee', 'Aceptado', { saleId: 's2' }),
             oOrder('ffffff', 'Aceptado', { saleId: 's3' }),
+            oOrder('ggggggg', 'Aceptado', { saleId: 's4', items: [{ itemId: 'planta', title: 'Planta', qty: 1, unitPrice: 40 }] }),
           ],
         },
         'data/sales.json': {
           schemaVersion: 1,
           items: [
             { id: 's1', status: 'Lista', lines: [] },
-            // Two units, one print each (a sale from before line plans: worked out from its prints)
+            // Two units, one print each (a sale from before fromStock: worked out from its prints)
             { id: 's2', status: 'Encargada', orderId: 'eeeee', lines: [{ id: 'l0', source: 'print', title: 'Soporte', units: 2 }] },
             { id: 's3', status: 'Encargada', assemblyStartedAt: '2026-12-12T09:00:00Z', lines: [] },
+            // A piece in parts made for the order: the piece holds the order, its plates give the progress
+            { id: 's4', status: 'Encargada', orderId: 'ggggggg', lines: [{ id: 'l0', source: 'project', projectId: 'planta', title: 'Planta', units: 1, fromStock: 0 }] },
           ],
         },
         'data/prints.json': {
@@ -181,8 +184,12 @@ describe('order inbox', () => {
           items: [
             { id: 'x1', saleId: 's2', status: 'OK', title: 'Base', createdAt: '' },
             { id: 'x2', saleId: 's2', status: 'Pendiente', title: 'Logo', createdAt: '' },
+            { id: 'y1', projectId: 'planta-2', plateIndex: 1, status: 'OK', title: 'Cabeza', createdAt: '' },
+            { id: 'y2', projectId: 'planta-2', plateIndex: 2, status: 'En curso', title: 'Hojas', createdAt: '' },
+            { id: 'y3', projectId: 'planta-2', plateIndex: 3, status: 'Pendiente', title: 'Maceta', createdAt: '' },
           ],
         },
+        'data/projects.json': { schemaVersion: 1, items: [{ id: 'planta-2', name: 'Planta', units: 1, saleId: 's4', saleLine: 'l0' }] },
       }).fnFetch,
     )
     const ask = (sCode: string) =>
@@ -191,14 +198,16 @@ describe('order inbox', () => {
     expect(oResponse.status).toBe(200)
     const { orders: aOrders } = (await oResponse.json()) as { orders: { number: string; state: string; reply?: string; progress?: unknown; items: { itemId: string }[] }[] }
     expect(aOrders.map((oItem) => [oItem.number, oItem.state, oItem.reply ?? oItem.progress])).toEqual([
+      ['P-GGGGGGG', 'preparing', { done: 0, total: 1 }],
       ['P-FFFFFF', 'assembling', undefined],
       ['P-EEEEE', 'preparing', { done: 1, total: 2 }],
       ['P-CCC', 'received', undefined],
       ['P-BB', 'ready', undefined],
       ['P-A', 'rejected', 'Sin ese color'],
     ])
-    expect(aOrders[0].items[0].itemId).toBe('soporte')
-    expect(aOrders[1].items[0]).toMatchObject({ itemId: 'soporte', qty: 2, ready: 1 })
+    expect(aOrders[0].items[0]).toMatchObject({ itemId: 'planta', qty: 1, ready: 0, plates: { done: 1, total: 3 }, printing: true })
+    expect(aOrders[1].items[0].itemId).toBe('soporte')
+    expect(aOrders[2].items[0]).toMatchObject({ itemId: 'soporte', qty: 2, ready: 1 })
     expect((await ask('NOPE-NOPE-NOPE')).status).toBe(403)
   })
 })

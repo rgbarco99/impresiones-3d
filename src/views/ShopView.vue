@@ -199,8 +199,11 @@ const aMyOrders = ref<CustomerOrder[]>([])
 const bByItem = (oMine: CustomerOrder) => oMine.items.some((oThing) => typeof oThing.ready === 'number')
 const sItemStep = (oMine: CustomerOrder, oThing: CustomerOrderItem) => {
   if (typeof oThing.ready !== 'number' || !['accepted', 'preparing', 'assembling'].includes(oMine.state)) return ''
-  const oCurrent = oThing.plates ? { iDone: oThing.plates.done, iTotal: oThing.plates.total, bRunning: !!oThing.printing } : oThing.printing ? { iDone: 0, iTotal: 1, bRunning: true } : undefined
-  return lineLabel({ iUnits: oThing.qty, iReady: oThing.ready, iPlates: oThing.plates?.total ?? 1, oCurrent })
+  const oCurrent =
+    oThing.plates || oThing.printing
+      ? { sId: '', sName: '', bPiece: !!oThing.plates, iUnits: 1, bDone: false, iDone: oThing.plates?.done ?? 0, iTotal: oThing.plates?.total ?? 1, bRunning: !!oThing.printing }
+      : undefined
+  return lineLabel({ iUnits: oThing.qty, iReady: oThing.ready, oCurrent })
 }
 /** Share of the bar: units ready plus the plates done of the unit under way */
 const iBarPct = (oMine: CustomerOrder) => {

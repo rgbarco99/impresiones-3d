@@ -1,127 +1,126 @@
-/* What stands behind each line of a sale: units handed from the ready stock, units made for it
-   (whole sets of parts or whole prints) and how far they are. Prints made for a sale carry
-   saleId and saleLine; prints from before saleLine existed are matched by piece. */
+/* What stands behind each line of a sale: units handed from the ready stock, and the pieces
+   and single prints made for it. The order belongs to the parent: a piece in parts holds its
+   sale and line (Project.saleId, saleLine) and its parts follow it; a single print holds its own. */
 
-import type { Customer, LinePlan, Order, Print, Project, Sale, SaleLine } from './types'
+import type { Customer, Order, Print, Project, Sale, SaleLine } from './types'
 
-export type WorkPrint = Pick<Print, 'id' | 'saleId' | 'saleLine' | 'status' | 'projectId' | 'plateIndex' | 'title' | 'units' | 'createdAt' | 'updatedAt'>
-type WorkSale = Pick<Sale, 'id' | 'lines' | 'madeToOrder' | 'linkedPrints'>
-type WorkLine = Pick<SaleLine, 'id' | 'title' | 'units' | 'projectId' | 'printId' | 'plan'>
+export type WorkPrint = Pick<Print, 'id' | 'saleId' | 'saleLine' | 'status' | 'projectId' | 'plateIndex' | 'title' | 'units' | 'createdAt'>
+export type WorkPiece = Pick<Project, 'id' | 'name' | 'units' | 'saleId' | 'saleLine' | 'tracked'>
+export interface WorkData {
+  prints: WorkPrint[]
+  projects: WorkPiece[]
+}
+type WorkSale = Pick<Sale, 'id' | 'lines'>
+type WorkLine = Pick<SaleLine, 'id' | 'title' | 'units' | 'fromStock'>
 
 const bLost = (oPrint: Pick<Print, 'status'>) => oPrint.status === 'Fallida' || oPrint.status === 'Cancelada'
-const partKey = (oPrint: WorkPrint) => `${oPrint.plateIndex ?? oPrint.title}`
 
-/** A piece is a project (listed in Proyectos) once created as one; before the flag, when any part was started or made for an order. */
-export function isTracked(oProject: Pick<Project, 'id' | 'tracked'>, aPrints: Pick<Print, 'projectId' | 'status' | 'saleId'>[]): boolean {
+/** A piece is a project (listed in Proyectos) once created as one or made for an order; before the mark, when any part was started. */
+export function isTracked(oProject: Pick<Project, 'id' | 'tracked' | 'saleId'>, aPrints: Pick<Print, 'projectId' | 'status'>[]): boolean {
+  if (oProject.saleId) return true
   if (oProject.tracked !== undefined) return oProject.tracked
-  return aPrints.some((oPrint) => oPrint.projectId === oProject.id && (oPrint.status !== 'Pendiente' || !!oPrint.saleId))
+  return aPrints.some((oPrint) => oPrint.projectId === oProject.id && oPrint.status !== 'Pendiente')
 }
 
-/** Prints made for one line of the sale. */
-export function linePrints(oSale: Pick<Sale, 'id' | 'lines'>, oLine: Pick<SaleLine, 'id' | 'projectId'>, aPrints: WorkPrint[]): WorkPrint[] {
-  return aPrints.filter((oPrint) => {
-    if (oPrint.saleId !== oSale.id) return false
-    if (oPrint.saleLine) return oPrint.saleLine === oLine.id
-    if (oSale.lines.length === 1) return true
-    return oLine.projectId ? oPrint.projectId === oLine.projectId : !oPrint.projectId
-  })
+/** Made for this line: assigned to the sale and the line (or to the only line of an older sale). */
+const forLine = (oItem: Pick<Project, 'saleId' | 'saleLine'>, oSale: WorkSale, oLine: Pick<SaleLine, 'id'>) =>
+  oItem.saleId === oSale.id && (oItem.saleLine ? oItem.saleLine === oLine.id : oSale.lines.length === 1)
+
+/** How far one piece or single print made for an order is. */
+export interface ItemWork {
+  sId: string
+  sName: string
+  bPiece: boolean // a piece in parts (plates), or a single print
+  iUnits: number // complete units it makes
+  bDone: boolean
+  iDone: number // plates with a correct print (a single print: 1 once done)
+  iTotal: number // plates
+  bRunning: boolean
 }
 
-/** Most attempts that did not fail of any one part: the sets of parts under way or made. */
-function setsIn(aPrints: WorkPrint[]): number {
-  const mLive = new Map<string, number>()
-  for (const oPrint of aPrints) if (!bLost(oPrint)) mLive.set(partKey(oPrint), (mLive.get(partKey(oPrint)) ?? 0) + 1)
-  return Math.max(0, ...mLive.values())
-}
-
-/** The line's plan; lines accepted before plans existed get one worked out from their prints. */
-export function linePlan(oSale: WorkSale, oLine: WorkLine, aLinePrints: WorkPrint[]): LinePlan {
-  if (oLine.plan) return oLine.plan
-  const iUnits = Math.max(0, oLine.units || 0)
-  if (!aLinePrints.length) return { stock: iUnits, make: 0, perSet: 1 }
-  if (oLine.projectId) {
-    const iMadeUnits = (oSale.madeToOrder ?? []).filter((oMade) => oMade.projectId === oLine.projectId).reduce((iSum, oMade) => iSum + oMade.units, 0)
-    const bLinked = aLinePrints.some((oPrint) => oSale.linkedPrints?.includes(oPrint.id))
-    const iNewSets = setsIn(aLinePrints) - (bLinked ? 1 : 0)
-    const iPerSet = iMadeUnits && iNewSets > 0 ? Math.max(1, Math.round(iMadeUnits / iNewSets)) : 1
-    const iMake = iMadeUnits + (bLinked ? iPerSet : 0)
-    return { stock: Math.max(0, iUnits - iMake), make: iMake, perSet: iPerSet }
+export function pieceWork(oPiece: WorkPiece, aPrints: WorkPrint[]): ItemWork {
+  const mDone = new Map<string, boolean>()
+  let bRunning = false
+  for (const oPrint of aPrints) {
+    // A failed attempt is not a plate to make: its retry is (as in the piece's own count)
+    if (oPrint.projectId !== oPiece.id || bLost(oPrint)) continue
+    const sKey = `${oPrint.plateIndex ?? oPrint.title}`
+    mDone.set(sKey, (mDone.get(sKey) ?? false) || oPrint.status === 'OK')
+    bRunning ||= oPrint.status === 'En curso'
   }
-  const iPerSet = Math.max(1, aLinePrints[0].units || 1)
-  const iCopies = aLinePrints.filter((oPrint) => !bLost(oPrint)).length || aLinePrints.length
-  const iMake = iCopies * iPerSet
-  return { stock: Math.max(0, iUnits - iMake), make: iMake, perSet: iPerSet }
+  const iDone = [...mDone.values()].filter(Boolean).length
+  return { sId: oPiece.id, sName: oPiece.name, bPiece: true, iUnits: Math.max(1, oPiece.units || 1), bDone: mDone.size > 0 && iDone === mDone.size, iDone, iTotal: mDone.size, bRunning }
 }
+
+const printWork = (oPrint: WorkPrint): ItemWork => ({
+  sId: oPrint.id,
+  sName: oPrint.title,
+  bPiece: false,
+  iUnits: Math.max(1, oPrint.units || 1),
+  bDone: oPrint.status === 'OK',
+  iDone: Number(oPrint.status === 'OK'),
+  iTotal: 1,
+  bRunning: oPrint.status === 'En curso',
+})
 
 export interface LineWork {
   sLineId: string
   sTitle: string
   iUnits: number // ordered
-  oPlan: LinePlan
+  iFromStock: number // handed from the units ready for sale
+  iMake: number // units the pieces and prints made for the line add up to (whole pieces, so it can exceed what is missing)
   iReady: number // units of the order already made, the ones from stock included
   iSurplus: number // units made beyond the order: ready stock once made
   iSurplusReady: number
-  iSets: number // sets of parts (or prints) made for the line
-  iSetsDone: number
-  iPlates: number // plates in one set (1 for a print)
-  oCurrent?: { iDone: number; iTotal: number; bRunning: boolean } // the set under way: plates done of its plates
-  aPrints: WorkPrint[]
+  aItems: ItemWork[] // pieces and single prints made for the line
+  oCurrent?: ItemWork // the next one to finish
 }
 
-export function lineWork(oSale: WorkSale, oLine: WorkLine, aPrints: WorkPrint[]): LineWork {
-  const aLinePrints = linePrints(oSale, oLine, aPrints)
-  const oPlan = linePlan(oSale, oLine, aLinePrints)
+export function lineWork(oSale: WorkSale, oLine: WorkLine, oData: WorkData): LineWork {
+  const aItems = [
+    ...oData.projects.filter((oPiece) => forLine(oPiece, oSale, oLine)).map((oPiece) => pieceWork(oPiece, oData.prints)),
+    ...oData.prints.filter((oPrint) => !oPrint.projectId && !bLost(oPrint) && forLine(oPrint, oSale, oLine)).map(printWork),
+  ]
   const iUnits = Math.max(0, oLine.units || 0)
-  const iSets = oPlan.make > 0 ? Math.ceil(oPlan.make / Math.max(1, oPlan.perSet)) : 0
-  let iSetsDone = 0
-  let iPlates = 1
-  let oCurrent: LineWork['oCurrent']
-  const bRunning = aLinePrints.some((oPrint) => oPrint.status === 'En curso')
-  if (oLine.projectId) {
-    // A set is done when every part has one more correct print than the sets before it
-    const mDone = new Map<string, number>()
-    for (const oPrint of aLinePrints) mDone.set(partKey(oPrint), (mDone.get(partKey(oPrint)) ?? 0) + Number(oPrint.status === 'OK'))
-    iPlates = Math.max(1, mDone.size)
-    iSetsDone = mDone.size ? Math.min(iSets, ...mDone.values()) : 0
-    if (iSetsDone < iSets) oCurrent = { iDone: [...mDone.values()].filter((iDone) => iDone > iSetsDone).length, iTotal: iPlates, bRunning }
-  } else {
-    iSetsDone = Math.min(iSets, aLinePrints.filter((oPrint) => oPrint.status === 'OK').length)
-    if (iSetsDone < iSets && bRunning) oCurrent = { iDone: 0, iTotal: 1, bRunning }
-  }
-  const iMadeDone = Math.min(oPlan.make, iSetsDone * oPlan.perSet)
+  const iMake = aItems.reduce((iSum, oItem) => iSum + oItem.iUnits, 0)
+  // Lines accepted before fromStock: what nothing was made for came from stock
+  const iFromStock = Math.min(iUnits, Math.max(0, oLine.fromStock ?? (iMake ? iUnits - iMake : iUnits)))
+  const iMadeDone = aItems.filter((oItem) => oItem.bDone).reduce((iSum, oItem) => iSum + oItem.iUnits, 0)
+  const aOpen = aItems.filter((oItem) => !oItem.bDone)
+  const oCurrent = aOpen.find((oItem) => oItem.bRunning || oItem.iDone > 0) ?? aOpen[0]
   return {
     sLineId: oLine.id,
     sTitle: oLine.title,
     iUnits,
-    oPlan,
-    iReady: Math.min(iUnits, oPlan.stock + iMadeDone),
-    iSurplus: Math.max(0, oPlan.stock + oPlan.make - iUnits),
-    iSurplusReady: Math.max(0, oPlan.stock + iMadeDone - iUnits),
-    iSets,
-    iSetsDone,
-    iPlates,
+    iFromStock,
+    iMake,
+    iReady: Math.min(iUnits, iFromStock + iMadeDone),
+    iSurplus: Math.max(0, iFromStock + iMake - iUnits),
+    iSurplusReady: Math.max(0, iFromStock + iMadeDone - iUnits),
+    aItems,
     ...(oCurrent ? { oCurrent } : {}),
-    aPrints: aLinePrints,
   }
 }
 
-/** Work behind every line of a sale; empty for sales that are not from a shop order and have no prints made for them. */
-export function saleWork(oSale: WorkSale & Pick<Sale, 'orderId'>, aPrints: WorkPrint[]): LineWork[] {
-  if (!oSale.orderId && !aPrints.some((oPrint) => oPrint.saleId === oSale.id)) return []
-  return (oSale.lines ?? []).map((oLine) => lineWork(oSale, oLine, aPrints))
+/** Work behind every line of a sale; empty for sales that are not from a shop order and have nothing made for them. */
+export function saleWork(oSale: WorkSale & Pick<Sale, 'orderId'>, oData: WorkData): LineWork[] {
+  const bAssigned = oData.projects.some((oPiece) => oPiece.saleId === oSale.id) || oData.prints.some((oPrint) => !oPrint.projectId && oPrint.saleId === oSale.id)
+  if (!oSale.orderId && !bAssigned) return []
+  return (oSale.lines ?? []).map((oLine) => lineWork(oSale, oLine, oData))
 }
 
 /** Short Spanish summary of a line: «1 de 2 listas · la siguiente: 7 de 20 placas». */
-export function lineLabel(oWork: Pick<LineWork, 'iUnits' | 'iReady' | 'oCurrent' | 'iPlates'>): string {
-  const bMoving = !!oWork.oCurrent && (oWork.oCurrent.iDone > 0 || oWork.oCurrent.bRunning)
+export function lineLabel(oWork: Pick<LineWork, 'iUnits' | 'iReady' | 'oCurrent'>): string {
+  const oCurrent = oWork.oCurrent
+  const bMoving = !!oCurrent && (oCurrent.iDone > 0 || oCurrent.bRunning)
   const sReady = oWork.iUnits === 1 ? (oWork.iReady ? 'Lista' : bMoving ? 'En marcha' : 'Por hacer') : `${oWork.iReady} de ${oWork.iUnits} listas`
-  if (!oWork.oCurrent || oWork.iReady >= oWork.iUnits) return sReady
+  if (!oCurrent || oWork.iReady >= oWork.iUnits) return sReady
   const sWhich = oWork.iUnits === 1 ? '' : oWork.iReady ? 'la siguiente: ' : 'la primera: '
-  if (oWork.iPlates > 1) return `${sReady} · ${sWhich}${oWork.oCurrent.iDone} de ${oWork.oCurrent.iTotal} placas`
-  return oWork.oCurrent.bRunning ? `${sReady} · imprimiéndose` : sReady
+  if (oCurrent.bPiece && oCurrent.iTotal > 1) return `${sReady} · ${sWhich}${oCurrent.iDone} de ${oCurrent.iTotal} placas`
+  return oCurrent.bRunning ? `${sReady} · imprimiéndose` : sReady
 }
 
-/** «P-C9HNN · Ivan» for sales from a shop order, «Venta a Ivan» for the rest: how prints name what they are made for. */
+/** «P-C9HNN · Ivan» for sales from a shop order, «Venta a Ivan» for the rest: how pieces name what they are made for. */
 export function saleTags(oData: { sales: Pick<Sale, 'id' | 'orderId' | 'customerId'>[]; orders: Pick<Order, 'id' | 'number'>[]; customers: Pick<Customer, 'id' | 'name'>[] }): Map<string, string> {
   const mOrders = new Map(oData.orders.map((oOrder) => [oOrder.id, oOrder.number]))
   const mNames = new Map(oData.customers.map((oCustomer) => [oCustomer.id, oCustomer.name.trim().split(/\s+/)[0] ?? '']))
@@ -132,4 +131,43 @@ export function saleTags(oData: { sales: Pick<Sale, 'id' | 'orderId' | 'customer
       return [oSale.id, sNumber ? [sNumber, sName].filter(Boolean).join(' · ') : sName ? `Venta a ${sName}` : 'Venta']
     }),
   )
+}
+
+export interface OrderChoice {
+  sValue: string // «saleId|lineId», or '' for none
+  sTitle: string
+  sSubtitle?: string
+}
+
+/** Orders a piece or a single print can be made for: open sales (Encargada), line by line, plus the current one. */
+export function orderChoices(
+  oData: { sales: Pick<Sale, 'id' | 'orderId' | 'customerId' | 'status' | 'lines' | 'date'>[]; orders: Pick<Order, 'id' | 'number'>[]; customers: Pick<Customer, 'id' | 'name'>[] },
+  oCurrent?: Pick<Project, 'saleId' | 'saleLine'>,
+): OrderChoice[] {
+  const mTags = saleTags(oData)
+  const aChoices: OrderChoice[] = [{ sValue: '', sTitle: 'Sin pedido' }]
+  for (const oSale of [...oData.sales].sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date))) {
+    if (oSale.status !== 'Encargada' && oSale.id !== oCurrent?.saleId) continue
+    for (const oLine of oSale.lines) {
+      aChoices.push({
+        sValue: `${oSale.id}|${oLine.id}`,
+        sTitle: `${mTags.get(oSale.id) ?? 'Venta'}${oSale.lines.length > 1 ? ` · ${oLine.title}` : ''}`,
+        sSubtitle: `${oLine.units > 1 ? `${oLine.units} × ` : ''}${oLine.title}${oSale.status !== 'Encargada' ? ` · ${oSale.status.toLocaleLowerCase('es')}` : ''}`,
+      })
+    }
+  }
+  return aChoices
+}
+
+/** «saleId|lineId» of what a piece or print is made for; the only line when an older record has none. */
+export function orderValue(oItem: Pick<Project, 'saleId' | 'saleLine'>, aSales: Pick<Sale, 'id' | 'lines'>[]): string {
+  if (!oItem.saleId) return ''
+  const sLine = oItem.saleLine ?? aSales.find((oSale) => oSale.id === oItem.saleId)?.lines[0]?.id ?? ''
+  return `${oItem.saleId}|${sLine}`
+}
+
+/** The fields to store for a choice: both, or neither. */
+export function orderFields(sValue: string): { saleId?: string; saleLine?: string } {
+  const [sSaleId, sLineId] = sValue.split('|')
+  return sSaleId ? { saleId: sSaleId, ...(sLineId ? { saleLine: sLineId } : {}) } : {}
 }

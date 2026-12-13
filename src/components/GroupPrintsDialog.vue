@@ -101,8 +101,15 @@ async function confirm() {
       })
       await oDataStore.upsert('projects', oProject)
     }
+    // A print made for an order hands it to the piece (when the piece is for nobody yet): parts never hold one
+    const oOrdered = aChosen.value.find((oPrint) => oPrint.saleId)
+    if (oOrdered && !oProject.saleId) {
+      oProject = touch<Project>({ ...oProject, saleId: oOrdered.saleId, ...(oOrdered.saleLine ? { saleLine: oOrdered.saleLine } : {}), tracked: true })
+      await oDataStore.upsert('projects', oProject)
+    }
     for (const oPrint of aChosen.value) {
-      await oDataStore.upsert('prints', touch({ ...oPrint, projectId: oProject.id, title: partTitle(oPrint.title, oProject.name) } as Print))
+      const { saleId: _sSale, saleLine: _sLine, ...oRest } = oPrint
+      await oDataStore.upsert('prints', touch({ ...oRest, projectId: oProject.id, title: partTitle(oPrint.title, oProject.name) } as Print))
     }
     emit('done', oProject.id)
     bOpen.value = false

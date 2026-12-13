@@ -11,7 +11,7 @@
      ALLOWED_ORIGINS https://rgbarco99.github.io (several separated by commas) */
 
 import { checkOrder, checkRequest, customerOfCode, customerOrders, savedDetails, type OrderRequest, type PieceRequest } from '../../src/domain/shop'
-import type { Customer, DiscountCode, Order, Print, Sale, Settings } from '../../src/domain/types'
+import type { Customer, DiscountCode, Order, Print, Project, Sale, Settings } from '../../src/domain/types'
 
 interface Env {
   GITHUB_TOKEN: string
@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '6' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos); 6: «Tus pedidos» item by item (units ready, plates of the unit under way)
+const VERSION = '7' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos); 6: «Tus pedidos» item by item (units ready, plates of the unit under way); 7: the order belongs to the parent piece (reads projects.json)
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -196,13 +196,17 @@ async function myOrders(oRequest: Request, oEnv: Env): Promise<Response> {
   } catch {
     return reply(oRequest, oEnv, 400, { error: 'Consulta no válida.' })
   }
-  const [oCustomers, oOrders, oSales, oPrints] = await Promise.all([
+  const [oCustomers, oOrders, oSales, oPrints, oProjects] = await Promise.all([
     readJson<ListFile<Customer>>(oEnv, 'data/customers.json'),
     readJson<ListFile<Order>>(oEnv, ORDERS_PATH),
     readJson<ListFile<Sale>>(oEnv, 'data/sales.json'),
-    readJson<ListFile<Print>>(oEnv, 'data/prints.json'), // prints made for an order give its progress
+    readJson<ListFile<Print>>(oEnv, 'data/prints.json'), // pieces and prints made for an order give its progress
+    readJson<ListFile<Project>>(oEnv, 'data/projects.json'),
   ])
-  const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [], oPrints.value?.items ?? [])
+  const aOrders = customerOrders(sCode, oCustomers.value?.items ?? [], oOrders.value?.items ?? [], oSales.value?.items ?? [], {
+    prints: oPrints.value?.items ?? [],
+    projects: oProjects.value?.items ?? [],
+  })
   if (!aOrders) return reply(oRequest, oEnv, 403, { error: 'Invitación no válida.' })
   return reply(oRequest, oEnv, 200, { orders: aOrders })
 }

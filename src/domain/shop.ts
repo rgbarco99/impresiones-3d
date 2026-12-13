@@ -2,7 +2,7 @@
    inbox (a Cloudflare Worker): access and discount codes, cart totals and how
    an order is checked. Only type imports, so the inbox bundles this file alone. */
 
-import { saleWork, type WorkPrint } from './orderLines'
+import { saleWork, type WorkData } from './orderLines'
 import { currentCircle, type CircleKey } from './pricing'
 import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Sale } from './types'
 
@@ -307,33 +307,33 @@ export interface CustomerOrderItem {
 /** Orders shown in «Tus pedidos». */
 export const MAX_CUSTOMER_ORDERS = 20
 
-type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt' | 'lines' | 'madeToOrder' | 'linkedPrints' | 'orderId'>
+type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt' | 'lines' | 'orderId'>
 
 /** Where an accepted order stands: its sale, the assembly started by hand and, line by line, the units made for it. */
 export function acceptedState(
   oSale: SaleState | undefined,
-  aPrints: WorkPrint[],
+  oWork: WorkData,
 ): { sState: CustomerOrderState; oProgress?: { done: number; total: number }; aItems?: Pick<CustomerOrderItem, 'ready' | 'plates' | 'printing'>[] } {
   if (oSale?.status === 'Entregada') return { sState: 'delivered' }
   if (oSale?.status === 'Lista') return { sState: 'ready' }
-  const aWork = oSale ? saleWork(oSale, aPrints) : []
-  const aItems = aWork.map((oWork) => ({
-    ready: oWork.iReady,
-    ...(oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits ? { plates: { done: oWork.oCurrent.iDone, total: oWork.oCurrent.iTotal } } : {}),
-    ...(oWork.oCurrent?.bRunning && oWork.iReady < oWork.iUnits ? { printing: true as const } : {}),
+  const aWork = oSale ? saleWork(oSale, oWork) : []
+  const aItems = aWork.map((oLine) => ({
+    ready: oLine.iReady,
+    ...(oLine.oCurrent?.bPiece && oLine.oCurrent.iTotal > 1 && oLine.iReady < oLine.iUnits ? { plates: { done: oLine.oCurrent.iDone, total: oLine.oCurrent.iTotal } } : {}),
+    ...(oLine.oCurrent?.bRunning && oLine.iReady < oLine.iUnits ? { printing: true as const } : {}),
   }))
   if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return { sState: 'assembling', ...(aItems.length ? { aItems } : {}) }
-  const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0)
-  const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0)
-  const bMoving = aWork.some((oWork) => oWork.iSetsDone > 0 || (oWork.oCurrent && (oWork.oCurrent.iDone > 0 || oWork.oCurrent.bRunning)))
+  const iUnits = aWork.reduce((iSum, oLine) => iSum + oLine.iUnits, 0)
+  const iReady = aWork.reduce((iSum, oLine) => iSum + oLine.iReady, 0)
+  const bMoving = aWork.some((oLine) => oLine.aItems.some((oItem) => oItem.bDone || oItem.iDone > 0 || oItem.bRunning))
   // Made to order and under way, or partly ready: «En preparación» with what is ready
-  const bMadeToOrder = aWork.some((oWork) => oWork.oPlan.make > 0)
+  const bMadeToOrder = aWork.some((oLine) => oLine.iMake > 0)
   if (iUnits > 0 && bMadeToOrder && (bMoving || iReady > 0)) return { sState: 'preparing', oProgress: { done: iReady, total: iUnits }, aItems }
   return { sState: 'accepted', ...(aItems.length && bMadeToOrder ? { aItems } : {}) }
 }
 
 /** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
-export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: SaleState[], aPrints: WorkPrint[] = []): CustomerOrder[] | null {
+export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: SaleState[], oWork: WorkData = { prints: [], projects: [] }): CustomerOrder[] | null {
   const oCustomer = customerOfCode(sCode, aCustomers)
   if (!oCustomer) return null
   return aOrders
@@ -357,7 +357,7 @@ export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: O
         }
       }
       const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : undefined
-      const oAccepted = oOrder.status === 'Aceptado' ? acceptedState(oSale, aPrints) : null
+      const oAccepted = oOrder.status === 'Aceptado' ? acceptedState(oSale, oWork) : null
       const sState: CustomerOrderState = oOrder.status === 'Rechazado' ? 'rejected' : oOrder.status === 'Nuevo' ? 'received' : (oAccepted?.sState ?? 'accepted')
       return {
         number: oOrder.number,

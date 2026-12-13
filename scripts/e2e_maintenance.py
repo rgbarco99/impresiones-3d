@@ -14,28 +14,41 @@ seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
 
 def undo_real_orders():
-    """The tests were written before real shop orders made parts for customers: leave the pieces as they were
-    (no parts made for a sale, complete units back), keeping the sales and orders themselves."""
+    """The tests were written before real shop orders made work for customers: leave the pieces as they were
+    (no pieces or prints made for a sale, no piece holding an order), keeping the sales and orders themselves."""
     sales_file = json.loads(seed['data/sales.json'])
     sales = sales_file['items']
     prints = json.loads(seed['data/prints.json'])
     projects = json.loads(seed['data/projects.json'])
-    made, linked = {}, set()
+    made_units, made_pieces, linked = {}, set(), set()
     for sale in sales:
-        for item in sale.get('madeToOrder') or []:
-            made[item['projectId']] = made.get(item['projectId'], 0) + item['units']
+        for item in sale.get('madeToOrder') or []:  # before 14/12/2026
+            made_units[item['projectId']] = made_units.get(item['projectId'], 0) + item['units']
+        made_pieces.update(sale.get('madePieces') or [])
         linked.update(sale.get('linkedPrints') or [])
-    prints['items'] = [x for x in prints['items'] if not x.get('saleId') or x['id'] in linked]
-    for x in prints['items']:
+    projects['items'] = [x for x in projects['items'] if x['id'] not in made_pieces]
+    prints['items'] = [x for x in prints['items'] if x.get('projectId') not in made_pieces and (not x.get('saleId') or x.get('projectId') or x['id'] in linked)]
+    for x in prints['items'] + projects['items']:
         x.pop('saleId', None); x.pop('saleLine', None)
     for project in projects['items']:
-        if project['id'] in made: project['units'] = max(1, project['units'] - made[project['id']])
+        if project['id'] in made_units: project['units'] = max(1, project['units'] - made_units[project['id']])
     # Done once: a second call finds nothing to undo
     for sale in sales:
-        sale.pop('madeToOrder', None); sale.pop('linkedPrints', None)
+        for key in ('madeToOrder', 'linkedPrints', 'madePieces'): sale.pop(key, None)
+        for line in sale['lines']: line.pop('fromStock', None)
     seed['data/sales.json'] = json.dumps(sales_file, indent=2, ensure_ascii=False)
     seed['data/prints.json'] = json.dumps(prints, indent=2, ensure_ascii=False)
     seed['data/projects.json'] = json.dumps(projects, indent=2, ensure_ascii=False)
+    gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
+
+def use_gallery_fixture():
+    """The cards the tests were written against (Rubén later moved the Busto card to his piece in parts), with
+    their links to quotes that still exist."""
+    cards = json.loads(Path('/home/claude/scripts/fixtures/gallery-e2e.json').read_text(encoding='utf-8'))
+    quotes = {q['id'] for q in json.loads(seed['data/quotes.json'])['items']}
+    for card in cards['items']:
+        if card.get('quoteId') not in quotes: card.pop('quoteId', None)
+    seed['data/gallery.json'] = json.dumps(cards, indent=2, ensure_ascii=False)
     gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
 
 def reset_shop_data(keep_cards=False):

@@ -75,7 +75,7 @@ const sReadyHint = computed(() => {
   if (!oQuote) return ''
   const iSaved = Math.max(0, Math.round(oProps.oQuote?.forSale ?? 0))
   if (!iSaved || Math.round(Number(oQuote.forSale) || 0) !== iSaved) return 'En la tienda: «Lista ya»'
-  const iLeft = quoteStock(oProps.oQuote!, oDataStore.oData?.sales ?? [], oDataStore.oData?.prints ?? [])
+  const iLeft = quoteStock(oProps.oQuote!, oDataStore.oData?.sales ?? [], oDataStore.oData ?? undefined)
   return iLeft === iSaved ? 'Ninguna vendida todavía' : `Quedan ${iLeft}: ${iSaved - iLeft} vendidas desde entonces`
 })
 

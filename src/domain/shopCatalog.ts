@@ -115,9 +115,9 @@ export function entryPrices(
 }
 
 /** Units of a card ready now: the ones set aside in its quote, less those sold since. Without a quote, printed to order. */
-export function entryReady(oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes' | 'sales'> & Partial<Pick<DataSet, 'prints'>>): number {
+export function entryReady(oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes' | 'sales'> & Partial<Pick<DataSet, 'prints' | 'projects'>>): number {
   const oQuote = oEntry.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId) : undefined
-  return oQuote ? quoteStock(oQuote, oData.sales, oData.prints ?? []) : 0
+  return oQuote ? quoteStock(oQuote, oData.sales, { prints: oData.prints ?? [], projects: oData.projects ?? [] }) : 0
 }
 
 /** The card as a shop piece, its photos still as repo paths or web addresses. */
@@ -260,7 +260,7 @@ export const accessHash = (oData: Pick<DataSet, 'customers' | 'discounts' | 'set
  * What goes online by itself: access (invitations, codes, texts), the units ready
  * of each published card and the withdrawn pieces of each person's orders.
  */
-export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales' | 'orders'> & Partial<Pick<DataSet, 'prints'>>): string {
+export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales' | 'orders'> & Partial<Pick<DataSet, 'prints' | 'projects'>>): string {
   const aReady = oData.gallery
     .filter((oEntry) => oEntry.published)
     .map((oEntry) => [oEntry.id, entryReady(oEntry, oData)])

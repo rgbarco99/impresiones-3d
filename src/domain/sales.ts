@@ -6,7 +6,7 @@
 import { projectSummary, type PrintCosts } from './calc'
 import { basisFromPrint, basisFromProject, feeWithMinimum, orderFee, quoteCircle, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
 import type { Customer, DataSet, IsoDate, PaymentMethod, Print, Project, Quote, Sale, SaleLine, SaleStatus } from './types'
-import { lineWork, type WorkPrint } from './orderLines'
+import { lineWork, type WorkData } from './orderLines'
 
 export const SALE_STATUSES: SaleStatus[] = ['Encargada', 'Lista', 'Entregada']
 export const SALE_STATUS_COLOR: Record<SaleStatus, string> = { Encargada: 'info', Lista: 'warning', Entregada: 'success' }
@@ -105,7 +105,7 @@ export interface Stock {
 export function quoteStock(
   oQuote: Pick<Quote, 'source' | 'printId' | 'projectId' | 'forSale' | 'forSaleAt' | 'createdAt'>,
   aSales: Sale[],
-  aPrints: WorkPrint[] = [],
+  oWork: WorkData = { prints: [], projects: [] },
 ): number {
   const sKind: ItemKind | null = oQuote.source === 'project' ? 'project' : oQuote.source === 'print' ? 'print' : null
   const sId = sKind === 'project' ? oQuote.projectId : oQuote.printId
@@ -117,8 +117,8 @@ export function quoteStock(
     if (oSale.createdAt <= sSince) continue
     for (const oLine of oSale.lines) {
       if (lineItemId(oLine, sKind) !== sId) continue
-      const oWork = lineWork(oSale, oLine, aPrints)
-      iStock += oWork.iSurplusReady - oWork.oPlan.stock
+      const oLineWork = lineWork(oSale, oLine, oWork)
+      iStock += oLineWork.iSurplusReady - oLineWork.iFromStock
     }
   }
   return Math.max(0, iStock)

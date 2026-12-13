@@ -37,7 +37,8 @@ import { knownCredits, LICENSES, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
-import { isTracked, saleTags } from '../domain/orderLines'
+import { orderFields, orderValue } from '../domain/orderLines'
+import OrderSelect from './OrderSelect.vue'
 
 const bOpen = defineModel<boolean>({ required: true })
 const bOpenGuard = useOpenGuard(bOpen)
@@ -300,15 +301,14 @@ const remove = async () => {
 
 const statusColor = (sStatus: PrintStatus) => PRINT_STATUS_COLOR[sStatus]
 /* Printed for a shop order: its number (the customer sees the progress) */
-const sForOrder = computed(() => {
-  const oData = oDataStore.oData
-  return oData && oDraft.value.saleId ? (saleTags(oData).get(oDraft.value.saleId) ?? '') : ''
+/* A single print holds the order it is made for (a part follows its piece, so it has none) */
+const sOrder = computed({
+  get: () => (oDataStore.oData ? orderValue(oDraft.value, oDataStore.oData.sales) : ''),
+  set: (sValue: string) => {
+    const { saleId: _sSale, saleLine: _sLine, ...oRest } = oDraft.value
+    oDraft.value = { ...oRest, ...orderFields(sValue) } as typeof oDraft.value
+  },
 })
-const goToSale = () => {
-  const sSaleId = oDraft.value.saleId
-  bOpen.value = false
-  if (sSaleId) void oRouter.push({ path: '/ventas', query: { venta: sSaleId } })
-}
 
 /* ── Prints in several parts ────────────────────────────────────────── */
 const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => oCandidate.id === oDraft.value.projectId))
@@ -317,15 +317,6 @@ const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => 
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
 
 const oRouter = useRouter()
-/* The piece it belongs to: its project, once created as one */
-const bProjectTracked = computed(() => !!oProject.value && isTracked(oProject.value, oDataStore.oData?.prints ?? []))
-const goToProject = async () => {
-  const oPiece = oProject.value
-  if (!oPiece) return
-  if (!bProjectTracked.value) await oDataStore.upsert('projects', touch({ ...oPiece, tracked: true }))
-  bOpen.value = false
-  void oRouter.push({ path: '/proyectos', query: { pieza: oPiece.id } })
-}
 const goToPrice = () => {
   const sId = oDraft.value.id
   bOpen.value = false
@@ -370,14 +361,6 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
           <div class="text-caption text-medium-emphasis">
             <template v-if="oProject">Parte de «{{ oProject.name }}»{{ oDraft.plateIndex ? `, placa ${oDraft.plateIndex}` : '' }}</template>
             <template v-else>{{ bNew ? 'Nueva impresión' : `Creada el ${formatDate(oDraft.createdAt ?? oDraft.date)}` }}</template>
-            <template v-if="sForOrder">
-              · para
-              <button type="button" class="head-link" @click="goToSale">{{ sForOrder }}</button>
-            </template>
-            <template v-if="oProject && !bNew">
-              ·
-              <button type="button" class="head-link" @click="goToProject">{{ bProjectTracked ? 'Ir al proyecto' : 'Crear proyecto' }}</button>
-            </template>
           </div>
           <input v-model="oDraft.title" class="editor__title" placeholder="Nombre de la impresión" aria-label="Nombre de la impresión" />
         </div>
@@ -399,6 +382,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
             </v-list-item>
           </template>
         </v-select>
+        <OrderSelect v-if="!oDraft.projectId" v-model="sOrder" :o-current="oDraft" />
         <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
       </div>
       <v-divider />
@@ -650,12 +634,6 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
 </template>
 
 <style scoped>
-.head-link {
-  color: rgb(var(--v-theme-primary));
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  font: inherit;
-}
 .usage-row {
   display: flex;
   align-items: center;

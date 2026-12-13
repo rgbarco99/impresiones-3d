@@ -298,18 +298,23 @@ try:
     order = [o for o in coll('orders') if o['id'] == orders[0]['id']][0]
     assert order['status'] == 'Aceptado' and order['saleId'] == sale['id'] and sale['discount'] == orders[0]['discount'] and not sale['paid'], (order, sale)
     print('sale from order:', sale['status'], [(l['title'], l['units'], l['price'], round(l['unitCost'], 3)) for l in sale['lines']], 'fee', sale['orderFee'], 'discount', sale['discount'])
-    # Made to order: its pending prints, linked to the sale
+    # Made to order: the order belongs to the parent — single prints hold it, a piece in parts holds it and its parts never do
     toast = page.get_by_text(re.compile(r'^Pedido P-\w+ aceptado')).inner_text()
-    work = [x for x in coll('prints') if x.get('saleId') == sale['id']]
-    print('accept toast:', toast, '| prints for the order:', [(x['title'], x['status'], x['units']) for x in work])
-    assert sale['status'] == 'Encargada' and len(work) >= 1 and all(x['status'] == 'Pendiente' for x in work), work
-    assert 'pendiente' in toast
-    # Each line keeps where its units come from, and each print the line it is made for
-    plans = [l.get('plan') for l in sale['lines']]
-    print('line plans:', plans)
-    assert all(plans) and all(x.get('saleLine') in [l['id'] for l in sale['lines']] for x in work), (plans, work)
+    singles = [x for x in coll('prints') if x.get('saleId') == sale['id']]
+    pieces = [x for x in coll('projects') if x.get('saleId') == sale['id']]
+    parts = [x for x in coll('prints') if x.get('projectId') in {y['id'] for y in pieces}]
+    print('accept toast:', toast, '| single prints:', [(x['title'], x['status'], x['units']) for x in singles], '| pieces:', [(x['name'], x['units'], x.get('saleLine')) for x in pieces])
+    assert sale['status'] == 'Encargada' and len(singles) >= 1 and all(x['status'] == 'Pendiente' for x in singles), singles
+    assert all(x.get('tracked') for x in pieces), pieces  # this order is of single prints; pieces are covered by e2e_links and the unit tests
+    assert not any(x.get('projectId') for x in singles) and not any(x.get('saleId') or x.get('saleLine') for x in parts), parts
+    assert 'pendiente' in toast or 'pieza' in toast, toast
+    # Each line keeps the units handed from stock, and each piece or print the line it is made for
+    line_ids = [l['id'] for l in sale['lines']]
+    print('units from stock by line:', [l.get('fromStock') for l in sale['lines']])
+    assert all('fromStock' in l for l in sale['lines']) and all(x.get('saleLine') in line_ids for x in singles + pieces), sale['lines']
+    work = singles + [x for x in parts if x['status'] != 'OK']
     units_total = sum(l['units'] for l in sale['lines'])
-    units_stock = sum(min(l['units'], l['plan']['stock']) for l in sale['lines'])
+    units_stock = sum(min(l['units'], l['fromStock']) for l in sale['lines'])
     # The first phone and address of the order stay in her record, private, with room between the fields
     laura = [c for c in coll('customers') if c['name'] == 'Laura Gómez'][0]
     assert laura.get('contact') == '600 11 22 33' and laura.get('address') == 'Calle Mayor 1, Madrid', laura
@@ -346,7 +351,13 @@ try:
         except Exception:
             page.screenshot(path=f'{OUT}/debug-impresiones.png'); raise
         d = dialog(page)
-        d.get_by_text(re.compile('para P-')).wait_for()
+        # A single print shows its order next to the status; a part, only the piece it belongs to
+        if x.get('projectId'):
+            d.get_by_text(re.compile('Parte de')).wait_for()
+            assert d.locator('.editor__order').count() == 0 and d.get_by_text(re.compile('para P-')).count() == 0
+        else:
+            assert f"{sale['id']}|{x['saleLine']}" in [y.input_value() for y in d.locator('.editor__order input').all()]
+            d.locator('.editor__order').get_by_text(re.compile('P-')).wait_for()
         d.locator('.editor__status').click()
         page.locator('.v-overlay--active .v-list-item').filter(has_text=re.compile(f'^{status}$')).first.click()
         page.wait_for_timeout(300)
@@ -698,6 +709,37 @@ try:
     cpage.get_by_text(re.compile('^No se encuentra esta invitación')).wait_for(timeout=15000)
     print('withdrawn invitation refused')
     cctx.close()
+
+    # 12. An order for a piece in parts: a new piece of its own holds the order, its parts never do; deleting the order removes it
+    page.goto(BASE + '#/ventas?filtro=pedidos'); page.wait_for_timeout(1500)
+    page.locator('.row').filter(has_text=number3).first.click()
+    dialog(page).get_by_role('button', name='Aceptar y crear la venta').click()
+    toast = page.get_by_text(re.compile(r'^Pedido P-\w+ aceptado')).inner_text()
+    page.wait_for_timeout(2500)
+    o3 = [o for o in coll('orders') if o['number'] == number3][0]
+    psale = [x for x in coll('sales') if x['id'] == o3['saleId']][0]
+    made = [x for x in coll('projects') if x.get('saleId') == psale['id']]
+    mparts = [x for x in coll('prints') if x.get('projectId') in {y['id'] for y in made}]
+    print('piece order toast:', toast, '| pieces:', [(x['name'], x['units'], x.get('saleLine')) for x in made], '| parts:', len(mparts))
+    assert len(made) == 1 and made[0]['id'] != pcard['projectId'] and psale.get('madePieces') == [made[0]['id']] and made[0]['saleLine'] == psale['lines'][0]['id'], (made, psale)
+    assert mparts and all(x['status'] == 'Pendiente' and not x.get('saleId') and not x.get('saleLine') for x in mparts), mparts
+    assert 'pieza' in toast, toast
+    page.goto(BASE + '#/proyectos?pieza=' + made[0]['id'])
+    focus = page.locator('.piece--focus'); focus.wait_for(timeout=10000)
+    page.wait_for_timeout(600)
+    print('new piece in Proyectos:', focus.locator('.piece__order').inner_text().replace('\n', ' | '), '|', focus.locator('.piece__surplus, .text-caption').first.inner_text() if made[0]['units'] > 1 else '')
+    assert f'Para {number3}' in focus.locator('.piece__order').inner_text()
+    if made[0]['units'] > 1: assert 'más de lo pedido' in focus.inner_text()
+    focus.screenshot(path=f'{OUT}/225-pieza-nueva-para-pedido.png')
+    page.goto(BASE + '#/ventas?filtro=pedidos'); page.wait_for_timeout(1500)
+    page.locator('.row').filter(has_text=number3).first.click()
+    d = dialog(page)
+    d.get_by_role('button', name='Eliminar pedido').click()
+    d.get_by_role('button', name='Confirmar eliminación').click()
+    page.wait_for_timeout(2500)
+    assert not [x for x in coll('projects') if x['id'] == made[0]['id']] and not [x for x in coll('prints') if x.get('projectId') == made[0]['id']]
+    assert not [x for x in coll('sales') if x['id'] == psale['id']]
+    print('deleting the order took its new piece and parts away')
     browser.close()
 finally:
     inbox.terminate()

@@ -38,6 +38,8 @@ import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '
 import { usageFromSlice } from '../domain/colors'
 import { duplicatedParts, pieceFrom, type DuplicateSource } from '../domain/duplicate'
 import { useDataStore } from '../stores/data'
+import { orderFields, orderValue } from '../domain/orderLines'
+import OrderSelect from './OrderSelect.vue'
 
 const bOpen = defineModel<boolean>({ required: true })
 const bOpenGuard = useOpenGuard(bOpen)
@@ -118,19 +120,31 @@ async function persist(): Promise<Project | null> {
   const oRecord = oClean.id ? touch(oClean as Project) : createRecord<Project>(oClean)
   await oDataStore.upsert('projects', oRecord)
   oDraft.value = { ...oDraft.value, id: oRecord.id, createdAt: oRecord.createdAt, updatedAt: oRecord.updatedAt }
-  // The parts no longer keep their own author and licence: the piece has them
-  if (oRecord.designer || oRecord.license)
-    for (const oSelected of aParts.value) {
-      if (!oSelected.designer && !oSelected.license) continue
-      const { designer: _sDesigner, license: _sLicense, ...oRest } = oSelected
-      await oDataStore.upsert('prints', touch(oRest as Print))
-    }
+  // The parts keep neither their own author and licence (the piece has them) nor an order (the piece holds it)
+  const bCredits = !!(oRecord.designer || oRecord.license)
+  for (const oSelected of aParts.value) {
+    const bOwnCredits = bCredits && !!(oSelected.designer || oSelected.license)
+    if (!bOwnCredits && !oSelected.saleId && !oSelected.saleLine) continue
+    const { saleId: _sSale, saleLine: _sLine, ...oNoOrder } = oSelected
+    const { designer: _sDesigner, license: _sLicense, ...oNoCredits } = oNoOrder
+    await oDataStore.upsert('prints', touch((bOwnCredits ? oNoCredits : oNoOrder) as Print))
+  }
   return oRecord
 }
 
 const save = async () => {
   if (await persist()) bOpen.value = false
 }
+
+/* The order the piece is made for: the piece holds it, its parts follow. Made for someone, it is work under way, so it shows in Proyectos */
+const sOrder = computed({
+  get: () => (oDataStore.oData ? orderValue(oDraft.value, oDataStore.oData.sales) : ''),
+  set: (sValue: string) => {
+    const { saleId: _sSale, saleLine: _sLine, ...oRest } = oDraft.value
+    const oFields = orderFields(sValue)
+    oDraft.value = { ...oRest, ...oFields, ...(oFields.saleId ? { tracked: true } : {}) }
+  },
+})
 
 /* ── Part editor ────────────────────────────────────────────────────── */
 const bPartDialog = ref(false)
@@ -419,6 +433,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
             <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oSummary.sStatus]}`" />{{ oSummary.sStatus }}
           </v-chip>
         </div>
+        <OrderSelect v-model="sOrder" :o-current="oProps.oProject ?? undefined" />
         <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
       </div>
       <v-divider />
