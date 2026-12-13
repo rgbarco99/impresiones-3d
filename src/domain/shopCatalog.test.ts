@@ -39,8 +39,8 @@ describe('units ready for sale', () => {
   it('keeps nothing for sale without a figure, for a file quote or a card without quote', () => {
     expect(quoteStock(makeQuote({}), [])).toBe(0)
     expect(quoteStock(makeQuote({ source: 'file', printId: undefined, forSale: 3 }), [])).toBe(0)
-    expect(entryReady({ quoteId: undefined }, { quotes: [], sales: [] })).toBe(0)
-    expect(entryReady({ quoteId: 'q1' }, { quotes: [makeQuote({ forSale: 3 })], sales: [] })).toBe(3)
+    expect(entryReady({ quoteId: undefined }, { quotes: [], sales: [], prints: [] })).toBe(0)
+    expect(entryReady({ quoteId: 'q1' }, { quotes: [makeQuote({ forSale: 3 })], sales: [], prints: [] })).toBe(3)
   })
   it('a piece in parts counts its sales by piece', () => {
     const oQuote = makeQuote({ source: 'project', printId: undefined, projectId: 'pr1', forSale: 2 })

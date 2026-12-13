@@ -3,6 +3,7 @@
    one price per tier (from the quote linked to the card, or from the rules
    with the real cost of its print or piece). Costs never leave the app. */
 
+import { privacyOwner, type PrivacyOwner } from './privacy'
 import type { PrintCosts } from './calc'
 import { entryFilaments, entryPrints, hashText, type PublicColor } from './gallery'
 import { basisFromPrint, basisFromProject, orderFee, pricingOf, tierPrices, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
@@ -42,6 +43,7 @@ export interface ShopDiscount {
 export interface ShopContent {
   name: string
   welcome?: string
+  privacy?: PrivacyOwner // who answers for the data and where: the shop shows the notice where details are given
   endpoint?: string
   generatedAt: string
   items: ShopItem[]
@@ -113,9 +115,9 @@ export function entryPrices(
 }
 
 /** Units of a card ready now: the ones set aside in its quote, less those sold since. Without a quote, printed to order. */
-export function entryReady(oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes' | 'sales'>): number {
+export function entryReady(oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes' | 'sales'> & Partial<Pick<DataSet, 'prints'>>): number {
   const oQuote = oEntry.quoteId ? oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId) : undefined
-  return oQuote ? quoteStock(oQuote, oData.sales) : 0
+  return oQuote ? quoteStock(oQuote, oData.sales, oData.prints ?? []) : 0
 }
 
 /** The card as a shop piece, its photos still as repo paths or web addresses. */
@@ -248,7 +250,7 @@ function accessParts(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings'
     .sort()
   const aCodes = oData.discounts.map((oCode) => [oCode.code, oCode.pct, oCode.active, oCode.customerId ?? '', oCode.validUntil ?? '', oCode.note?.trim() ?? '']).sort()
   const oShop = oData.settings.shop
-  return { aInvites, aCodes, sName: oShop?.name ?? '', sWelcome: oShop?.welcome ?? '', sEndpoint: oShop?.endpoint ?? '' }
+  return { aInvites, aCodes, sName: oShop?.name ?? '', sWelcome: oShop?.welcome ?? '', sEndpoint: oShop?.endpoint ?? '', oPrivacy: privacyOwner(oShop) }
 }
 
 /** Changes here go online by themselves (useShopLive); cards wait for «Publicar tienda». */
@@ -258,7 +260,7 @@ export const accessHash = (oData: Pick<DataSet, 'customers' | 'discounts' | 'set
  * What goes online by itself: access (invitations, codes, texts), the units ready
  * of each published card and the withdrawn pieces of each person's orders.
  */
-export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales' | 'orders'>): string {
+export function liveHash(oData: Pick<DataSet, 'customers' | 'discounts' | 'settings' | 'gallery' | 'quotes' | 'sales' | 'orders'> & Partial<Pick<DataSet, 'prints'>>): string {
   const aReady = oData.gallery
     .filter((oEntry) => oEntry.published)
     .map((oEntry) => [oEntry.id, entryReady(oEntry, oData)])

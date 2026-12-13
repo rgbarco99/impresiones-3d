@@ -41,14 +41,15 @@ import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
 const bOpenGuard = useOpenGuard(bOpen)
-const oProps = defineProps<{ oProject: Project | null }>()
+// bProject: opened from Proyectos, so a new piece is a project; from Impresiones it is not until «Crear proyecto»
+const oProps = defineProps<{ oProject: Project | null; bProject?: boolean }>()
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
 const { smAndDown, xs } = useDisplay()
 
 type ProjectDraft = Omit<Project, 'id' | 'createdAt' | 'updatedAt'> & Partial<Pick<Project, 'id' | 'createdAt' | 'updatedAt'>>
-const emptyProject = (): ProjectDraft => ({ name: '', units: 1, colors: [] })
+const emptyProject = (): ProjectDraft => ({ name: '', units: 1, colors: [], tracked: !!oProps.bProject })
 
 const oDraft = ref<ProjectDraft>(emptyProject())
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)

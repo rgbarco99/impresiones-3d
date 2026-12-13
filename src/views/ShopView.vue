@@ -9,11 +9,14 @@ import { mdiCheckCircle, mdiClipboardTextClockOutline, mdiClose, mdiLockOpenVari
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
+import PrivacyNotice from '../components/PrivacyNotice.vue'
 import ShopPicture from '../components/shop/ShopPicture.vue'
 import { SHOP_URL } from '../config'
 import { usePublish } from '../composables/usePublish'
 import { pricingOf, type CircleKey } from '../domain/pricing'
-import { cartTotals, CUSTOMER_ORDER_TEXT, CUSTOMER_REQUEST_TEXT, formatCode, normalizeCode, normalizeLink, type CustomerOrder, type OrderRequest, type PieceRequest, type SavedDetails } from '../domain/shop'
+import { cartTotals, CUSTOMER_ORDER_TEXT, CUSTOMER_REQUEST_TEXT, formatCode, normalizeCode, normalizeLink, type CustomerOrder, type CustomerOrderItem, type OrderRequest, type PieceRequest, type SavedDetails } from '../domain/shop'
+import { lineLabel } from '../domain/orderLines'
+import { privacyOwner } from '../domain/privacy'
 import type { ShopAccess, ShopContent, ShopDiscount, ShopFile, ShopItem, ShopOrderedItem, ShopTier } from '../domain/shopCatalog'
 import type { OrderDelivery } from '../domain/types'
 import { formatEur } from '../lib/format'
@@ -107,7 +110,15 @@ watch(
   ([bPreview, oBuilt, sTier]) => {
     if (!bPreview || !oBuilt) return
     const oShop = oDataStore.oData?.settings.shop
-    oContent.value = { name: oShop?.name?.trim() || 'Impresiones 3D', welcome: oShop?.welcome, generatedAt: '', items: oBuilt.aRows.map((oRow) => oRow.oItem), salt: '', discounts: [] }
+    oContent.value = {
+      name: oShop?.name?.trim() || 'Impresiones 3D',
+      welcome: oShop?.welcome,
+      ...(privacyOwner(oShop) ? { privacy: privacyOwner(oShop)! } : {}),
+      generatedAt: '',
+      items: oBuilt.aRows.map((oRow) => oRow.oItem),
+      salt: '',
+      discounts: [],
+    }
     oTier.value = { ...oBuilt.oTerms[sTier], prices: Object.fromEntries(oBuilt.aRows.filter((oRow) => oRow.oPrices?.[sTier] !== undefined).map((oRow) => [oRow.oEntry.id, oRow.oPrices![sTier]!])) }
     oAccess.value = { name: 'Vista previa', discounts: [] }
     sLookup.value = 'vista'
@@ -184,6 +195,25 @@ const aLines = computed(() =>
 const bMyOrders = ref(false)
 const bMyOrdersBusy = ref(false)
 const aMyOrders = ref<CustomerOrder[]>([])
+/* Inbox 6 onwards tells, piece by piece, the units ready and the plates of the one under way */
+const bByItem = (oMine: CustomerOrder) => oMine.items.some((oThing) => typeof oThing.ready === 'number')
+const sItemStep = (oMine: CustomerOrder, oThing: CustomerOrderItem) => {
+  if (typeof oThing.ready !== 'number' || !['accepted', 'preparing', 'assembling'].includes(oMine.state)) return ''
+  const oCurrent = oThing.plates ? { iDone: oThing.plates.done, iTotal: oThing.plates.total, bRunning: !!oThing.printing } : oThing.printing ? { iDone: 0, iTotal: 1, bRunning: true } : undefined
+  return lineLabel({ iUnits: oThing.qty, iReady: oThing.ready, iPlates: oThing.plates?.total ?? 1, oCurrent })
+}
+/** Share of the bar: units ready plus the plates done of the unit under way */
+const iBarPct = (oMine: CustomerOrder) => {
+  const { done: iDone, total: iTotal } = oMine.progress!
+  if (!bByItem(oMine)) return Math.round((100 * iDone) / Math.max(1, iTotal))
+  const fDone = oMine.items.reduce((fSum, oThing) => fSum + (oThing.ready ?? 0) + (oThing.plates ? oThing.plates.done / Math.max(1, oThing.plates.total) : 0), 0)
+  return Math.min(100, Math.round((100 * fDone) / Math.max(1, iTotal)))
+}
+const sProgressText = (oMine: CustomerOrder) => {
+  const { done: iDone, total: iTotal } = oMine.progress!
+  if (bByItem(oMine)) return `${iDone} de ${iTotal} ${iTotal === 1 ? 'pieza lista' : 'piezas listas'}`
+  return `${iDone} de ${iTotal} ${iTotal === 1 ? 'impresión hecha' : 'impresiones hechas'}`
+}
 const sMyOrdersError = ref('')
 async function openMyOrders() {
   bMyOrders.value = true
@@ -560,6 +590,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
         </div>
         <footer class="foot">
           <span>Precios por pieza. La preparación y la entrega se suman una vez por pedido{{ oTier.fee ? ` (${formatEur(oTier.fee)})` : '' }}.</span>
+          <PrivacyNotice v-if="oContent?.privacy" :o-owner="oContent.privacy" b-link-only />
         </footer>
       </main>
 
@@ -699,6 +730,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <label class="label" for="request-text">Descripción</label>
                 <textarea id="request-text" v-model="sRequestText" class="field" rows="4" maxlength="1000" placeholder="Qué pieza, colores, tamaño, para cuándo…" />
                 <p v-if="sRequestError" class="error" role="alert">{{ sRequestError }}</p>
+                <PrivacyNotice v-if="oContent?.privacy" :o-owner="oContent.privacy" />
               </template>
             </template>
           </div>
@@ -730,8 +762,8 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <p v-if="oMine.text">{{ oMine.text }}</p>
               </div>
               <div v-if="oMine.progress" class="mine__progress" role="progressbar" :aria-valuenow="oMine.progress.done" aria-valuemin="0" :aria-valuemax="oMine.progress.total">
-                <div class="mine__bar"><span :style="{ width: `${Math.round((100 * oMine.progress.done) / Math.max(1, oMine.progress.total))}%` }" /></div>
-                <span>{{ oMine.progress.done }} de {{ oMine.progress.total }} {{ oMine.progress.total === 1 ? 'pieza impresa' : 'piezas impresas' }}</span>
+                <div class="mine__bar"><span :style="{ width: `${iBarPct(oMine)}%` }" /></div>
+                <span>{{ sProgressText(oMine) }}</span>
               </div>
               <div class="mine__items">
                 <div v-for="oThing in oMine.items" :key="oThing.itemId ?? oThing.title" class="mine__item">
@@ -741,7 +773,10 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                     </ShopPicture>
                     <span v-else class="card__blank" :style="{ borderColor: itemOf(oThing.itemId)?.colors[0]?.hex ?? '#C9CDD3' }" />
                   </div>
-                  <span>{{ oThing.qty > 1 ? `${oThing.qty} × ${oThing.title}` : oThing.title }}</span>
+                  <div class="mine__thing">
+                    <span>{{ oThing.qty > 1 ? `${oThing.qty} × ${oThing.title}` : oThing.title }}</span>
+                    <span v-if="sItemStep(oMine, oThing)" class="mine__step">{{ sItemStep(oMine, oThing) }}</span>
+                  </div>
                 </div>
               </div>
               <p v-if="oMine.reply" class="mine__reply" :class="{ 'mine__reply--ok': oMine.state === 'answered' }">{{ oMine.reply }}</p>
@@ -831,6 +866,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 </template>
                 <label class="label" for="shop-comment">Comentario</label>
                 <textarea id="shop-comment" v-model="oForm.comment" class="field" rows="3" placeholder="Colores, fecha, cualquier detalle" />
+                <PrivacyNotice v-if="oContent?.privacy" :o-owner="oContent.privacy" />
               </div>
             </div>
 
@@ -1856,6 +1892,15 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
   margin: 0;
   border-width: 4px;
   box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.55);
+}
+.mine__thing {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mine__step {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 .mine__progress {
   display: flex;

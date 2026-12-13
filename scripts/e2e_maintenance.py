@@ -13,13 +13,41 @@ seed.update({f'photos/{p.name}': p.read_bytes() for p in (ROOT / 'photos').glob(
 seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
 
+def undo_real_orders():
+    """The tests were written before real shop orders made parts for customers: leave the pieces as they were
+    (no parts made for a sale, complete units back), keeping the sales and orders themselves."""
+    sales_file = json.loads(seed['data/sales.json'])
+    sales = sales_file['items']
+    prints = json.loads(seed['data/prints.json'])
+    projects = json.loads(seed['data/projects.json'])
+    made, linked = {}, set()
+    for sale in sales:
+        for item in sale.get('madeToOrder') or []:
+            made[item['projectId']] = made.get(item['projectId'], 0) + item['units']
+        linked.update(sale.get('linkedPrints') or [])
+    prints['items'] = [x for x in prints['items'] if not x.get('saleId') or x['id'] in linked]
+    for x in prints['items']:
+        x.pop('saleId', None); x.pop('saleLine', None)
+    for project in projects['items']:
+        if project['id'] in made: project['units'] = max(1, project['units'] - made[project['id']])
+    # Done once: a second call finds nothing to undo
+    for sale in sales:
+        sale.pop('madeToOrder', None); sale.pop('linkedPrints', None)
+    seed['data/sales.json'] = json.dumps(sales_file, indent=2, ensure_ascii=False)
+    seed['data/prints.json'] = json.dumps(prints, indent=2, ensure_ascii=False)
+    seed['data/projects.json'] = json.dumps(projects, indent=2, ensure_ascii=False)
+    gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
+
 def reset_shop_data(keep_cards=False):
     """Start from the real data but with no shop yet: no quotes, customers, sales, orders or codes, and no
     cards (or the real ones as unpublished drafts with keep_cards)."""
+    undo_real_orders()  # their sales go now
     for name in ('gallery', 'quotes', 'customers', 'sales', 'orders', 'discounts'):
         seed[f'data/{name}.json'] = json.dumps({'schemaVersion': 1, 'items': []}, indent=2)
     if keep_cards:
-        cards = json.loads((ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
+        # The cards the shop tests were written against (Rubén later removed some from the real data)
+        fixture = Path('/home/claude/scripts/fixtures/gallery-e2e.json')
+        cards = json.loads((fixture if fixture.exists() else ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
         for card in cards['items']:
             card['published'] = False
             for key in ('publishedHash', 'publishedAt', 'quoteId', 'privateCode', 'privateFor', 'unavailable'):

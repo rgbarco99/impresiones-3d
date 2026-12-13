@@ -304,6 +304,12 @@ try:
     print('accept toast:', toast, '| prints for the order:', [(x['title'], x['status'], x['units']) for x in work])
     assert sale['status'] == 'Encargada' and len(work) >= 1 and all(x['status'] == 'Pendiente' for x in work), work
     assert 'pendiente' in toast
+    # Each line keeps where its units come from, and each print the line it is made for
+    plans = [l.get('plan') for l in sale['lines']]
+    print('line plans:', plans)
+    assert all(plans) and all(x.get('saleLine') in [l['id'] for l in sale['lines']] for x in work), (plans, work)
+    units_total = sum(l['units'] for l in sale['lines'])
+    units_stock = sum(min(l['units'], l['plan']['stock']) for l in sale['lines'])
     # The first phone and address of the order stay in her record, private, with room between the fields
     laura = [c for c in coll('customers') if c['name'] == 'Laura Gómez'][0]
     assert laura.get('contact') == '600 11 22 33' and laura.get('address') == 'Calle Mayor 1, Madrid', laura
@@ -340,7 +346,7 @@ try:
         except Exception:
             page.screenshot(path=f'{OUT}/debug-impresiones.png'); raise
         d = dialog(page)
-        d.get_by_text(re.compile('para el pedido P-')).wait_for()
+        d.get_by_text(re.compile('para P-')).wait_for()
         d.locator('.editor__status').click()
         page.locator('.v-overlay--active .v-list-item').filter(has_text=re.compile(f'^{status}$')).first.click()
         page.wait_for_timeout(300)
@@ -354,17 +360,17 @@ try:
     set_status(work[0]['id'], 'En curso')
     text, _ = laura_order()
     print('Laura, printing:', text)
-    assert 'En preparación' in text and f'0 de {len(work)}' in text, text
+    assert 'En preparación' in text and f'{units_stock} de {units_total}' in text and 'listas' in text.lower(), text
     for x in work:
         set_status(x['id'], 'OK')
     text, _ = laura_order()
     print('Laura, printed:', text)
-    assert 'En preparación' in text and f'{len(work)} de {len(work)}' in text, text
+    assert 'En preparación' in text and f'{units_total} de {units_total}' in text, text
     fpage.screenshot(path=f'{OUT}/214a-tus-pedidos-preparacion.png')
 
     page.goto(BASE + '#/ventas'); page.wait_for_timeout(1500)
     vrow = page.locator('.row').filter(has_text='Laura').first
-    assert f'Impreso {len(work)}/{len(work)}' in vrow.inner_text(), vrow.inner_text()
+    assert f'Listas {units_total}/{units_total}' in vrow.inner_text(), vrow.inner_text()
     vrow.get_by_role('button', name='Empezar montaje').click()
     page.wait_for_timeout(2500)
     text, _ = laura_order()
@@ -382,7 +388,9 @@ try:
     page.locator('.row').filter(has_text='Laura').first.click()
     sd = dialog(page)
     sd.get_by_text('Venta del pedido').wait_for()
-    sd.get_by_text(re.compile(r'Impresiones del pedido: \d+ de \d+ hechas')).wait_for()
+    sd.locator('.line-work').first.wait_for()
+    assert sd.locator('.line-work').count() == len(sale['lines']), sd.locator('.order-work').inner_text()
+    print('sale work:', sd.locator('.order-work').inner_text().replace('\n', ' | '))
     assert sd.get_by_role('button', name='Añadir línea').count() == 0 and sd.get_by_role('button', name='Repetir').count() == 0
     assert not sd.get_by_label('Cliente').is_editable() and not sd.get_by_label('Cobro').is_editable() and not sd.get_by_label('Descuento').is_editable()
     sale = [x for x in coll('sales') if x['id'] == sale['id']][0]

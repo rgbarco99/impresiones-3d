@@ -5,6 +5,7 @@
    next deploy. The prices the order inbox checks against are returned to be
    saved privately. */
 
+import { privacyOwner } from '../domain/privacy'
 import { OLD_GALLERY_SOURCE_DIR, PUBLIC_SITE_URL, SHOP_SOURCE_DIR } from '../config'
 import { failureRate, pricingOf } from '../domain/pricing'
 import { accessHash, buildCatalogue, liveHash, firstName, orderedOutside, shopHash, shopItem, type ShopAccess, type ShopContent, type ShopDiscount, type ShopFile, type ShopItem, type ShopOrderedItem, type ShopPhoto, type ShopTier } from '../domain/shopCatalog'
@@ -136,6 +137,7 @@ export async function publishShop(oData: DataSet, mFilaments: Map<string, Filame
     const oContent: ShopContent = {
       name: sName,
       ...(oShop.welcome?.trim() ? { welcome: oShop.welcome.trim() } : {}),
+      ...(privacyOwner(oShop) ? { privacy: privacyOwner(oShop)! } : {}),
       ...(oShop.endpoint?.trim() ? { endpoint: oShop.endpoint.trim().replace(/\/+$/, '') } : {}),
       generatedAt: sNow,
       items: aItems,

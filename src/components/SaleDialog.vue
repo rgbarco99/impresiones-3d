@@ -4,13 +4,14 @@
    is frozen when the line is set, so past profit does not change later. */
 import { mdiClose, mdiContentCopy, mdiDelete, mdiPlus } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { useLookups } from '../composables/useLookups'
 import { useOpenGuard } from '../composables/useOpenGuard'
 import type { SellFrom } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
 import { PRINT_STATUS_COLOR } from '../domain/options'
-import { orderProgress } from '../domain/orderProgress'
+import { lineLabel, saleWork, type LineWork } from '../domain/orderLines'
 import { failureRate, pricingOf, tierLabel, type CircleKey } from '../domain/pricing'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import {
@@ -53,8 +54,29 @@ const oDraft = ref<Sale | null>(null)
 const oFromOrder = computed(() => (oDraft.value?.orderId ? oDataStore.oData?.orders.find((oOrder) => oOrder.id === oDraft.value?.orderId) ?? null : null))
 const bFromOrder = computed(() => !!oDraft.value?.orderId)
 /* Prints made for this order and how far they are */
-const aOrderPrints = computed(() => (oDraft.value?.id ? (oDataStore.oData?.prints ?? []).filter((oPrint) => oPrint.saleId === oDraft.value?.id) : []))
-const oOrderProgress = computed(() => orderProgress(oDraft.value?.id ?? '', aOrderPrints.value))
+/* Line by line: units from stock, sets or prints made for it and how far they are */
+const aLineWork = computed<LineWork[]>(() => {
+  const oSale = oDataStore.oData?.sales.find((oCandidate) => oCandidate.id === oDraft.value?.id)
+  return oSale ? saleWork(oSale, oDataStore.oData?.prints ?? []) : []
+})
+const planText = (oWork: LineWork): string => {
+  const { stock: iStock, make: iMake, perSet: iPerSet } = oWork.oPlan
+  const aBits: string[] = []
+  if (iStock) aBits.push(`${iStock} de las listas para vender`)
+  if (iMake) {
+    const bPiece = oWork.iPlates > 1 || !!oDataStore.oData?.sales.find((oSale) => oSale.id === oDraft.value?.id)?.lines.find((oLine) => oLine.id === oWork.sLineId)?.projectId
+    const sWhat = bPiece ? (oWork.iSets === 1 ? 'juego de placas' : 'juegos de placas') : oWork.iSets === 1 ? 'impresión' : 'impresiones'
+    aBits.push(`${oWork.iSets} ${sWhat} para el pedido${iPerSet > 1 ? ` (${iPerSet} por ${bPiece ? 'juego' : 'placa'})` : ''}`)
+  }
+  if (oWork.iSurplus) aBits.push(`sobran ${oWork.iSurplus}, que pasan a listas para vender al terminar`)
+  return aBits.join(' · ')
+}
+const oRouter = useRouter()
+const goToProject = (sProjectId: string) => {
+  bOpen.value = false
+  void oRouter.push({ path: '/proyectos', query: { pieza: sProjectId } })
+}
+const projectOfLine = (sLineId: string) => oDraft.value?.lines.find((oLine) => oLine.id === sLineId)?.projectId
 const bExisting = computed(() => !!oDataStore.oData?.sales.some((oSale) => oSale.id === oDraft.value?.id))
 const bConfirm = ref(false)
 const sError = ref('')
@@ -520,14 +542,19 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
         <v-alert v-if="bFromOrder" type="info" variant="tonal" density="compact" class="mt-3">
           Venta del pedido {{ oFromOrder?.number ?? 'de la tienda' }} ({{ oCircle.publicName }}): lo vendido y los importes son los del pedido. Aquí se registran la entrega y el cobro.
         </v-alert>
-        <div v-if="bFromOrder && (aOrderPrints.length || oDraft.assemblyStartedAt)" class="order-work mt-2">
-          <div class="text-body-2">
-            <template v-if="aOrderPrints.length">Impresiones del pedido: {{ oOrderProgress.iDone }} de {{ oOrderProgress.iTotal }} hechas</template>
-            <template v-if="oDraft.assemblyStartedAt">{{ aOrderPrints.length ? ' · ' : '' }}{{ oDraft.assemblyEndedAt ? 'montaje terminado' : 'en montaje' }}</template>
+        <div v-if="bFromOrder && (aLineWork.length || oDraft.assemblyStartedAt)" class="order-work mt-2">
+          <div v-for="oWork in aLineWork" :key="oWork.sLineId" class="line-work">
+            <div class="d-flex align-center flex-wrap ga-2">
+              <span class="font-weight-medium">{{ oWork.sTitle }}<template v-if="oWork.iUnits > 1"> ×{{ oWork.iUnits }}</template></span>
+              <span class="text-body-2 text-medium-emphasis">{{ lineLabel(oWork) }}</span>
+              <v-btn v-if="projectOfLine(oWork.sLineId)" size="x-small" variant="text" color="primary" @click="goToProject(projectOfLine(oWork.sLineId)!)">Ir al proyecto</v-btn>
+            </div>
+            <div v-if="planText(oWork)" class="text-caption text-medium-emphasis">{{ planText(oWork) }}</div>
+            <div v-if="oWork.aPrints.length" class="d-flex flex-wrap ga-1 mt-1">
+              <v-chip v-for="oPrint in oWork.aPrints" :key="oPrint.id" size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPrint.status]">{{ oPrint.title }} · {{ oPrint.status }}</v-chip>
+            </div>
           </div>
-          <div class="d-flex flex-wrap ga-1 mt-1">
-            <v-chip v-for="oPrint in aOrderPrints" :key="oPrint.id" size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPrint.status]">{{ oPrint.title }} · {{ oPrint.status }}</v-chip>
-          </div>
+          <div v-if="oDraft.assemblyStartedAt" class="text-body-2">{{ oDraft.assemblyEndedAt ? 'Montaje terminado' : 'En montaje' }}</div>
         </div>
         <div v-else class="tiers mt-3" role="radiogroup" aria-label="Tier de la venta">
           <v-chip
@@ -730,6 +757,14 @@ const sTitle = computed(() => (bExisting.value && oDraft.value ? `Venta del ${fo
 </template>
 
 <style scoped>
+.order-work {
+  display: grid;
+  gap: 10px;
+}
+.line-work + .line-work {
+  padding-top: 10px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
 .head {
   display: flex;
   align-items: center;

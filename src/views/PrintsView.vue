@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { mdiChevronDown, mdiCubeOutline, mdiImageMultipleOutline, mdiImagePlusOutline, mdiLinkVariantPlus, mdiMagnify, mdiPlus, mdiPuzzleOutline } from '@mdi/js'
+import {
+  mdiChevronDown,
+  mdiCubeOutline,
+  mdiFolderArrowRightOutline,
+  mdiFolderPlusOutline,
+  mdiImageMultipleOutline,
+  mdiImagePlusOutline,
+  mdiLinkVariantPlus,
+  mdiMagnify,
+  mdiPlus,
+  mdiPuzzleOutline,
+} from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
@@ -10,6 +21,8 @@ import ProjectDialog from '../components/ProjectDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { isClosed, projectSummary, type ProjectSummary } from '../domain/calc'
 import { PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
+import { isTracked, saleTags } from '../domain/orderLines'
+import { touch } from '../domain/records'
 import type { GalleryEntry, Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -185,12 +198,12 @@ const aHeaders = computed<Header[]>(() => {
     { title: 'Estado', key: 'status', width: '120px', iMinWidth: 0 },
     { title: 'Coste total', key: 'fTotal', align: 'end', iMinWidth: 0 },
     { title: 'Filamento', key: 'fFilament', align: 'end', iMinWidth: 1200 },
-    { title: 'Luz', key: 'fElectricity', align: 'end', iMinWidth: 1200 },
+    { title: 'Luz', key: 'fElectricity', align: 'end', iMinWidth: 1700 },
     { title: 'Amortización', key: 'fAmortization', align: 'end', iMinWidth: 1400 },
     { title: '€ / ud', key: 'fPerUnit', align: 'end', iMinWidth: 0 },
-    { title: 'Uds', key: 'units', align: 'end', iMinWidth: 1500 },
-    { title: 'Horas', key: 'fHours', align: 'end', iMinWidth: 1300 },
-    { title: 'Gramos', key: 'fGrams', align: 'end', iMinWidth: 1500 },
+    { title: 'Uds', key: 'units', align: 'end', iMinWidth: 1700 },
+    { title: 'Horas', key: 'fHours', align: 'end', iMinWidth: 1450 },
+    { title: 'Gramos', key: 'fGrams', align: 'end', iMinWidth: 1700 },
     { title: 'Fecha', key: 'date', align: 'end', width: '100px', iMinWidth: 0 },
     { title: '', key: 'gallery', align: 'end', width: '56px', iMinWidth: 0, sortable: false },
   ]
@@ -225,6 +238,21 @@ const bGroup = ref(false)
 const onGrouped = (sProjectId: string) => {
   if (!aExpanded.value.includes(sProjectId)) aExpanded.value = [...aExpanded.value, sProjectId]
 }
+/* ── Project of a piece: only once created as one ──────────────────── */
+const bTrackedRow = (oRow: ProjectRow) => isTracked(oRow.oProject, oDataStore.oData?.prints ?? [])
+const goToProject = (oProject: Project) => oRouter.push({ path: '/proyectos', query: { pieza: oProject.id } })
+const makeProject = async (oProject: Project) => {
+  await oDataStore.upsert('projects', touch<Project>({ ...oProject, tracked: true }))
+  await goToProject(oProject)
+}
+
+/* What each print is made for: «P-C9HNN · Ivan» */
+const mSaleTags = computed(() => (oDataStore.oData ? saleTags(oDataStore.oData) : new Map<string, string>()))
+const tagsOf = (oRow: Row): string[] => {
+  const aSaleIds = oRow.bProject ? oRow.aParts.map((oPart) => oPart.oPrint.saleId) : [oRow.oPrint.saleId]
+  return [...new Set(aSaleIds.filter((sId): sId is string => !!sId))].map((sId) => mSaleTags.value.get(sId) ?? 'Venta')
+}
+
 const openRow = (oRow: Row) => (oRow.bProject ? openProject(oRow.oProject) : openEditor(oRow.oPrint))
 const onRowClick = (_oEvent: unknown, oRow: { item: Row }) => openRow(oRow.item)
 
@@ -364,7 +392,25 @@ function partCell(oPart: PrintRow, sKey: string): string {
             <div v-if="item.bProject" class="parts-label">
               <v-icon :icon="mdiPuzzleOutline" size="14" class="mr-1" />{{ partsLabel(item) }}
             </div>
+            <div v-if="tagsOf(item).length" class="order-tags">
+              <span v-for="sTag in tagsOf(item)" :key="sTag" class="order-tag">Para {{ sTag }}</span>
+            </div>
           </div>
+          <!-- The piece's project, at the right of its name: only once created as one -->
+          <template v-if="item.bProject">
+            <v-btn
+              v-if="bTrackedRow(item)"
+              size="x-small"
+              variant="tonal"
+              color="primary"
+              class="project-btn"
+              :prepend-icon="mdiFolderArrowRightOutline"
+              @click.stop="goToProject(item.oProject)"
+            >
+              Ir al proyecto
+            </v-btn>
+            <v-btn v-else size="x-small" variant="outlined" class="project-btn" :prepend-icon="mdiFolderPlusOutline" @click.stop="makeProject(item.oProject)">Crear proyecto</v-btn>
+          </template>
         </div>
       </template>
       <template #[`item.status`]="{ value }">
@@ -460,6 +506,9 @@ function partCell(oPart: PrintRow, sKey: string): string {
             <div class="flex-grow-1 min-w-0">
               <div class="font-weight-medium title-cell">{{ oRow.title }}</div>
               <div v-if="oRow.bProject" class="parts-label"><v-icon :icon="mdiPuzzleOutline" size="14" class="mr-1" />{{ partsLabel(oRow) }}</div>
+              <div v-if="tagsOf(oRow).length" class="order-tags">
+                <span v-for="sTag in tagsOf(oRow)" :key="sTag" class="order-tag">Para {{ sTag }}</span>
+              </div>
               <div class="text-caption text-medium-emphasis mt-1 text-tabular">
                 {{ formatShortDate(oRow.date) }}, {{ formatNumber(round1(oRow.fHours)) }} h, {{ formatNumber(Math.round(oRow.fGrams)) }} g
               </div>
@@ -489,6 +538,10 @@ function partCell(oPart: PrintRow, sKey: string): string {
             :aria-label="aExpanded.includes(oRow.sKey) ? 'Plegar partes' : 'Desplegar partes'"
             @click="toggleExpanded(oRow.sKey)"
           />
+        </div>
+        <div v-if="oRow.bProject" class="card-project">
+          <v-btn v-if="bTrackedRow(oRow)" size="small" variant="tonal" color="primary" :prepend-icon="mdiFolderArrowRightOutline" @click="goToProject(oRow.oProject)">Ir al proyecto</v-btn>
+          <v-btn v-else size="small" variant="outlined" :prepend-icon="mdiFolderPlusOutline" @click="makeProject(oRow.oProject)">Crear proyecto</v-btn>
         </div>
         <div v-if="oRow.bProject && aExpanded.includes(oRow.sKey)" class="card-parts">
           <div
@@ -526,6 +579,30 @@ function partCell(oPart: PrintRow, sKey: string): string {
 </template>
 
 <style scoped>
+.order-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.order-tag {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  padding: 0 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  color: rgb(var(--v-theme-info));
+  background: rgba(var(--v-theme-info), 0.12);
+}
+.project-btn {
+  margin-left: auto;
+  flex: none;
+}
+.card-project {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 12px 10px;
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;

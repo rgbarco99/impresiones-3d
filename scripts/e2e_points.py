@@ -3,6 +3,7 @@ units for sale in the calculator, «Impresora» in the price, and no «Cambios s
 import json, re, sys
 OUT = sys.argv[1]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+undo_real_orders()  # pieces as they were before real orders made parts for customers
 
 def piece_card(page, name):
     page.goto(BASE + '#/proyectos'); page.wait_for_timeout(1200)
@@ -100,7 +101,8 @@ with sync_playwright() as p:
     combo.click()
     page.keyboard.type('Busto')
     page.wait_for_timeout(500)
-    page.locator('.v-overlay--active .v-list-item').filter(has_text='Busto Spider-Man').first.click()
+    # The printed bust, not the piece in parts of the same name (Rubén's, all pending)
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Busto Spider-Man').filter(has_not_text='Pieza por partes').first.click()
     page.get_by_text('Coste real por unidad').wait_for()
     assert page.get_by_label('Unidades por pedido').count() == 1
     page.get_by_label('Listas para vender').click()

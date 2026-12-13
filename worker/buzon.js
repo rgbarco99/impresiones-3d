@@ -1,21 +1,100 @@
 /* Buzón de pedidos de la tienda de Impresiones 3D (Cloudflare Worker).
 Generado desde worker/src/index.ts con «npm run build:worker»; instrucciones en worker/README.md.
 Variables: GITHUB_TOKEN (secreto), GITHUB_REPO, ALLOWED_ORIGINS. */
-// src/domain/orderProgress.ts
+// src/domain/orderLines.ts
 var bLost = (oPrint) => oPrint.status === "Fallida" || oPrint.status === "Cancelada";
-/**
-* How far the prints of a sale are. A failed print counts as still to do unless
-* another attempt of the same part (or print) for the sale replaced it.
-*/
-function orderProgress(sSaleId, aPrints) {
-	const aLinked = aPrints.filter((oPrint) => oPrint.saleId === sSaleId);
-	const sPart = (oPrint) => `${oPrint.projectId ?? ""}|${oPrint.plateIndex ?? oPrint.title}`;
-	const aCounted = aLinked.filter((oPrint) => !bLost(oPrint) || !aLinked.some((oOther) => oOther.id !== oPrint.id && !bLost(oOther) && sPart(oOther) === sPart(oPrint) && oOther.createdAt > oPrint.createdAt));
-	return {
-		iDone: aCounted.filter((oPrint) => oPrint.status === "OK").length,
-		iTotal: aCounted.length,
-		bRunning: aCounted.some((oPrint) => oPrint.status === "En curso")
+var partKey = (oPrint) => `${oPrint.plateIndex ?? oPrint.title}`;
+/** Prints made for one line of the sale. */
+function linePrints(oSale, oLine, aPrints) {
+	return aPrints.filter((oPrint) => {
+		if (oPrint.saleId !== oSale.id) return false;
+		if (oPrint.saleLine) return oPrint.saleLine === oLine.id;
+		if (oSale.lines.length === 1) return true;
+		return oLine.projectId ? oPrint.projectId === oLine.projectId : !oPrint.projectId;
+	});
+}
+/** Most attempts that did not fail of any one part: the sets of parts under way or made. */
+function setsIn(aPrints) {
+	const mLive = /* @__PURE__ */ new Map();
+	for (const oPrint of aPrints) if (!bLost(oPrint)) mLive.set(partKey(oPrint), (mLive.get(partKey(oPrint)) ?? 0) + 1);
+	return Math.max(0, ...mLive.values());
+}
+/** The line's plan; lines accepted before plans existed get one worked out from their prints. */
+function linePlan(oSale, oLine, aLinePrints) {
+	if (oLine.plan) return oLine.plan;
+	const iUnits = Math.max(0, oLine.units || 0);
+	if (!aLinePrints.length) return {
+		stock: iUnits,
+		make: 0,
+		perSet: 1
 	};
+	if (oLine.projectId) {
+		const iMadeUnits = (oSale.madeToOrder ?? []).filter((oMade) => oMade.projectId === oLine.projectId).reduce((iSum, oMade) => iSum + oMade.units, 0);
+		const bLinked = aLinePrints.some((oPrint) => oSale.linkedPrints?.includes(oPrint.id));
+		const iNewSets = setsIn(aLinePrints) - (bLinked ? 1 : 0);
+		const iPerSet = iMadeUnits && iNewSets > 0 ? Math.max(1, Math.round(iMadeUnits / iNewSets)) : 1;
+		const iMake = iMadeUnits + (bLinked ? iPerSet : 0);
+		return {
+			stock: Math.max(0, iUnits - iMake),
+			make: iMake,
+			perSet: iPerSet
+		};
+	}
+	const iPerSet = Math.max(1, aLinePrints[0].units || 1);
+	const iMake = (aLinePrints.filter((oPrint) => !bLost(oPrint)).length || aLinePrints.length) * iPerSet;
+	return {
+		stock: Math.max(0, iUnits - iMake),
+		make: iMake,
+		perSet: iPerSet
+	};
+}
+function lineWork(oSale, oLine, aPrints) {
+	const aLinePrints = linePrints(oSale, oLine, aPrints);
+	const oPlan = linePlan(oSale, oLine, aLinePrints);
+	const iUnits = Math.max(0, oLine.units || 0);
+	const iSets = oPlan.make > 0 ? Math.ceil(oPlan.make / Math.max(1, oPlan.perSet)) : 0;
+	let iSetsDone = 0;
+	let iPlates = 1;
+	let oCurrent;
+	const bRunning = aLinePrints.some((oPrint) => oPrint.status === "En curso");
+	if (oLine.projectId) {
+		const mDone = /* @__PURE__ */ new Map();
+		for (const oPrint of aLinePrints) mDone.set(partKey(oPrint), (mDone.get(partKey(oPrint)) ?? 0) + Number(oPrint.status === "OK"));
+		iPlates = Math.max(1, mDone.size);
+		iSetsDone = mDone.size ? Math.min(iSets, ...mDone.values()) : 0;
+		if (iSetsDone < iSets) oCurrent = {
+			iDone: [...mDone.values()].filter((iDone) => iDone > iSetsDone).length,
+			iTotal: iPlates,
+			bRunning
+		};
+	} else {
+		iSetsDone = Math.min(iSets, aLinePrints.filter((oPrint) => oPrint.status === "OK").length);
+		if (iSetsDone < iSets && bRunning) oCurrent = {
+			iDone: 0,
+			iTotal: 1,
+			bRunning
+		};
+	}
+	const iMadeDone = Math.min(oPlan.make, iSetsDone * oPlan.perSet);
+	return {
+		sLineId: oLine.id,
+		sTitle: oLine.title,
+		iUnits,
+		oPlan,
+		iReady: Math.min(iUnits, oPlan.stock + iMadeDone),
+		iSurplus: Math.max(0, oPlan.stock + oPlan.make - iUnits),
+		iSurplusReady: Math.max(0, oPlan.stock + iMadeDone - iUnits),
+		iSets,
+		iSetsDone,
+		iPlates,
+		...oCurrent ? { oCurrent } : {},
+		aPrints: aLinePrints
+	};
+}
+/** Work behind every line of a sale; empty for sales that are not from a shop order and have no prints made for them. */
+function saleWork(oSale, aPrints) {
+	if (!oSale.orderId && !aPrints.some((oPrint) => oPrint.saleId === oSale.id)) return [];
+	return (oSale.lines ?? []).map((oLine) => lineWork(oSale, oLine, aPrints));
 }
 // src/domain/bambuColors.ts
 var BAMBU_LINES = [
@@ -3042,20 +3121,39 @@ function checkRequest(oRequest, oContext) {
 		oCustomer
 	};
 }
-/** Where an accepted order stands: its sale, the assembly started by hand and the prints made for it. */
+/** Where an accepted order stands: its sale, the assembly started by hand and, line by line, the units made for it. */
 function acceptedState(oSale, aPrints) {
 	if (oSale?.status === "Entregada") return { sState: "delivered" };
 	if (oSale?.status === "Lista") return { sState: "ready" };
-	if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return { sState: "assembling" };
-	const oProgress = oSale ? orderProgress(oSale.id, aPrints) : null;
-	if (oProgress && oProgress.iTotal > 0 && (oProgress.iDone > 0 || oProgress.bRunning)) return {
+	const aWork = oSale ? saleWork(oSale, aPrints) : [];
+	const aItems = aWork.map((oWork) => ({
+		ready: oWork.iReady,
+		...oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits ? { plates: {
+			done: oWork.oCurrent.iDone,
+			total: oWork.oCurrent.iTotal
+		} } : {},
+		...oWork.oCurrent?.bRunning && oWork.iReady < oWork.iUnits ? { printing: true } : {}
+	}));
+	if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return {
+		sState: "assembling",
+		...aItems.length ? { aItems } : {}
+	};
+	const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0);
+	const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0);
+	const bMoving = aWork.some((oWork) => oWork.iSetsDone > 0 || oWork.oCurrent && (oWork.oCurrent.iDone > 0 || oWork.oCurrent.bRunning));
+	const bMadeToOrder = aWork.some((oWork) => oWork.oPlan.make > 0);
+	if (iUnits > 0 && bMadeToOrder && (bMoving || iReady > 0)) return {
 		sState: "preparing",
 		oProgress: {
-			done: oProgress.iDone,
-			total: oProgress.iTotal
-		}
+			done: iReady,
+			total: iUnits
+		},
+		aItems
 	};
-	return { sState: "accepted" };
+	return {
+		sState: "accepted",
+		...aItems.length && bMadeToOrder ? { aItems } : {}
+	};
 }
 /** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
 function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
@@ -3087,16 +3185,17 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 			state: sState,
 			...oAccepted?.oProgress ? { progress: oAccepted.oProgress } : {},
 			...oOrder.status === "Rechazado" && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {},
-			items: oOrder.items.map((oItem) => ({
+			items: oOrder.items.map((oItem, iIndex) => ({
 				itemId: oItem.itemId,
 				title: oItem.title,
-				qty: oItem.qty
+				qty: oItem.qty,
+				...oAccepted?.aItems?.[iIndex] ?? {}
 			}))
 		};
 	});
 }
 // worker/src/index.ts
-var VERSION = "5";
+var VERSION = "6";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();

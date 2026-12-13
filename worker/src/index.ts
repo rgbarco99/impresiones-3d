@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '5' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos)
+const VERSION = '6' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos); 6: «Tus pedidos» item by item (units ready, plates of the unit under way)
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 

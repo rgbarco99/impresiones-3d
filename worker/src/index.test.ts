@@ -142,7 +142,7 @@ describe('order inbox', () => {
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '5', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '6', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
   })
@@ -167,7 +167,15 @@ describe('order inbox', () => {
             oOrder('ffffff', 'Aceptado', { saleId: 's3' }),
           ],
         },
-        'data/sales.json': { schemaVersion: 1, items: [{ id: 's1', status: 'Lista' }, { id: 's2', status: 'Encargada' }, { id: 's3', status: 'Encargada', assemblyStartedAt: '2026-12-12T09:00:00Z' }] },
+        'data/sales.json': {
+          schemaVersion: 1,
+          items: [
+            { id: 's1', status: 'Lista', lines: [] },
+            // Two units, one print each (a sale from before line plans: worked out from its prints)
+            { id: 's2', status: 'Encargada', orderId: 'eeeee', lines: [{ id: 'l0', source: 'print', title: 'Soporte', units: 2 }] },
+            { id: 's3', status: 'Encargada', assemblyStartedAt: '2026-12-12T09:00:00Z', lines: [] },
+          ],
+        },
         'data/prints.json': {
           schemaVersion: 1,
           items: [
@@ -190,6 +198,7 @@ describe('order inbox', () => {
       ['P-A', 'rejected', 'Sin ese color'],
     ])
     expect(aOrders[0].items[0].itemId).toBe('soporte')
+    expect(aOrders[1].items[0]).toMatchObject({ itemId: 'soporte', qty: 2, ready: 1 })
     expect((await ask('NOPE-NOPE-NOPE')).status).toBe(403)
   })
 })

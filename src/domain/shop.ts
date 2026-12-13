@@ -2,9 +2,9 @@
    inbox (a Cloudflare Worker): access and discount codes, cart totals and how
    an order is checked. Only type imports, so the inbox bundles this file alone. */
 
-import { orderProgress } from './orderProgress'
+import { saleWork, type WorkPrint } from './orderLines'
 import { currentCircle, type CircleKey } from './pricing'
-import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Print, Sale } from './types'
+import type { Customer, DiscountCode, IsoDate, Order, OrderDelivery, OrderItem, Sale } from './types'
 
 /** Prices the inbox checks orders against, saved privately at every publish. */
 export interface ShopSnapshot {
@@ -286,33 +286,54 @@ export interface CustomerOrder {
   createdAt: string
   total: number
   state: CustomerOrderState
-  progress?: { done: number; total: number } // prints done for the order, while «En preparación»
+  progress?: { done: number; total: number } // units ready of the units ordered, while «En preparación» (before inbox 6: prints done)
   reply?: string
-  items: { itemId: string; title: string; qty: number }[]
+  items: CustomerOrderItem[]
   kind?: 'request'
   link?: string
   text?: string
   code?: string // commission sent with the answer to a request
 }
 
+export interface CustomerOrderItem {
+  itemId: string
+  title: string
+  qty: number
+  ready?: number // units ready, those from stock included (inbox 6 onwards)
+  plates?: { done: number; total: number } // the unit under way of a piece in parts
+  printing?: true // a print of it is on the printer now
+}
+
 /** Orders shown in «Tus pedidos». */
 export const MAX_CUSTOMER_ORDERS = 20
 
-type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt'>
-type PrintState = Pick<Print, 'id' | 'saleId' | 'status' | 'projectId' | 'plateIndex' | 'title' | 'createdAt'>
+type SaleState = Pick<Sale, 'id' | 'status' | 'assemblyStartedAt' | 'assemblyEndedAt' | 'lines' | 'madeToOrder' | 'linkedPrints' | 'orderId'>
 
-/** Where an accepted order stands: its sale, the assembly started by hand and the prints made for it. */
-export function acceptedState(oSale: SaleState | undefined, aPrints: PrintState[]): { sState: CustomerOrderState; oProgress?: { done: number; total: number } } {
+/** Where an accepted order stands: its sale, the assembly started by hand and, line by line, the units made for it. */
+export function acceptedState(
+  oSale: SaleState | undefined,
+  aPrints: WorkPrint[],
+): { sState: CustomerOrderState; oProgress?: { done: number; total: number }; aItems?: Pick<CustomerOrderItem, 'ready' | 'plates' | 'printing'>[] } {
   if (oSale?.status === 'Entregada') return { sState: 'delivered' }
   if (oSale?.status === 'Lista') return { sState: 'ready' }
-  if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return { sState: 'assembling' }
-  const oProgress = oSale ? orderProgress(oSale.id, aPrints) : null
-  if (oProgress && oProgress.iTotal > 0 && (oProgress.iDone > 0 || oProgress.bRunning)) return { sState: 'preparing', oProgress: { done: oProgress.iDone, total: oProgress.iTotal } }
-  return { sState: 'accepted' }
+  const aWork = oSale ? saleWork(oSale, aPrints) : []
+  const aItems = aWork.map((oWork) => ({
+    ready: oWork.iReady,
+    ...(oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits ? { plates: { done: oWork.oCurrent.iDone, total: oWork.oCurrent.iTotal } } : {}),
+    ...(oWork.oCurrent?.bRunning && oWork.iReady < oWork.iUnits ? { printing: true as const } : {}),
+  }))
+  if (oSale?.assemblyStartedAt && !oSale.assemblyEndedAt) return { sState: 'assembling', ...(aItems.length ? { aItems } : {}) }
+  const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0)
+  const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0)
+  const bMoving = aWork.some((oWork) => oWork.iSetsDone > 0 || (oWork.oCurrent && (oWork.oCurrent.iDone > 0 || oWork.oCurrent.bRunning)))
+  // Made to order and under way, or partly ready: «En preparación» with what is ready
+  const bMadeToOrder = aWork.some((oWork) => oWork.oPlan.make > 0)
+  if (iUnits > 0 && bMadeToOrder && (bMoving || iReady > 0)) return { sState: 'preparing', oProgress: { done: iReady, total: iUnits }, aItems }
+  return { sState: 'accepted', ...(aItems.length && bMadeToOrder ? { aItems } : {}) }
 }
 
 /** The orders of whoever holds an invitation code, newest first; null when the code opens nothing. */
-export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: SaleState[], aPrints: PrintState[] = []): CustomerOrder[] | null {
+export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: Order[], aSales: SaleState[], aPrints: WorkPrint[] = []): CustomerOrder[] | null {
   const oCustomer = customerOfCode(sCode, aCustomers)
   if (!oCustomer) return null
   return aOrders
@@ -345,7 +366,8 @@ export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: O
         state: sState,
         ...(oAccepted?.oProgress ? { progress: oAccepted.oProgress } : {}),
         ...(oOrder.status === 'Rechazado' && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {}),
-        items: oOrder.items.map((oItem) => ({ itemId: oItem.itemId, title: oItem.title, qty: oItem.qty })),
+        // Order items and sale lines go in the same order
+        items: oOrder.items.map((oItem, iIndex) => ({ itemId: oItem.itemId, title: oItem.title, qty: oItem.qty, ...(oAccepted?.aItems?.[iIndex] ?? {}) })),
       }
     })
 }

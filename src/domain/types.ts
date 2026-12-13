@@ -100,6 +100,7 @@ export interface Print extends BaseRecord {
   notes?: string
   projectId?: string // part of a print in several parts
   saleId?: string // printed for this sale (a shop order made to order): its progress shows in «Tus pedidos»
+  saleLine?: string // line of that sale it is made for (since 13/12/2026; older prints are matched by piece)
   plateIndex?: number // plate number in the .3mf
   rates?: FrozenRates
 }
@@ -152,6 +153,7 @@ export interface Project extends BaseRecord {
   license?: string
   commercialUse?: boolean
   plates?: Plate[] // planned plates, filled by the .3mf importer (phase 2)
+  tracked?: boolean // a project, listed in Proyectos: created there or from Impresiones («Crear proyecto»), or taken by an order
 }
 
 /* ── Maintenance ──────────────────────────────────────────────────── */
@@ -261,6 +263,8 @@ export interface Settings {
 export interface ShopSettings {
   name?: string // shown to customers
   welcome?: string // short text under the greeting
+  owner?: string // responsible for the customers' data, named in the privacy notice
+  ownerEmail?: string // where customers exercise their rights
   endpoint?: string // order inbox (Cloudflare Worker) address
   secret?: string // derives the photo keys; never published
   publishedAt?: IsoDateTime
@@ -382,6 +386,14 @@ export interface SaleLine {
   suggestedPrice: number // per unit, by the tier rule when the line was set
   unitCost: number // real cost per unit, frozen when the line was set
   handMinutes: number // extra hands-on minutes per unit
+  plan?: LinePlan // shop order accepted: units from the ready stock and units made for it
+}
+
+/** Where the units of an order line come from, fixed when the order is accepted. */
+export interface LinePlan {
+  stock: number // handed from the units ready for sale
+  make: number // made for the order: whole sets of parts or whole prints, so it can exceed what is missing
+  perSet: number // units one set of parts (or one print) makes
 }
 
 export interface SaleExtra {

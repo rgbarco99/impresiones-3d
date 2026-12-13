@@ -514,7 +514,7 @@ const tierSummary = (oQuote: Quote) =>
     .map((oTier) => `${oTier.oCircle.publicName} ${formatEur(oTier.oQuote.fPrice)}`)
     .join(' · ')
 const sQuoteUnits = (oQuote: Quote) => (oQuote.units === 1 ? '1 ud por pedido' : `${oQuote.units} uds por pedido`)
-const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ?? [])
+const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ?? [], oDataStore.oData?.prints ?? [])
 </script>
 
 <template>

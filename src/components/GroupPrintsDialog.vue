@@ -16,7 +16,8 @@ import { useDataStore } from '../stores/data'
 import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const bOpen = defineModel<boolean>({ required: true })
-const oProps = defineProps<{ oProject?: Project | null }>()
+// bProject: opened from Proyectos, so the new piece is a project
+const oProps = defineProps<{ oProject?: Project | null; bProject?: boolean }>()
 const emit = defineEmits<{ done: [sProjectId: string] }>()
 
 const oDataStore = useDataStore()
@@ -94,6 +95,7 @@ async function confirm() {
       oProject = createRecord<Project>({
         name: sPieceName,
         units: Math.max(1, Math.round(Number(iUnits.value) || 1)),
+        tracked: !!oProps.bProject,
         ...(aLinks.length === 1 ? { modelUrl: aLinks[0] } : {}),
         ...(aColors.length ? { colors: aColors } : {}),
       })

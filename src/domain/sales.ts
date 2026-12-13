@@ -6,6 +6,7 @@
 import { projectSummary, type PrintCosts } from './calc'
 import { basisFromPrint, basisFromProject, feeWithMinimum, orderFee, quoteCircle, type CircleKey, type CostBasis, type PricingSettings } from './pricing'
 import type { Customer, DataSet, IsoDate, PaymentMethod, Print, Project, Quote, Sale, SaleLine, SaleStatus } from './types'
+import { lineWork, type WorkPrint } from './orderLines'
 
 export const SALE_STATUSES: SaleStatus[] = ['Encargada', 'Lista', 'Entregada']
 export const SALE_STATUS_COLOR: Record<SaleStatus, string> = { Encargada: 'info', Lista: 'warning', Entregada: 'success' }
@@ -97,21 +98,30 @@ export interface Stock {
 }
 
 /**
- * Units ready for sale from a quote: the ones set aside when quoting, less the units
- * of that print or piece sold since. Units kept for oneself never count.
+ * Units ready for sale from a quote: the ones set aside when quoting, plus the units made beyond
+ * what later orders needed (a set of parts that makes 4 for an order of 2), less the units later
+ * sales took from stock. Units kept for oneself never count.
  */
-export function quoteStock(oQuote: Pick<Quote, 'source' | 'printId' | 'projectId' | 'forSale' | 'forSaleAt' | 'createdAt'>, aSales: Sale[]): number {
-  const iSetAside = Math.max(0, Math.round(oQuote.forSale ?? 0))
+export function quoteStock(
+  oQuote: Pick<Quote, 'source' | 'printId' | 'projectId' | 'forSale' | 'forSaleAt' | 'createdAt'>,
+  aSales: Sale[],
+  aPrints: WorkPrint[] = [],
+): number {
   const sKind: ItemKind | null = oQuote.source === 'project' ? 'project' : oQuote.source === 'print' ? 'print' : null
   const sId = sKind === 'project' ? oQuote.projectId : oQuote.printId
-  if (!iSetAside || !sKind || !sId) return 0
+  if (!sKind || !sId) return 0
+  const iSetAside = Math.max(0, Math.round(oQuote.forSale ?? 0))
   const sSince = oQuote.forSaleAt ?? oQuote.createdAt
-  let iSold = 0
+  let iStock = iSetAside
   for (const oSale of aSales) {
     if (oSale.createdAt <= sSince) continue
-    for (const oLine of oSale.lines) if (lineItemId(oLine, sKind) === sId) iSold += Math.max(0, oLine.units || 0)
+    for (const oLine of oSale.lines) {
+      if (lineItemId(oLine, sKind) !== sId) continue
+      const oWork = lineWork(oSale, oLine, aPrints)
+      iStock += oWork.iSurplusReady - oWork.oPlan.stock
+    }
   }
-  return Math.max(0, iSetAside - iSold)
+  return Math.max(0, iStock)
 }
 
 export function itemStock(oData: Pick<DataSet, 'prints' | 'projects' | 'sales'>, sKind: ItemKind, sId: string, mCosts: Map<string, PrintCosts>, sExceptSaleId?: string): Stock {

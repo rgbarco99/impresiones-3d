@@ -6,6 +6,7 @@ import json, re, sys
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+undo_real_orders()  # pieces as they were before real orders made parts for customers
 reset_shop_data()  # the steps count the quotes, cards and sales they create
 PIRANHA = '/home/claude/inspect/piranha.3mf'
 
@@ -34,7 +35,8 @@ with sync_playwright() as p:
     cost = page.locator('.cost__value').first.inner_text().replace('\xa0', ' ')
     facts = page.locator('.facts').inner_text().replace('\n', ' ')
     print('PS5 stand:', cost, '|', facts)
-    assert cost == '2,22 €', cost
+    # Real cost of the stand in the real data (it changes as Rubén corrects grams and spools)
+    assert re.fullmatch(r'\d+,\d\d €', cost) and cost != '0,00 €', cost
     page.get_by_role('spinbutton', name='Trabajo extra').fill('5')
     page.wait_for_timeout(300)
     for r in rows(page): print('   ', r)

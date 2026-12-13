@@ -17,11 +17,22 @@ export interface OrderWork {
 const bLost = (oPrint: Pick<Print, 'status'>) => oPrint.status === 'Fallida' || oPrint.status === 'Cancelada'
 const bOpen = (oPrint: Pick<Print, 'status'>) => oPrint.status === 'Pendiente' || oPrint.status === 'En curso'
 
-/** A new pending print like oTemplate, for the sale. */
-function copyFor(oTemplate: Print, sSaleId: string, sNumber: string, sToday: IsoDate): Print {
-  const { id: _sId, createdAt: _sCreated, updatedAt: _sUpdated, rates: _oRates, failureCause: _sCause, completedPct: _iPct, startedAt: _sStarted, saleId: _sSale, notes: _sNotes, ...oFields } =
-    structuredClone(oTemplate)
-  return createRecord<Print>({ ...oFields, status: 'Pendiente', date: sToday, saleId: sSaleId, notes: `Para el pedido ${sNumber}` })
+/** A new pending print like oTemplate, for one line of the sale. */
+function copyFor(oTemplate: Print, sSaleId: string, sLineId: string | undefined, sNumber: string, sToday: IsoDate): Print {
+  const {
+    id: _sId,
+    createdAt: _sCreated,
+    updatedAt: _sUpdated,
+    rates: _oRates,
+    failureCause: _sCause,
+    completedPct: _iPct,
+    startedAt: _sStarted,
+    saleId: _sSale,
+    saleLine: _sLine,
+    notes: _sNotes,
+    ...oFields
+  } = structuredClone(oTemplate)
+  return createRecord<Print>({ ...oFields, status: 'Pendiente', date: sToday, saleId: sSaleId, ...(sLineId ? { saleLine: sLineId } : {}), notes: `Para el pedido ${sNumber}` })
 }
 
 /** One template per part of a piece (by plate, or by title when it has none): its latest print that did not fail. */
@@ -42,14 +53,22 @@ export function workForOrder(oOrder: Order, oSale: Sale, oData: WorkData, sToday
   const aMade: NonNullable<Sale['madeToOrder']> = []
   const aLinked: string[] = []
   const aLines = oSale.lines.map((oLine) => ({ ...oLine }))
-  const take = (oPrint: Print) => {
-    aPrints.push({ ...oPrint, saleId: oSale.id, updatedAt: new Date().toISOString() })
+  const take = (oPrint: Print, sLineId: string | undefined) => {
+    aPrints.push({ ...oPrint, saleId: oSale.id, ...(sLineId ? { saleLine: sLineId } : {}), updatedAt: new Date().toISOString() })
     aLinked.push(oPrint.id)
   }
   oOrder.items.forEach((oItem, iIndex) => {
     const oEntry = oData.gallery.find((oCandidate) => oCandidate.id === oItem.itemId)
     if (!oEntry) return
-    const iMissing = oItem.qty - Math.min(oItem.qty, entryReady(oEntry, oData))
+    const oLine = aLines[iIndex]
+    const sLineId = oLine?.id
+    const iFromStock = Math.min(oItem.qty, entryReady(oEntry, oData))
+    const iMissing = oItem.qty - iFromStock
+    // Where the units come from, kept on the line: stock, and whole sets or prints made for it
+    const setPlan = (iMake: number, iPerSet: number) => {
+      if (oLine) aLines[iIndex] = { ...aLines[iIndex], plan: { stock: iFromStock, make: iMake, perSet: Math.max(1, iPerSet) } }
+    }
+    setPlan(0, 1)
     if (iMissing <= 0) return
     const oProject = oEntry.projectId ? (mProjects.get(oEntry.projectId) ?? oData.projects.find((oCandidate) => oCandidate.id === oEntry.projectId)) : undefined
     if (oProject) {
@@ -61,31 +80,41 @@ export function workForOrder(oOrder: Order, oSale: Sale, oData: WorkData, sToday
       let iLeft = iMissing
       // A piece being made for nobody yet (one set, unfinished, never sold): its parts are this order's work
       const bSoldBefore = aOwn.some((oPrint) => oPrint.saleId) || oData.sales.some((oOther) => oOther.id !== oSale.id && oOther.lines.some((oLine) => oLine.projectId === oProject.id))
+      let iMake = 0
       if (iSets === 1 && !bSoldBefore && aOwn.some(bOpen)) {
-        for (const oPart of aOwn) if (!bLost(oPart)) take(oPart)
+        for (const oPart of aOwn) if (!bLost(oPart)) take(oPart, sLineId)
         iLeft -= iPerSet
+        iMake += iPerSet
       }
-      if (iLeft <= 0) return
-      const iCopies = Math.ceil(iLeft / iPerSet)
-      for (let iCopy = 0; iCopy < iCopies; iCopy++) for (const oTemplate of aTemplates) aPrints.push(copyFor(oTemplate, oSale.id, oOrder.number, sToday))
-      mProjects.set(oProject.id, { ...oProject, units: Math.max(1, oProject.units) + iCopies * iPerSet })
-      aMade.push({ projectId: oProject.id, units: iCopies * iPerSet })
+      // Work for an order makes the piece a project (listed in Proyectos)
+      mProjects.set(oProject.id, { ...(mProjects.get(oProject.id) ?? oProject), tracked: true })
+      if (iLeft > 0) {
+        const iCopies = Math.ceil(iLeft / iPerSet)
+        for (let iCopy = 0; iCopy < iCopies; iCopy++) for (const oTemplate of aTemplates) aPrints.push(copyFor(oTemplate, oSale.id, sLineId, oOrder.number, sToday))
+        const oCurrent = mProjects.get(oProject.id)!
+        mProjects.set(oProject.id, { ...oCurrent, units: Math.max(1, oCurrent.units) + iCopies * iPerSet })
+        aMade.push({ projectId: oProject.id, units: iCopies * iPerSet })
+        iMake += iCopies * iPerSet
+      }
+      setPlan(iMake, iPerSet)
       return
     }
     const oTemplate = oEntry.printId ? oData.prints.find((oCandidate) => oCandidate.id === oEntry.printId) : undefined
     if (!oTemplate) return
+    const iPerPrint = Math.max(1, oTemplate.units)
     // The print is still to be made and nobody has it: it is this order's
     if (bOpen(oTemplate) && !oTemplate.saleId) {
-      take(oTemplate)
-      if (iMissing <= oTemplate.units) return
+      take(oTemplate, sLineId)
+      if (iMissing <= iPerPrint) return setPlan(iPerPrint, iPerPrint)
     }
-    const iLeft = bOpen(oTemplate) && aLinked.includes(oTemplate.id) ? iMissing - oTemplate.units : iMissing
-    const iCopies = Math.ceil(iLeft / Math.max(1, oTemplate.units))
-    const aNew = Array.from({ length: iCopies }, () => copyFor(oTemplate, oSale.id, oOrder.number, sToday))
+    const bTaken = bOpen(oTemplate) && aLinked.includes(oTemplate.id)
+    const iLeft = bTaken ? iMissing - iPerPrint : iMissing
+    const iCopies = Math.ceil(iLeft / iPerPrint)
+    const aNew = Array.from({ length: iCopies }, () => copyFor(oTemplate, oSale.id, sLineId, oOrder.number, sToday))
     aPrints.push(...aNew)
+    setPlan((iCopies + Number(bTaken)) * iPerPrint, iPerPrint)
     // The whole item comes out of one new print: the sale counts against it, not against the first one
-    const oLine = aLines[iIndex]
-    if (oLine && aNew.length === 1 && iLeft === oItem.qty && oLine.printId === oTemplate.id) oLine.printId = aNew[0].id
+    if (oLine && aNew.length === 1 && iLeft === oItem.qty && oLine.printId === oTemplate.id) aLines[iIndex] = { ...aLines[iIndex], printId: aNew[0].id }
   })
   return {
     oSale: { ...oSale, lines: aLines, ...(aMade.length ? { madeToOrder: aMade } : {}), ...(aLinked.length ? { linkedPrints: aLinked } : {}) },

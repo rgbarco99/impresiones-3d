@@ -7,6 +7,7 @@ import json, re, sys
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+undo_real_orders()  # pieces as they were before real orders made parts for customers
 reset_shop_data()  # the steps count the quotes, cards and sales they create
 
 def pick(page, text):

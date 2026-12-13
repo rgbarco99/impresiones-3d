@@ -23,16 +23,17 @@ import {
   mdiWhatsapp,
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import ShopLiveChip from '../components/ShopLiveChip.vue'
 import CustomerDialog from '../components/CustomerDialog.vue'
 import DiscountDialog from '../components/DiscountDialog.vue'
 import SaleCollage from '../components/SaleCollage.vue'
+import PrivacyPanel from '../components/PrivacyPanel.vue'
 import { useLookups } from '../composables/useLookups'
 import { editSale, sell } from '../composables/useQuickActions'
 import { todayIso } from '../domain/calc'
-import { orderProgress } from '../domain/orderProgress'
+import { saleWork } from '../domain/orderLines'
 import { ORDER_STATUS_COLOR, saleFromOrder, whatsappNumber } from '../domain/orders'
 import { workForOrder } from '../domain/orderWork'
 import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
@@ -48,6 +49,7 @@ import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
 const oRoute = useRoute()
+const oRouter = useRouter()
 const { xs, mdAndUp } = useDisplay()
 const { mCosts } = useLookups()
 const sToday = todayIso()
@@ -73,7 +75,7 @@ const sFrom = computed(() => periodRange(sPeriod.value, sToday).sFrom ?? undefin
 const oFigures = computed(() => salesFigures(aSales.value, sFrom.value))
 
 /* ── Tabs ───────────────────────────────────────────────────────────── */
-type Tab = 'sales' | 'orders' | 'customers' | 'codes'
+type Tab = 'sales' | 'orders' | 'customers' | 'codes' | 'privacy'
 type Filter = 'pending' | 'done' | 'all'
 const sTab = ref<Tab>('sales')
 const sFilter = ref<Filter>('pending')
@@ -86,6 +88,18 @@ watch(
       sTab.value = 'sales'
       sFilter.value = 'pending'
     } else if (sValue === 'pedidos') sTab.value = 'orders'
+  },
+  { immediate: true },
+)
+/* «Ver venta» from Proyectos or a print: the sale opens */
+watch(
+  () => [oRoute.query.venta, oDataStore.oData?.sales.length] as const,
+  ([sValue]) => {
+    const oSale = typeof sValue === 'string' ? oDataStore.oData?.sales.find((oCandidate) => oCandidate.id === sValue) : undefined
+    if (!oSale) return
+    sTab.value = 'sales'
+    editSale(oSale)
+    void oRouter.replace({ path: '/ventas' })
   },
   { immediate: true },
 )
@@ -185,7 +199,15 @@ async function startAssembly(oSale: Sale) {
 async function finishAssembly(oSale: Sale) {
   await oDataStore.upsert('sales', touch<Sale>({ ...oSale, assemblyEndedAt: new Date().toISOString(), status: oSale.status === 'Entregada' ? 'Entregada' : 'Lista' }))
 }
-const progressOf = (oSale: Sale) => orderProgress(oSale.id, oDataStore.oData?.prints ?? [])
+/** Units ready of a sale made to order («Listas 1/2»), or plates of its one piece under way («Placas 7/20»). */
+const workChipOf = (oSale: Sale): { sText: string; bDone: boolean } | null => {
+  const aWork = saleWork(oSale, oDataStore.oData?.prints ?? [])
+  if (!aWork.some((oWork) => oWork.oPlan.make > 0)) return null
+  const iUnits = aWork.reduce((iSum, oWork) => iSum + oWork.iUnits, 0)
+  const iReady = aWork.reduce((iSum, oWork) => iSum + oWork.iReady, 0)
+  const oCurrent = aWork.find((oWork) => oWork.oCurrent && oWork.iPlates > 1 && oWork.iReady < oWork.iUnits)?.oCurrent
+  return { sText: iUnits === 1 && oCurrent ? `Placas ${oCurrent.iDone}/${oCurrent.iTotal}` : `Listas ${iReady}/${iUnits}`, bDone: iReady >= iUnits }
+}
 
 /* Rejecting asks for an optional reason; the customer reads it in «Tus pedidos» */
 const sOrderStep = ref<'view' | 'reject' | 'delete' | 'answer'>('view')
@@ -361,6 +383,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
       </v-tab>
       <v-tab value="customers">Clientes ({{ aCustomers.length }})</v-tab>
       <v-tab value="codes">Códigos ({{ aDiscounts.length }})</v-tab>
+      <v-tab value="privacy">Privacidad</v-tab>
     </v-tabs>
 
     <!-- Sales -->
@@ -390,9 +413,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             <v-chip size="small" variant="tonal" :color="SALE_STATUS_COLOR[oSale.status]">{{ oSale.status }}</v-chip>
             <template v-if="oSale.status === 'Encargada'">
               <v-chip v-if="oSale.assemblyStartedAt && !oSale.assemblyEndedAt" size="small" variant="tonal" color="primary">En montaje</v-chip>
-              <v-chip v-else-if="progressOf(oSale).iTotal" size="small" variant="tonal" :color="progressOf(oSale).iDone === progressOf(oSale).iTotal ? 'success' : undefined">
-                Impreso {{ progressOf(oSale).iDone }}/{{ progressOf(oSale).iTotal }}
-              </v-chip>
+              <v-chip v-else-if="workChipOf(oSale)" size="small" variant="tonal" :color="workChipOf(oSale)!.bDone ? 'success' : undefined">{{ workChipOf(oSale)!.sText }}</v-chip>
             </template>
             <v-chip v-if="oTotals.fCharged === 0" size="small" variant="tonal">Regalo</v-chip>
             <v-chip v-else-if="oSale.paid" size="small" variant="tonal" color="success">Cobrada<template v-if="mdAndUp && oSale.paymentMethod"> · {{ oSale.paymentMethod }}</template></v-chip>
@@ -514,6 +535,8 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
       </v-card>
     </template>
 
+    <!-- Data protection -->
+    <PrivacyPanel v-else-if="sTab === 'privacy'" />
     <!-- Discount codes -->
     <template v-else>
       <div class="toolbar mb-3">

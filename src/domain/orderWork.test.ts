@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderProgress } from './orderProgress'
+import { lineWork } from './orderLines'
 import { workForOrder } from './orderWork'
 import type { GalleryEntry, Order, Print, Project, Quote, Sale } from './types'
 
@@ -36,7 +36,32 @@ describe('work for an order made to order', () => {
     expect(oWork.oSale.lines[0].printId).toBe(oWork.aPrints[0].id)
   })
   it('prints as many plates as the units need', () => {
-    expect(workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 9, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 9 }]), oData, '2026-12-12').aPrints).toHaveLength(3)
+    const oWork = workForOrder(order([{ itemId: 'g-llavero', title: 'Llavero', qty: 9, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 9 }]), oData, '2026-12-12')
+    expect(oWork.aPrints).toHaveLength(3)
+    // 3 plates of 4 for 9: 3 more than ordered
+    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 12, perSet: 4 })
+  })
+  it('takes what is ready and makes the rest, line by line', () => {
+    const oWork = workForOrder(
+      order([
+        { itemId: 'g-ready', title: 'Llavero', qty: 5, unitPrice: 3 },
+        { itemId: 'g-busto', title: 'Busto', qty: 2, unitPrice: 20 },
+      ]),
+      sale([{ printId: 'llavero', units: 5 }, { source: 'project', projectId: 'busto', units: 2 }]),
+      oData,
+      '2026-12-12',
+    )
+    expect(oWork.oSale.lines.map((oLine) => oLine.plan)).toEqual([
+      { stock: 3, make: 4, perSet: 4 },
+      { stock: 0, make: 2, perSet: 1 },
+    ])
+    expect(oWork.aPrints.map((oPrint) => [oPrint.saleLine, oPrint.projectId ?? '', oPrint.title])).toEqual([
+      ['l0', '', 'Llavero Ghostface (x4)'],
+      ['l1', 'busto', 'Cabeza'],
+      ['l1', 'busto', 'Cuerpo'],
+      ['l1', 'busto', 'Cabeza'],
+      ['l1', 'busto', 'Cuerpo'],
+    ])
   })
   it('makes a new set of parts for a piece and adds its complete units', () => {
     const oWork = workForOrder(order([{ itemId: 'g-busto', title: 'Busto', qty: 1, unitPrice: 20 }]), sale([{ source: 'project', projectId: 'busto' }]), oData, '2026-12-12')
@@ -44,25 +69,16 @@ describe('work for an order made to order', () => {
       ['Cabeza', 1, 'busto'],
       ['Cuerpo', 2, 'busto'],
     ])
-    expect(oWork.aProjects).toEqual([{ ...oBusto, units: 2 }])
+    expect(oWork.aProjects).toEqual([{ ...oBusto, units: 2, tracked: true }])
     expect(oWork.oSale.madeToOrder).toEqual([{ projectId: 'busto', units: 1 }])
+    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 1, perSet: 1 })
+    expect(oWork.aPrints.every((oPrint) => oPrint.saleLine === 'l0')).toBe(true)
   })
   it('creates nothing for the units ready in the quote', () => {
     const oWork = workForOrder(order([{ itemId: 'g-ready', title: 'Llavero', qty: 3, unitPrice: 3 }]), sale([{ printId: 'llavero', units: 3 }]), oData, '2026-12-12')
     expect(oWork.aPrints).toHaveLength(0)
     expect(oWork.oSale.lines[0].printId).toBe('llavero')
-  })
-})
-
-describe('progress of an order', () => {
-  const linked = (sId: string, oFields: Partial<Print>) => makePrint({ id: sId, saleId: 's1', ...oFields })
-  it('counts the prints done of the ones for the sale', () => {
-    expect(orderProgress('s1', [linked('a', { status: 'OK' }), linked('b', { status: 'En curso' }), linked('c', { status: 'Pendiente' }), makePrint({ id: 'other', status: 'OK' })])).toEqual({ iDone: 1, iTotal: 3, bRunning: true })
-  })
-  it('a failed print counts until another attempt of it replaces it', () => {
-    const aFailed = [linked('a', { status: 'OK', title: 'Base' }), linked('b', { status: 'Fallida', title: 'Logo', createdAt: '2026-12-12T10:00:00Z' })]
-    expect(orderProgress('s1', aFailed)).toEqual({ iDone: 1, iTotal: 2, bRunning: false })
-    expect(orderProgress('s1', [...aFailed, linked('c', { status: 'OK', title: 'Logo', createdAt: '2026-12-12T12:00:00Z' })])).toEqual({ iDone: 2, iTotal: 2, bRunning: false })
+    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 3, make: 0, perSet: 1 })
   })
 })
 
@@ -83,10 +99,12 @@ describe('a piece being made when its order arrives', () => {
       ['hojas', 's1'],
       ['maceta', 's1'],
     ])
-    expect(oWork.aProjects).toEqual([])
+    expect(oWork.aProjects).toEqual([{ ...oPlant, tracked: true }])
     expect(oWork.oSale.linkedPrints).toEqual(['cabeza', 'hojas', 'maceta'])
+    expect(oWork.oSale.lines[0].plan).toEqual({ stock: 0, make: 1, perSet: 1 })
     expect(oWork.oSale.madeToOrder).toBeUndefined()
-    expect(orderProgress('s1', oWork.aPrints)).toEqual({ iDone: 1, iTotal: 3, bRunning: true })
+    // One plant: the parts it already had, one of three done and one printing
+    expect(lineWork(oWork.oSale, oWork.oSale.lines[0], oWork.aPrints)).toMatchObject({ iUnits: 1, iReady: 0, oCurrent: { iDone: 1, iTotal: 3, bRunning: true } })
   })
   it('adds a new set for the units beyond the piece being made', () => {
     const oWork = workForOrder(plantOrder(2), sale([{ source: 'project', projectId: 'planta' }]), oPlantData, '2026-12-12')

@@ -5,21 +5,29 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import vuetify from 'vite-plugin-vuetify'
 
-/** Commit of this build: GitHub Actions gives it; locally it comes from git. */
-function buildSha(): string {
-  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA.slice(0, 7)
+/* Files that make the app. Commits that touch nothing else (the shop the app publishes into
+   public/tienda, data, docs, tests, the inbox) build the very same files: no «new version» notice. */
+const APP_PATHS = ['src', 'public', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json', ':(exclude)public/tienda']
+
+/** Version of this build: the last commit that changed the app, with its date (CI checks out the whole history). */
+function buildVersion(): { sha: string; date: string } {
   try {
-    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+    const sLine = execSync(`git log -1 --format=%h%x20%cI --abbrev=7 -- ${APP_PATHS.map((sPath) => `'${sPath}'`).join(' ')}`, { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+    const [sSha, sDate] = sLine.split(' ')
+    if (sSha && sDate) return { sha: sSha, date: new Date(sDate).toISOString() }
   } catch {
-    return 'local'
+    // no git: a local build outside the repo
   }
+  return { sha: 'local', date: '1970-01-01T00:00:00.000Z' }
 }
 
 // Served from https://rgbarco99.github.io/impresiones-3d/
 export default defineConfig({
   base: '/impresiones-3d/',
   define: {
-    __APP_BUILD__: JSON.stringify({ sha: buildSha(), date: new Date().toISOString() }),
+    __APP_BUILD__: JSON.stringify(buildVersion()),
   },
   plugins: [
     vue(),

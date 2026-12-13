@@ -7,6 +7,7 @@ import {
   mdiCheckCircle,
   mdiCloseCircleOutline,
   mdiCubeOutline,
+  mdiFolderRemoveOutline,
   mdiLinkVariantPlus,
   mdiMagnify,
   mdiPencilOutline,
@@ -14,9 +15,11 @@ import {
   mdiCashRegister,
   mdiPlay,
   mdiPuzzleOutline,
+  mdiReceiptTextOutline,
   mdiReplay,
 } from '@mdi/js'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import GroupPrintsDialog from '../components/GroupPrintsDialog.vue'
 import PrintDialog from '../components/PrintDialog.vue'
@@ -28,6 +31,7 @@ import { itemStock } from '../domain/sales'
 import { isClosed, projectSummary, todayIso } from '../domain/calc'
 import { finishPatch, plateOf, proposedUsage } from '../domain/finish'
 import { PRINT_STATUS_COLOR } from '../domain/options'
+import { isTracked, lineLabel, lineWork, saleTags } from '../domain/orderLines'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
@@ -42,11 +46,17 @@ type Filter = 'open' | 'done' | 'all'
 const sFilter = ref<Filter>('open')
 const sSearch = useSearchText()
 
+/* Only projects: pieces from Impresiones join with «Crear proyecto» or when an order takes them */
+const aProjects = computed(() => {
+  const oData = oDataStore.oData
+  return oData ? oData.projects.filter((oProject) => isTracked(oProject, oData.prints)) : []
+})
+
 const aCards = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return []
   const sQuery = searchQuery(sSearch.value)
-  return oData.projects
+  return aProjects.value
     .map((oProject) => ({ oProject, oSummary: projectSummary(oProject, oData.prints, mCosts.value) }))
     .filter(({ oProject, oSummary }) => {
       if (sQuery && !`${oProject.name} ${oSummary.aParts.map((oPart) => oPart.title).join(' ')}`.toLocaleLowerCase('es').includes(sQuery)) return false
@@ -62,11 +72,75 @@ const aCards = computed(() => {
 const iOpenCount = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return 0
-  return oData.projects.filter((oProject) => {
+  return aProjects.value.filter((oProject) => {
     const oSummary = projectSummary(oProject, oData.prints, mCosts.value)
     return oSummary.iOpen > 0 || oSummary.aParts.length === 0
   }).length
 })
+
+/* ── Parts by order ─────────────────────────────────────────────────── */
+interface PartGroup {
+  sKey: string
+  sTitle?: string // «Para P-C9HNN · Ivan»; none when every part is free
+  sNote?: string // how far the order's units are
+  sSurplus?: string
+  sSaleId?: string
+  aParts: Print[]
+}
+const mSaleTags = computed(() => (oDataStore.oData ? saleTags(oDataStore.oData) : new Map<string, string>()))
+
+/** Parts made for each sale apart, under its name and progress; the rest, «Sin pedido», first. */
+function groupsOf(oProject: Project, aParts: Print[]): PartGroup[] {
+  const oData = oDataStore.oData!
+  const aGroups: PartGroup[] = []
+  const mByKey = new Map<string, PartGroup>()
+  for (const oPart of aParts) {
+    const oSale = oPart.saleId ? oData.sales.find((oCandidate) => oCandidate.id === oPart.saleId) : undefined
+    const oLine = oSale ? (oSale.lines.find((oCandidate) => oCandidate.id === oPart.saleLine) ?? oSale.lines.find((oCandidate) => oCandidate.projectId === oProject.id)) : undefined
+    const sKey = oSale ? `${oSale.id}|${oLine?.id ?? ''}` : 'free'
+    let oGroup = mByKey.get(sKey)
+    if (!oGroup) {
+      oGroup = { sKey, aParts: [] }
+      if (oSale) {
+        oGroup.sSaleId = oSale.id
+        oGroup.sTitle = `Para ${mSaleTags.value.get(oSale.id) ?? 'una venta'}`
+        if (oLine) {
+          const oWork = lineWork(oSale, oLine, oData.prints)
+          oGroup.sNote = `${oWork.iUnits} ${oWork.iUnits === 1 ? 'pedida' : 'pedidas'}: ${lineLabel(oWork).toLocaleLowerCase('es')}`
+          if (oWork.iSurplus > 0)
+            oGroup.sSurplus = `Lo que se imprime para este pedido hace ${oWork.oPlan.make}: ${oWork.iSurplus} más de lo pedido, que pasan a listas para vender al terminar.`
+        }
+      }
+      mByKey.set(sKey, oGroup)
+      if (sKey === 'free') aGroups.unshift(oGroup)
+      else aGroups.push(oGroup)
+    }
+    oGroup.aParts.push(oPart)
+  }
+  if (aGroups.length > 1 && aGroups[0].sKey === 'free') aGroups[0].sTitle = 'Sin pedido'
+  return aGroups
+}
+
+/** Back to Impresiones only: never while it has parts to make for an order. */
+const bOrderWork = (aParts: Print[]) => aParts.some((oPart) => oPart.saleId && !isClosed(oPart))
+const untrack = async (oProject: Project) => {
+  await oDataStore.upsert('projects', touch<Project>({ ...oProject, tracked: false }))
+}
+
+/* «Ir al proyecto» from Impresiones or Ventas: shown and brought into view */
+const oRoute = useRoute()
+const sFocus = ref('')
+watch(
+  () => oRoute.query.pieza,
+  async (sValue) => {
+    if (typeof sValue !== 'string' || !sValue) return
+    sFocus.value = sValue
+    sFilter.value = 'all'
+    await nextTick()
+    document.getElementById(`pieza-${sValue}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  },
+  { immediate: true },
+)
 
 const stockOf = (sProjectId: string) => itemStock(oDataStore.oData!, 'project', sProjectId, mCosts.value)
 const progressOf = (iDone: number, iOpen: number) => (iDone + iOpen === 0 ? 0 : (iDone / (iDone + iOpen)) * 100)
@@ -133,7 +207,15 @@ const sLostOf = (aParts: Print[]) =>
     </div>
 
     <!-- One card per piece -->
-    <v-card v-for="{ oProject, oSummary } in aCards" :key="oProject.id" border flat class="piece mb-5" :class="{ 'piece--done': oSummary.sStatus === 'OK' }">
+    <v-card
+      v-for="{ oProject, oSummary } in aCards"
+      :id="`pieza-${oProject.id}`"
+      :key="oProject.id"
+      border
+      flat
+      class="piece mb-5"
+      :class="{ 'piece--done': oSummary.sStatus === 'OK', 'piece--focus': sFocus === oProject.id }"
+    >
       <div class="piece__head">
         <PrintThumb :o-print="thumbOf(oProject, oSummary.aParts)" :i-size="xs ? 56 : 72" b-zoom />
         <div class="piece__title-block">
@@ -185,12 +267,29 @@ const sLostOf = (aParts: Print[]) =>
           @click="sell({ projectId: oProject.id })"
         />
         <v-btn :icon="mdiPencilOutline" variant="text" aria-label="Editar pieza" title="Editar pieza" @click="openProject(oProject)" />
+        <v-btn
+          v-if="!bOrderWork(oSummary.aParts)"
+          :icon="mdiFolderRemoveOutline"
+          variant="text"
+          aria-label="Quitar de Proyectos"
+          title="Quitar de Proyectos (sigue en Impresiones)"
+          @click="untrack(oProject)"
+        />
       </div>
 
-      <!-- Plates -->
+      <!-- Plates, apart by the order they are made for -->
+      <template v-for="oGroup in groupsOf(oProject, oSummary.aParts)" :key="oGroup.sKey">
+      <div v-if="oGroup.sTitle" class="group-head">
+        <div class="group-head__text">
+          <span class="font-weight-medium">{{ oGroup.sTitle }}</span>
+          <span v-if="oGroup.sNote" class="text-body-2 text-medium-emphasis">{{ oGroup.sNote }}</span>
+        </div>
+        <v-btn v-if="oGroup.sSaleId" size="small" variant="text" :prepend-icon="mdiReceiptTextOutline" @click="$router.push({ path: '/ventas', query: { venta: oGroup.sSaleId } })">Ver venta</v-btn>
+        <div v-if="oGroup.sSurplus" class="group-head__surplus text-caption text-medium-emphasis">{{ oGroup.sSurplus }}</div>
+      </div>
       <div class="plates">
         <div
-          v-for="oPart in oSummary.aParts"
+          v-for="oPart in oGroup.aParts"
           :key="oPart.id"
           class="plate"
           :class="`plate--${PRINT_STATUS_COLOR[oPart.status]}`"
@@ -226,9 +325,10 @@ const sLostOf = (aParts: Print[]) =>
             </v-btn>
           </div>
         </div>
-        <div v-if="oSummary.aParts.length === 0" class="plates__empty text-body-2 text-medium-emphasis">
-          Sin placas. Desde «Editar pieza» se añaden placas de un .3mf o impresiones ya hechas.
-        </div>
+      </div>
+      </template>
+      <div v-if="oSummary.aParts.length === 0" class="plates plates__empty text-body-2 text-medium-emphasis">
+        Sin placas. Desde «Editar pieza» se añaden placas de un .3mf o impresiones ya hechas.
       </div>
     </v-card>
 
@@ -239,8 +339,8 @@ const sLostOf = (aParts: Print[]) =>
       text="Las piezas por partes reúnen las placas de un mismo modelo: «Nueva por partes» las crea desde un .3mf y «Agrupar ya hechas» junta impresiones registradas."
     />
 
-    <ProjectDialog v-model="bProjectDialog" :o-project="oSelectedProject" />
-    <GroupPrintsDialog v-model="bGroup" />
+    <ProjectDialog v-model="bProjectDialog" :o-project="oSelectedProject" b-project />
+    <GroupPrintsDialog v-model="bGroup" b-project />
     <PrintDialog v-model="bPrintDialog" :o-print="oSelectedPart" :o-patch="oPatch" />
   </div>
 </template>
@@ -258,6 +358,34 @@ const sLostOf = (aParts: Print[]) =>
 }
 .piece {
   padding: 18px 20px 20px;
+}
+/* Parts made for one order, under its name */
+.group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.group-head__text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.group-head__surplus {
+  flex-basis: 100%;
+}
+.group-head + .plates {
+  margin-top: 10px;
+}
+/* Arrived with «Ir al proyecto» */
+.piece--focus.v-card--border {
+  border-color: rgb(var(--v-theme-primary));
+  box-shadow: 0 0 0 1px rgb(var(--v-theme-primary));
 }
 /* A finished piece keeps a green frame, so it stands out in «Todas» */
 .piece--done.v-card--border {
@@ -298,7 +426,7 @@ const sLostOf = (aParts: Print[]) =>
   margin-top: 18px;
 }
 .plates__empty {
-  grid-column: 1 / -1;
+  display: block;
   padding: 16px;
   border: 1px dashed rgba(var(--v-border-color), 0.3);
   border-radius: 12px;
