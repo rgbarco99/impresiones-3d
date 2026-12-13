@@ -63,6 +63,7 @@ def coll(name):
 def customer_page(browser, w, h, tag):
     ctx = browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if w < 600 else 1, service_workers='block', locale='es-ES')
     api = []
+    ctx.route(re.compile(r'https://[^/]*(makerworld|bblmw)\.com/.*'), lambda r: r.fulfill(status=200, content_type='image/png', body=BLANK_PNG))  # never reach MakerWorld from tests
     ctx.route('https://api.github.com/**', lambda r: (api.append(r.request.url), r.abort()))
     ctx.route(re.compile(r'.*/impresiones-3d/tienda/.*'), shop_route)
     page = ctx.new_page(); watch(page, tag)
@@ -152,9 +153,18 @@ try:
 
     # 5. Publish: everything sealed, photos encrypted, old public gallery gone, snapshot saved privately
     page.goto(BASE + '#/galeria')
-    page.get_by_role('button', name=re.compile('^Publicar tienda')).click()
-    page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
-    print(page.get_by_text(re.compile('^Tienda publicada')).inner_text())
+    # The invitations may have started an automatic publish already: wait for it, then publish what is left
+    publish_btn = page.get_by_role('button', name=re.compile('^Publicar tienda'))
+    publish_btn.wait_for()
+    for _ in range(60):
+        if 'v-btn--loading' not in (publish_btn.get_attribute('class') or ''): break
+        page.wait_for_timeout(500)
+    if publish_btn.is_enabled():
+        publish_btn.click()
+        page.get_by_text(re.compile('^Tienda publicada')).wait_for(timeout=30000)
+        print(page.get_by_text(re.compile('^Tienda publicada')).inner_text())
+    else:
+        print('published by itself after the invitations')
     page.locator('.shop-live').get_by_text('Tienda en línea y al día').wait_for(timeout=20000)
     print('live status:', page.locator('.shop-live').inner_text())
     page.wait_for_timeout(3000)
@@ -164,9 +174,9 @@ try:
     for secret in ['Busto', 'Ghostface', 'Laura', 'LAURA50', 'AMIGOS10', '127.0.0.1', 'Taller']:
         assert secret not in raw, secret
     assert not any(k.startswith('public/galeria/') for k in pub)
-    # Own photos are encrypted (web covers stay as links): Busto's own photos in the real data + Ghostface's upload
-    busto_own = sum(1 for ph in [c for c in data('gallery') if c['title'] == 'Busto Spider-Man'][0]['photos'] if ph.startswith('photos/'))
-    assert sum(1 for k in pub if k.endswith('.bin')) == busto_own + 1, (busto_own, pub.keys())
+    # Own photos are encrypted (web covers stay as links): every repo photo of the published cards, Ghostface's upload included
+    own = sum(1 for c in data('gallery') if c.get('published') for ph in c['photos'] if ph.startswith('photos/'))
+    assert own >= 1 and sum(1 for k in pub if k.endswith('.bin')) == own, (own, pub.keys())
     for k, v in pub.items():
         if k.endswith('.bin'): assert b'WEBP' not in (v if isinstance(v, bytes) else v.encode('latin1'))
     snap = data('settings')['shop']['snapshot']
@@ -294,6 +304,20 @@ try:
     print('accept toast:', toast, '| prints for the order:', [(x['title'], x['status'], x['units']) for x in work])
     assert sale['status'] == 'Encargada' and len(work) >= 1 and all(x['status'] == 'Pendiente' for x in work), work
     assert 'pendiente' in toast
+    # The first phone and address of the order stay in her record, private, with room between the fields
+    laura = [c for c in coll('customers') if c['name'] == 'Laura Gómez'][0]
+    assert laura.get('contact') == '600 11 22 33' and laura.get('address') == 'Calle Mayor 1, Madrid', laura
+    page.get_by_role('tab', name=re.compile('^Clientes')).click()
+    page.locator('.row').filter(has_text='Laura Gómez').click()
+    d = dialog(page)
+    assert d.get_by_label('Dirección de envío').input_value() == 'Calle Mayor 1, Madrid'
+    d.get_by_text('Los pedidos de la tienda pueden dejar el teléfono vacío').wait_for()
+    boxes = [d.get_by_label(label, exact=True).bounding_box() for label in ('Presentado por', 'Contacto', 'Dirección de envío')]
+    print('customer fields at', [round(b['y']) for b in boxes])
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/213-cliente-datos.png')
+    d.get_by_role('button', name='Cancelar').click()
+    page.wait_for_timeout(400)
 
     fctx, fpage, fapi = customer_page(browser, 390, 844, 'laura-follow')
     def laura_order():
@@ -399,10 +423,16 @@ try:
     cpage.locator('.card').filter(has_text='Ghostface').get_by_role('button', name=re.compile('^Añadir')).click()
     cpage.get_by_role('button', name=re.compile('Ver pedido')).click()
     cpage.get_by_role('button', name='Continuar').click()
-    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    # Her phone is saved: the shop only learns its last two digits and the field can stay empty
+    cpage.get_by_text('Vacío: se usa el teléfono guardado').wait_for(timeout=15000)
+    assert cpage.get_by_label('Teléfono').get_attribute('placeholder') == 'Guardado, acabado en 33'
+    assert cpage.get_by_role('button', name=re.compile('^Enviar pedido')).is_enabled()
+    cpage.screenshot(path=f'{OUT}/217-telefono-guardado.png')
     cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
     cpage.get_by_text('Pedido enviado').wait_for(timeout=15000)
     number2 = cpage.locator('.sent__number').inner_text()
+    assert [o for o in coll('orders') if o['number'] == number2][0]['phone'] == '600 11 22 33'
+    print('order with the saved phone:', number2)
     cpage.get_by_role('button', name='Seguir viendo piezas').click()
 
     page.goto(BASE + '#/ventas?filtro=pedidos')
@@ -552,13 +582,17 @@ try:
     cpage.get_by_role('button', name=re.compile('Ver pedido')).click()  # the cart keeps it after a reload
     assert 'Soporte mando' in cpage.locator('.line').first.inner_text()
     cpage.get_by_role('button', name='Continuar').click()
-    cpage.get_by_label('Teléfono').fill('600 11 22 33')
+    cpage.get_by_role('radio', name='Envío').click()
+    cpage.get_by_text('Vacío: se usa la dirección guardada.').wait_for(timeout=15000)
+    assert cpage.get_by_label('Dirección').get_attribute('placeholder') == 'Guardada'
+    cpage.screenshot(path=f'{OUT}/222-direccion-guardada.png')
     cpage.get_by_role('button', name=re.compile('^Enviar pedido')).click()
     cpage.get_by_text('Pedido enviado').wait_for(timeout=15000)
     number3 = cpage.locator('.sent__number').inner_text()
     cpage.get_by_role('button', name='Seguir viendo piezas').click()
     stored = [o for o in coll('orders') if o['number'] == number3][0]
     assert stored['items'][0]['itemId'] == pcard['id'], stored
+    assert stored['phone'] == '600 11 22 33' and stored['delivery'] == 'envio' and stored['address'] == 'Calle Mayor 1, Madrid', stored
     print('commission ordered:', number3)
 
     # A request: link and/or text

@@ -308,7 +308,8 @@ export interface Customer extends BaseRecord {
   name: string
   circle: CircleKey // tier whose rule prices their sales
   referredBy?: string // customer who introduced them
-  contact?: string
+  contact?: string // phone: shop orders and requests use it when theirs is empty, without it ever reaching the shop
+  address?: string // for deliveries by post: private, same use as the phone
   notes?: string
   invite?: Invite // access to the private shop
 }

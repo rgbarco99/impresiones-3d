@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cartTotals, checkDiscount, checkOrder, checkRequest, customerOfCode, customerOrders, discountUses, formatCode, newCode, normalizeCode, normalizeLink, type OrderContext, type ShopSnapshot } from './shop'
+import { cartTotals, checkDiscount, checkOrder, checkRequest, customerOfCode, customerOrders, discountUses, formatCode, newCode, normalizeCode, normalizeLink, phoneOnFile, savedDetails, type OrderContext, type ShopSnapshot } from './shop'
 import type { Customer, DiscountCode, Order } from './types'
 
 const customer = (sId: string, oFields: Partial<Customer> = {}): Customer => ({ id: sId, createdAt: '', updatedAt: '', name: sId, circle: 'friend', ...oFields })
@@ -79,9 +79,34 @@ describe('checkOrder', () => {
     expect(reason(checkOrder({ ...oRequest, discount: 'NOPE' }, context()))).toMatch(/^409 Código/)
     expect(reason(checkOrder(oRequest, context({ oSnapshot: undefined })))).toMatch(/^503/)
   })
+  it('takes the saved phone and address when the form leaves them empty, and never replaces typed ones', () => {
+    const aSaved = [customer('ana', { invite: { code: 'ABCDEFGHJKMN', createdAt: '' }, contact: '611 22 33 44', address: ' Calle Mayor 1, Madrid ' })]
+    const oCheck = checkOrder({ ...oRequest, phone: '', delivery: 'envio', address: '' }, context({ aCustomers: aSaved }))
+    expect(oCheck.bOk && oCheck.oOrder).toMatchObject({ phone: '611 22 33 44', address: 'Calle Mayor 1, Madrid' })
+    const oTyped = checkOrder({ ...oRequest, delivery: 'envio', address: 'Otra calle 2' }, context({ aCustomers: aSaved }))
+    expect(oTyped.bOk && oTyped.oOrder).toMatchObject({ phone: '600 11 22 33', address: 'Otra calle 2' })
+    expect(checkOrder({ ...oRequest, phone: '' }, context())).toMatchObject({ bOk: false, sMessage: 'Falta el teléfono.' })
+    // A typed number that is too short is an error, not a reason to use the saved one
+    expect(checkOrder({ ...oRequest, phone: '12' }, context({ aCustomers: aSaved }))).toMatchObject({ bOk: false, sMessage: 'El teléfono no parece correcto.' })
+  })
   it('merges repeated items', () => {
     const oCheck = checkOrder({ ...oRequest, items: [{ id: 'soporte', qty: 1 }, { id: 'soporte', qty: 1 }] }, context())
     expect(oCheck.bOk && oCheck.oOrder.items).toEqual([{ itemId: 'soporte', title: 'Soporte', qty: 2, unitPrice: 3.5 }])
+  })
+})
+
+describe('saved phone and address', () => {
+  it('reads a phone only when the record holds one', () => {
+    expect(phoneOnFile({ contact: ' +34 611-22-33-44 ' })).toBe('+34 611-22-33-44')
+    expect(phoneOnFile({ contact: '(91) 123 45 67' })).toBe('(91) 123 45 67')
+    expect(phoneOnFile({ contact: 'ruben123456@correo.es' })).toBe('')
+    expect(phoneOnFile({ contact: '@prisma' })).toBe('')
+    expect(phoneOnFile({ contact: '12 34' })).toBe('')
+    expect(phoneOnFile({})).toBe('')
+  })
+  it('tells the shop only the last two digits and whether there is an address', () => {
+    expect(savedDetails({ contact: '611 22 33 44', address: 'Calle Mayor 1' })).toEqual({ phoneEnd: '44', address: true })
+    expect(savedDetails({ contact: '@prisma', address: '  ' })).toEqual({})
   })
 })
 

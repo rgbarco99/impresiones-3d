@@ -10,7 +10,7 @@
      GITHUB_REPO     rgbarco99/impresiones-3d-data
      ALLOWED_ORIGINS https://rgbarco99.github.io (several separated by commas) */
 
-import { checkOrder, checkRequest, customerOrders, type OrderRequest, type PieceRequest } from '../../src/domain/shop'
+import { checkOrder, checkRequest, customerOfCode, customerOrders, savedDetails, type OrderRequest, type PieceRequest } from '../../src/domain/shop'
 import type { Customer, DiscountCode, Order, Print, Sale, Settings } from '../../src/domain/types'
 
 interface Env {
@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '4' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person
+const VERSION = '5' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos)
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -207,6 +207,25 @@ async function myOrders(oRequest: Request, oEnv: Env): Promise<Response> {
   return reply(oRequest, oEnv, 200, { orders: aOrders })
 }
 
+/** Order form: whether a phone and an address are saved for the invitation holder. Only the last two
+    digits of the phone go out; the order takes the saved ones here, when the form leaves them empty. */
+async function myDetails(oRequest: Request, oEnv: Env): Promise<Response> {
+  const sIp = oRequest.headers.get('CF-Connecting-IP') ?? 'local'
+  if (tooMany(`details:${sIp}`, 30)) return reply(oRequest, oEnv, 429, { error: 'Demasiadas consultas seguidas. Volver a intentarlo en unos minutos.' })
+  const sBody = await oRequest.text()
+  if (sBody.length > 500) return reply(oRequest, oEnv, 413, { error: 'Consulta no válida.' })
+  let sCode = ''
+  try {
+    sCode = String((JSON.parse(sBody) as { code?: unknown }).code ?? '').slice(0, 40)
+  } catch {
+    return reply(oRequest, oEnv, 400, { error: 'Consulta no válida.' })
+  }
+  const oCustomers = await readJson<ListFile<Customer>>(oEnv, 'data/customers.json')
+  const oCustomer = customerOfCode(sCode, oCustomers.value?.items ?? [])
+  if (!oCustomer) return reply(oRequest, oEnv, 403, { error: 'Invitación no válida.' })
+  return reply(oRequest, oEnv, 200, savedDetails(oCustomer))
+}
+
 /** For «Probar» in Ajustes: the token can read the data repo and the shop is published. */
 async function health(oRequest: Request, oEnv: Env): Promise<Response> {
   const oSettings = await readJson<Settings>(oEnv, 'data/settings.json')
@@ -222,6 +241,7 @@ export default {
       if (oRequest.method === 'POST' && sPath === '/pedido') return await placeOrder(oRequest, oEnv)
       if (oRequest.method === 'POST' && sPath === '/mis-pedidos') return await myOrders(oRequest, oEnv)
       if (oRequest.method === 'POST' && sPath === '/solicitud') return await placeRequest(oRequest, oEnv)
+      if (oRequest.method === 'POST' && sPath === '/mis-datos') return await myDetails(oRequest, oEnv)
       if (oRequest.method === 'GET' && sPath === '/salud') return await health(oRequest, oEnv)
       return reply(oRequest, oEnv, 404, { error: 'No encontrado.' })
     } catch (oError) {

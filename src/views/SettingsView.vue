@@ -107,7 +107,17 @@ const setShop = (sKey: 'name' | 'welcome' | 'endpoint', sValue: string) => {
   if (!oDraft.value) return
   oDraft.value.shop = { ...oDraft.value.shop, [sKey]: sValue }
 }
-const INBOX_VERSION = 4
+const INBOX_VERSION = 5
+/* What an older inbox lacks; it still takes orders */
+const INBOX_FEATURES: [number, string][] = [
+  [3, 'el avance de «Tus pedidos»'],
+  [4, '«Solicitar pieza»'],
+  [5, 'el teléfono y la dirección guardados en los pedidos'],
+]
+const missingFeatures = (iVersion: number) => {
+  const aMissing = INBOX_FEATURES.filter(([iSince]) => iVersion < iSince).map(([, sFeature]) => sFeature)
+  return aMissing.length > 1 ? `${aMissing.slice(0, -1).join(', ')} ni ${aMissing.at(-1)}` : (aMissing[0] ?? '')
+}
 const sProbe = ref('')
 const bProbing = ref(false)
 async function probe() {
@@ -118,11 +128,8 @@ async function probe() {
   try {
     const oResponse = await fetch(`${sEndpoint}/salud`)
     const oAnswer = (await oResponse.json()) as { ok?: boolean; version?: string; repo?: string; published?: string | null; error?: string }
-    /* An older worker still takes orders: version 3 lacks requests («Solicitar pieza») and commissions for one person */
-    const sOutdated =
-      Number(oAnswer.version ?? 1) < INBOX_VERSION
-        ? ` Versión antigua del buzón (${oAnswer.version ?? 1}): sin «Solicitar pieza»${Number(oAnswer.version ?? 1) < 3 ? ' ni el avance de «Tus pedidos»' : ''} hasta pegar el worker/buzon.js nuevo en Cloudflare.`
-        : ''
+    const iVersion = Number(oAnswer.version ?? 1)
+    const sOutdated = iVersion < INBOX_VERSION ? ` Versión antigua del buzón (${iVersion}): sin ${missingFeatures(iVersion)} hasta pegar el worker/buzon.js nuevo en Cloudflare.` : ''
     sProbe.value = oAnswer.ok
       ? `Buzón en marcha con ${oAnswer.repo}. ${oAnswer.published ? `Precios de la tienda publicada el ${formatDate(oAnswer.published)}.` : 'La tienda aún no se ha publicado.'}${sOutdated}`
       : `El buzón responde con un error: ${oAnswer.error ?? oResponse.status}.`

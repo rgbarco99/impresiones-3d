@@ -4,6 +4,7 @@
    here; marking opens the print editor with the proposal filled in. */
 import {
   mdiCheck,
+  mdiCheckCircle,
   mdiCloseCircleOutline,
   mdiCubeOutline,
   mdiLinkVariantPlus,
@@ -132,13 +133,15 @@ const sLostOf = (aParts: Print[]) =>
     </div>
 
     <!-- One card per piece -->
-    <v-card v-for="{ oProject, oSummary } in aCards" :key="oProject.id" border flat class="piece mb-5">
+    <v-card v-for="{ oProject, oSummary } in aCards" :key="oProject.id" border flat class="piece mb-5" :class="{ 'piece--done': oSummary.sStatus === 'OK' }">
       <div class="piece__head">
         <PrintThumb :o-print="thumbOf(oProject, oSummary.aParts)" :i-size="xs ? 56 : 72" b-zoom />
         <div class="piece__title-block">
           <div class="d-flex align-center flex-wrap ga-2">
             <h2 class="piece__name">{{ oProject.name }}</h2>
-            <v-chip size="small" variant="tonal" :color="PRINT_STATUS_COLOR[oSummary.sStatus]">
+            <!-- Every plate printed: a solid badge, readable from afar -->
+            <v-chip v-if="oSummary.sStatus === 'OK'" size="small" variant="flat" color="success" :prepend-icon="mdiCheckCircle" class="done-chip">Hecha</v-chip>
+            <v-chip v-else size="small" variant="tonal" :color="PRINT_STATUS_COLOR[oSummary.sStatus]">
               <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oSummary.sStatus]}`" />{{ oSummary.sStatus }}
             </v-chip>
           </div>
@@ -202,7 +205,8 @@ const sLostOf = (aParts: Print[]) =>
           </div>
           <div class="plate__name">{{ oPart.title }}</div>
           <div class="d-flex align-center justify-space-between ga-1">
-            <v-chip size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPart.status]">{{ oPart.status }}</v-chip>
+            <v-chip v-if="oPart.status === 'OK'" size="x-small" variant="flat" color="success" :prepend-icon="mdiCheck" class="done-chip">Hecha</v-chip>
+            <v-chip v-else size="x-small" variant="tonal" :color="PRINT_STATUS_COLOR[oPart.status]">{{ oPart.status }}</v-chip>
             <span class="text-caption text-medium-emphasis text-tabular">
               {{ oPart.status === 'Pendiente' ? sDuration((mCosts.get(oPart.id)?.fHours ?? 0)) : formatShortDate(oPart.date) }}
             </span>
@@ -254,6 +258,13 @@ const sLostOf = (aParts: Print[]) =>
 }
 .piece {
   padding: 18px 20px 20px;
+}
+/* A finished piece keeps a green frame, so it stands out in «Todas» */
+.piece--done.v-card--border {
+  border-color: rgba(var(--v-theme-success), 0.75);
+}
+.done-chip {
+  font-weight: 700;
 }
 .piece__head {
   display: flex;
@@ -308,7 +319,9 @@ const sLostOf = (aParts: Print[]) =>
   outline: none;
 }
 .plate--success {
-  border-color: rgba(var(--v-theme-success), 0.45);
+  border-color: rgb(var(--v-theme-success));
+  box-shadow: inset 0 0 0 1px rgb(var(--v-theme-success));
+  background: rgba(var(--v-theme-success), 0.1);
 }
 .plate--info {
   border-color: rgba(var(--v-theme-info), 0.7);

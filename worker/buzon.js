@@ -2905,6 +2905,19 @@ var customerOfCode = (sCode, aCustomers) => {
 	const sWanted = normalizeCode(sCode);
 	return sWanted ? aCustomers.find((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked && normalizeCode(oCustomer.invite.code) === sWanted) : void 0;
 };
+/** The phone of a customer's record, when it holds one (not an e-mail or a nickname); '' otherwise. */
+function phoneOnFile(oCustomer) {
+	const sContact = (oCustomer.contact ?? "").trim();
+	return /^\+?[\d\s().-]+$/.test(sContact) && sContact.replace(/\D/g, "").length >= 6 ? sContact.slice(0, 30) : "";
+}
+var addressOnFile = (oCustomer) => (oCustomer.address ?? "").trim().slice(0, 300);
+function savedDetails(oCustomer) {
+	const sPhone = phoneOnFile(oCustomer);
+	return {
+		...sPhone ? { phoneEnd: sPhone.replace(/\D/g, "").slice(-2) } : {},
+		...addressOnFile(oCustomer) ? { address: true } : {}
+	};
+}
 /** Checks a request against the private data and builds the order, or says why not. */
 function checkOrder(oRequest, oContext) {
 	const fail = (iStatus, sMessage) => ({
@@ -2919,11 +2932,12 @@ function checkOrder(oRequest, oContext) {
 	const oTerms = oSnapshot?.tiers[sCircle];
 	if (!oSnapshot || !oTerms) return fail(503, "La tienda no está publicada todavía.");
 	const sName = text(oRequest.name, 80);
-	const sPhone = text(oRequest.phone, 30);
-	const sAddress = text(oRequest.address, 300);
+	const sPhone = text(oRequest.phone, 30) || phoneOnFile(oCustomer);
+	const sAddress = text(oRequest.address, 300) || addressOnFile(oCustomer);
 	const sComment = text(oRequest.comment, 1e3);
 	const sDelivery = oRequest.delivery === "envio" ? "envio" : "mano";
 	if (!sName) return fail(400, "Falta el nombre.");
+	if (!sPhone) return fail(400, "Falta el teléfono.");
 	if (sPhone.replace(/\D/g, "").length < 6) return fail(400, "El teléfono no parece correcto.");
 	if (sDelivery === "envio" && !sAddress) return fail(400, "Falta la dirección de envío.");
 	const aRequested = Array.isArray(oRequest.items) ? oRequest.items : [];
@@ -3002,7 +3016,7 @@ function checkRequest(oRequest, oContext) {
 	if (sTypedLink && !sLink) return fail(400, "El enlace no parece una dirección web.");
 	const sText = text(oRequest.text, 1e3);
 	if (!sLink && !sText) return fail(400, "Falta el enlace de la pieza o una descripción.");
-	const sPhone = /\d{6}/.test((oCustomer.contact ?? "").replace(/\D/g, "")) ? (oCustomer.contact ?? "").trim().slice(0, 30) : "";
+	const sPhone = phoneOnFile(oCustomer);
 	return {
 		bOk: true,
 		oOrder: {
@@ -3082,7 +3096,7 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, aPrints = []) {
 	});
 }
 // worker/src/index.ts
-var VERSION = "4";
+var VERSION = "5";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();
@@ -3258,6 +3272,23 @@ async function myOrders(oRequest, oEnv) {
 	if (!aOrders) return reply(oRequest, oEnv, 403, { error: "Invitación no válida." });
 	return reply(oRequest, oEnv, 200, { orders: aOrders });
 }
+/** Order form: whether a phone and an address are saved for the invitation holder. Only the last two
+digits of the phone go out; the order takes the saved ones here, when the form leaves them empty. */
+async function myDetails(oRequest, oEnv) {
+	if (tooMany(`details:${oRequest.headers.get("CF-Connecting-IP") ?? "local"}`, 30)) return reply(oRequest, oEnv, 429, { error: "Demasiadas consultas seguidas. Volver a intentarlo en unos minutos." });
+	const sBody = await oRequest.text();
+	if (sBody.length > 500) return reply(oRequest, oEnv, 413, { error: "Consulta no válida." });
+	let sCode = "";
+	try {
+		sCode = String(JSON.parse(sBody).code ?? "").slice(0, 40);
+	} catch {
+		return reply(oRequest, oEnv, 400, { error: "Consulta no válida." });
+	}
+	const oCustomers = await readJson(oEnv, "data/customers.json");
+	const oCustomer = customerOfCode(sCode, oCustomers.value?.items ?? []);
+	if (!oCustomer) return reply(oRequest, oEnv, 403, { error: "Invitación no válida." });
+	return reply(oRequest, oEnv, 200, savedDetails(oCustomer));
+}
 /** For «Probar» in Ajustes: the token can read the data repo and the shop is published. */
 async function health(oRequest, oEnv) {
 	const oSettings = await readJson(oEnv, "data/settings.json");
@@ -3279,6 +3310,7 @@ var src_default = { async fetch(oRequest, oEnv) {
 		if (oRequest.method === "POST" && sPath === "/pedido") return await placeOrder(oRequest, oEnv);
 		if (oRequest.method === "POST" && sPath === "/mis-pedidos") return await myOrders(oRequest, oEnv);
 		if (oRequest.method === "POST" && sPath === "/solicitud") return await placeRequest(oRequest, oEnv);
+		if (oRequest.method === "POST" && sPath === "/mis-datos") return await myDetails(oRequest, oEnv);
 		if (oRequest.method === "GET" && sPath === "/salud") return await health(oRequest, oEnv);
 		return reply(oRequest, oEnv, 404, { error: "No encontrado." });
 	} catch (oError) {

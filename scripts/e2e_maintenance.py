@@ -6,6 +6,8 @@ sys.argv = ['x', OUT]
 exec(open('/home/claude/scripts/e2e.py').read().split("\nwith sync_playwright() as p:")[0])
 
 ROOT = Path('/home/claude/impresiones-3d-data')
+import base64 as _b64
+BLANK_PNG = _b64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=')
 seed = {f'data/{p.name}': p.read_text(encoding='utf-8') for p in (ROOT / 'data').glob('*.json')}
 seed.update({f'photos/{p.name}': p.read_bytes() for p in (ROOT / 'photos').glob('*')})
 seed['README.md'] = '# data'
@@ -20,7 +22,7 @@ def reset_shop_data(keep_cards=False):
         cards = json.loads((ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
         for card in cards['items']:
             card['published'] = False
-            for key in ('publishedHash', 'publishedAt', 'quoteId'):
+            for key in ('publishedHash', 'publishedAt', 'quoteId', 'privateCode', 'privateFor', 'unavailable'):
                 card.pop(key, None)
         seed['data/gallery.json'] = json.dumps(cards, indent=2, ensure_ascii=False)
     settings = json.loads(seed['data/settings.json'])
@@ -37,6 +39,7 @@ def context(browser, w, h, scheme='dark'):
     ctx = browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if w < 600 else 1,
                               service_workers='block', locale='es-ES', color_scheme=scheme)
     ctx.route('https://api.github.com/**', github_route)
+    ctx.route(re.compile(r'https://[^/]*(makerworld|bblmw)\.com/.*'), lambda r: r.fulfill(status=200, content_type='image/png', body=BLANK_PNG))  # never reach MakerWorld from tests
     ctx.route(re.compile(r'.*/config/auth\.json.*'), auth_route)
     ctx.route('https://www.amazon.es/**', lambda r: r.fulfill(status=200, body='<html>shop</html>', content_type='text/html'))
     return ctx

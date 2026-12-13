@@ -9,7 +9,7 @@ import { inviteIsServed, oShopLive } from '../composables/shopLive'
 import { PUBLIC_SITE_URL } from '../config'
 import { whatsappNumber } from '../domain/orders'
 import { pricingOf, tierLabel } from '../domain/pricing'
-import { formatCode, newCode } from '../domain/shop'
+import { formatCode, newCode, phoneOnFile } from '../domain/shop'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Customer } from '../domain/types'
 import { useDataStore } from '../stores/data'
@@ -80,15 +80,23 @@ async function copyLink() {
 }
 const sWhatsapp = computed(() => {
   const sText = encodeURIComponent(`Catálogo de impresiones 3D: ${sLink.value}`)
-  const sPhone = oDraft.value?.contact && /\d{6,}/.test(oDraft.value.contact.replace(/\s/g, '')) ? whatsappNumber(oDraft.value.contact) : ''
+  const sPhone = oDraft.value && phoneOnFile(oDraft.value) ? whatsappNumber(phoneOnFile(oDraft.value)) : ''
   return `https://wa.me/${sPhone}?text=${sText}`
+})
+
+/* The shop takes the saved phone when an order leaves it empty; it never sees the number */
+const sPhoneHint = computed(() => {
+  if (!oDraft.value?.contact?.trim()) return 'Con un teléfono, los pedidos de la tienda pueden dejar el suyo vacío.'
+  return phoneOnFile(oDraft.value)
+    ? 'Los pedidos de la tienda pueden dejar el teléfono vacío: se usa este, sin mostrarlo.'
+    : 'No es un teléfono: la tienda lo pide en cada pedido.'
 })
 
 async function save() {
   const oCustomer = oDraft.value
   if (!oCustomer || !oCustomer.name.trim() || sDuplicate.value) return
   const oClean: Customer = { ...oCustomer, name: oCustomer.name.trim() }
-  for (const sKey of ['contact', 'notes', 'referredBy'] as const) {
+  for (const sKey of ['contact', 'address', 'notes', 'referredBy'] as const) {
     const sValue = oClean[sKey]?.trim()
     if (sValue) oClean[sKey] = sValue
     else delete oClean[sKey]
@@ -112,24 +120,29 @@ async function remove() {
       </v-card-item>
       <v-divider />
       <v-card-text>
-        <v-text-field v-model="oDraft.name" label="Nombre" :error-messages="sDuplicate" autofocus />
-        <div class="text-subtitle-2 mb-2">Tier</div>
-        <div class="d-flex flex-wrap ga-2 mb-4" role="radiogroup" aria-label="Tier del cliente">
-          <v-chip
-            v-for="oTier in aCircles"
-            :key="oTier.key"
-            role="radio"
-            :aria-checked="oDraft.circle === oTier.key"
-            :color="oDraft.circle === oTier.key ? 'primary' : undefined"
-            :variant="oDraft.circle === oTier.key ? 'flat' : 'outlined'"
-            @click="oDraft.circle = oTier.key"
-          >
-            {{ tierLabel(oTier) }}
-          </v-chip>
+        <div class="fields">
+          <v-text-field v-model="oDraft.name" label="Nombre" :error-messages="sDuplicate" autofocus />
+          <div>
+            <div class="text-subtitle-2 mb-2">Tier</div>
+            <div class="d-flex flex-wrap ga-2" role="radiogroup" aria-label="Tier del cliente">
+              <v-chip
+                v-for="oTier in aCircles"
+                :key="oTier.key"
+                role="radio"
+                :aria-checked="oDraft.circle === oTier.key"
+                :color="oDraft.circle === oTier.key ? 'primary' : undefined"
+                :variant="oDraft.circle === oTier.key ? 'flat' : 'outlined'"
+                @click="oDraft.circle = oTier.key"
+              >
+                {{ tierLabel(oTier) }}
+              </v-chip>
+            </div>
+          </div>
+          <v-autocomplete v-model="oDraft.referredBy" :items="aOthers" label="Presentado por" clearable />
+          <v-text-field v-model="oDraft.contact" label="Contacto" placeholder="Teléfono, Instagram…" :hint="sPhoneHint" persistent-hint />
+          <v-textarea v-model="oDraft.address" label="Dirección de envío" rows="2" auto-grow hint="Para los pedidos con envío. Privada: no se publica." persistent-hint />
+          <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow hide-details />
         </div>
-        <v-autocomplete v-model="oDraft.referredBy" :items="aOthers" label="Presentado por" clearable />
-        <v-text-field v-model="oDraft.contact" label="Contacto" placeholder="Teléfono, Instagram…" />
-        <v-textarea v-model="oDraft.notes" label="Notas" rows="2" auto-grow hide-details />
 
         <div class="invite mt-5">
           <div class="d-flex align-center ga-2 mb-1"><v-icon :icon="mdiStorefrontOutline" size="20" color="primary" /><span class="font-weight-bold">Invitación a la tienda</span></div>
@@ -169,6 +182,10 @@ async function remove() {
 </template>
 
 <style scoped>
+.fields {
+  display: grid;
+  gap: 16px;
+}
 .invite {
   padding: 14px 16px;
   border-radius: 12px;

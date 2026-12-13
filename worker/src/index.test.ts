@@ -118,13 +118,31 @@ describe('order inbox', () => {
     expect(((await oRefused.json()) as { error: string }).error).toBe('«Planta» es un encargo para otra persona.')
   })
 
+  it('tells the order form whether a phone and an address are saved, never the data itself', async () => {
+    const oCustomers = { schemaVersion: 1, items: [{ ...oSeed['data/customers.json'].items[0], contact: '611 22 33 44', address: 'Calle Mayor 1, Madrid' }] }
+    const oGitHub = fakeGitHub({ ...oSeed, 'data/customers.json': oCustomers, 'data/orders.json': { schemaVersion: 1, items: [] } })
+    vi.stubGlobal('fetch', oGitHub.fnFetch)
+    const details = (sCode: string) =>
+      worker.fetch(new Request('https://buzon.test/mis-datos', { method: 'POST', headers: { Origin: 'https://rgbarco99.github.io', 'CF-Connecting-IP': '10.0.2.1' }, body: JSON.stringify({ code: sCode }) }), oEnv)
+    const oAnswer = await details('abcd-efgh-jkmn')
+    expect(oAnswer.status).toBe(200)
+    const sBody = await oAnswer.text()
+    expect(JSON.parse(sBody)).toEqual({ phoneEnd: '44', address: true })
+    expect(sBody).not.toMatch(/611|Mayor/)
+    expect((await details('NOPE-NOPE-NOPE')).status).toBe(403)
+    // An order with both left empty takes the saved ones
+    expect((await order({ ...oValid, phone: '', delivery: 'envio' }, '10.0.2.2')).status).toBe(201)
+    const oSaved = JSON.parse(oGitHub.mFiles.get('data/orders.json')!.sText) as { items: { phone: string; address?: string }[] }
+    expect(oSaved.items[0]).toMatchObject({ phone: '611 22 33 44', address: 'Calle Mayor 1, Madrid' })
+  })
+
   it('answers the preflight and the health check', async () => {
     vi.stubGlobal('fetch', fakeGitHub(oSeed).fnFetch)
     const oPreflight = await worker.fetch(new Request('https://buzon.test/pedido', { method: 'OPTIONS', headers: { Origin: 'https://rgbarco99.github.io' } }), oEnv)
     expect(oPreflight.status).toBe(204)
     expect(oPreflight.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     const oHealth = await worker.fetch(new Request('https://buzon.test/salud'), oEnv)
-    expect(await oHealth.json()).toEqual({ ok: true, version: '4', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
+    expect(await oHealth.json()).toEqual({ ok: true, version: '5', repo: 'rgbarco99/impresiones-3d-data', published: 'ayer' })
     const oMissing = await worker.fetch(new Request('https://buzon.test/salud'), { ...oEnv, GITHUB_TOKEN: '' })
     expect(oMissing.status).toBe(500)
   })

@@ -121,6 +121,26 @@ export const customerOfCode = (sCode: string, aCustomers: Customer[]): Customer 
   return sWanted ? aCustomers.find((oCustomer) => oCustomer.invite && !oCustomer.invite.revoked && normalizeCode(oCustomer.invite.code) === sWanted) : undefined
 }
 
+/** The phone of a customer's record, when it holds one (not an e-mail or a nickname); '' otherwise. */
+export function phoneOnFile(oCustomer: Pick<Customer, 'contact'>): string {
+  const sContact = (oCustomer.contact ?? '').trim()
+  return /^\+?[\d\s().-]+$/.test(sContact) && sContact.replace(/\D/g, '').length >= 6 ? sContact.slice(0, 30) : ''
+}
+
+const addressOnFile = (oCustomer: Pick<Customer, 'address'>): string => (oCustomer.address ?? '').trim().slice(0, 300)
+
+/** What the order form may know about the saved details: the last two digits of the phone and
+    whether there is an address. The data itself never leaves the private repo. */
+export interface SavedDetails {
+  phoneEnd?: string
+  address?: true
+}
+
+export function savedDetails(oCustomer: Pick<Customer, 'contact' | 'address'>): SavedDetails {
+  const sPhone = phoneOnFile(oCustomer)
+  return { ...(sPhone ? { phoneEnd: sPhone.replace(/\D/g, '').slice(-2) } : {}), ...(addressOnFile(oCustomer) ? { address: true } : {}) }
+}
+
 /** Checks a request against the private data and builds the order, or says why not. */
 export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderContext): OrderCheck {
   const fail = (iStatus: number, sMessage: string): OrderCheck => ({ bOk: false, iStatus, sMessage })
@@ -132,11 +152,13 @@ export function checkOrder(oRequest: Partial<OrderRequest>, oContext: OrderConte
   if (!oSnapshot || !oTerms) return fail(503, 'La tienda no está publicada todavía.')
 
   const sName = text(oRequest.name, 80)
-  const sPhone = text(oRequest.phone, 30)
-  const sAddress = text(oRequest.address, 300)
+  // Left empty: the ones saved in the customer's record
+  const sPhone = text(oRequest.phone, 30) || phoneOnFile(oCustomer)
+  const sAddress = text(oRequest.address, 300) || addressOnFile(oCustomer)
   const sComment = text(oRequest.comment, 1000)
   const sDelivery: OrderDelivery = oRequest.delivery === 'envio' ? 'envio' : 'mano'
   if (!sName) return fail(400, 'Falta el nombre.')
+  if (!sPhone) return fail(400, 'Falta el teléfono.')
   if (sPhone.replace(/\D/g, '').length < 6) return fail(400, 'El teléfono no parece correcto.')
   if (sDelivery === 'envio' && !sAddress) return fail(400, 'Falta la dirección de envío.')
   const aRequested = Array.isArray(oRequest.items) ? oRequest.items : []
@@ -218,7 +240,7 @@ export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<Ord
   if (sTypedLink && !sLink) return fail(400, 'El enlace no parece una dirección web.')
   const sText = text(oRequest.text, 1000)
   if (!sLink && !sText) return fail(400, 'Falta el enlace de la pieza o una descripción.')
-  const sPhone = /\d{6}/.test((oCustomer.contact ?? '').replace(/\D/g, '')) ? (oCustomer.contact ?? '').trim().slice(0, 30) : ''
+  const sPhone = phoneOnFile(oCustomer)
   const oOrder: Order = {
     id: oContext.sId,
     createdAt: oContext.sNow,

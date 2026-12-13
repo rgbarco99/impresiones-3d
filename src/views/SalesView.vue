@@ -39,7 +39,7 @@ import { failureRate, pricingOf, tierLabel } from '../domain/pricing'
 import { touch } from '../domain/records'
 import { customerFigures, customerName, isDone, SALE_STATUS_COLOR, saleTotals, salesFigures } from '../domain/sales'
 import { orderPictures, salePictures } from '../domain/salePictures'
-import { discountUses, formatCode } from '../domain/shop'
+import { discountUses, formatCode, phoneOnFile } from '../domain/shop'
 import { periodRange, type StatsPeriod } from '../domain/stats'
 import type { Customer, DiscountCode, Order, PaymentMethod, Project, Sale } from '../domain/types'
 import { formatDate, formatDateTime, formatEur, formatNumber, formatShortDate } from '../lib/format'
@@ -161,7 +161,12 @@ async function acceptOrder(oOrder: Order) {
   await oDataStore.upsert('sales', oSale)
   await oDataStore.upsert('orders', touch<Order>({ ...oOrder, status: 'Aceptado', saleId: oSale.id, handledAt: new Date().toISOString() }))
   const oCustomer = oData.customers.find((oCandidate) => oCandidate.id === oOrder.customerId)
-  if (oCustomer && !oCustomer.contact) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, contact: oOrder.phone }))
+  // The record keeps the first phone and address it gets: later orders can leave them empty
+  const oKept: Partial<Customer> = {
+    ...(!oCustomer?.contact?.trim() && oOrder.phone ? { contact: oOrder.phone } : {}),
+    ...(!oCustomer?.address?.trim() && oOrder.address ? { address: oOrder.address } : {}),
+  }
+  if (oCustomer && Object.keys(oKept).length) await oDataStore.upsert('customers', touch<Customer>({ ...oCustomer, ...oKept }))
   oOpenOrder.value = null
   const iLinked = oSale.linkedPrints?.length ?? 0
   const iPrints = oWork.aPrints.length - iLinked
@@ -233,7 +238,7 @@ const sNoticeText = (oOrder: Order) => {
   if (oOrder.status === 'Rechazado') return `${sHello}${oOrder.kind === 'request' ? 'la solicitud' : 'el pedido'} ${oOrder.number} no se puede atender${oOrder.reply ? `: ${oOrder.reply}` : '.'}`
   return ''
 }
-const sContactPhone = (oOrder: Order) => oOrder.phone || (aCustomers.value.find((oCustomer) => oCustomer.id === oOrder.customerId)?.contact ?? '')
+const sContactPhone = (oOrder: Order) => oOrder.phone || phoneOnFile(aCustomers.value.find((oCustomer) => oCustomer.id === oOrder.customerId) ?? {})
 const sWhatsappHref = (oOrder: Order) => {
   const sText = sNoticeText(oOrder)
   return `https://wa.me/${whatsappNumber(sContactPhone(oOrder))}${sText ? `?text=${encodeURIComponent(sText)}` : ''}`
