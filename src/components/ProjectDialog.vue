@@ -36,9 +36,9 @@ import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type T
 import { sourceKey } from '../domain/reimport'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
-import { duplicatedParts, pieceFrom, type DuplicateSource } from '../domain/duplicate'
+import { duplicatedParts, duplicatePiece, pieceFrom, type DuplicateSource } from '../domain/duplicate'
 import { useDataStore } from '../stores/data'
-import { orderFields, orderValue } from '../domain/orderLines'
+import { isTracked, orderFields, orderValue } from '../domain/orderLines'
 import OrderSelect from './OrderSelect.vue'
 
 const bOpen = defineModel<boolean>({ required: true })
@@ -57,6 +57,7 @@ const oDraft = ref<ProjectDraft>(emptyProject())
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
 const sError = ref('')
 const bConfirm = ref(false)
+const sDuplicated = ref('') // notice after «Duplicar»: the editor now shows the copy
 
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
@@ -74,6 +75,7 @@ watch(bOpen, (bIsOpen) => {
   sError.value = ''
   bConfirm.value = false
   oSameFile.value = null
+  sDuplicated.value = ''
 })
 
 /* ── Parts and figures ──────────────────────────────────────────────── */
@@ -232,6 +234,30 @@ async function duplicateFrom() {
     }
     for (const oCopy of aCopies) await oDataStore.upsert('prints', oCopy)
     bDuplicate.value = false
+  } catch (oError) {
+    sError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bDuplicating.value = false
+  }
+}
+
+/* ── «Duplicar» this piece: a new piece with every part pending ───────── */
+async function duplicateThis() {
+  const oData = oDataStore.oData
+  const oSource = oData?.projects.find((oProject) => oProject.id === oDraft.value.id)
+  if (!oData || !oSource) return
+  bDuplicating.value = true
+  try {
+    // In Proyectos the copy is a project too; the order stays with the original
+    const bTracked = isTracked({ ...oSource, saleId: undefined }, oData.prints)
+    const { oPiece, aParts: aCopies } = duplicatePiece(oSource, oData.prints, todayIso(), bTracked)
+    await oDataStore.upsert('projects', oPiece)
+    for (const oCopy of aCopies) await oDataStore.upsert('prints', oCopy)
+    oDraft.value = cloneRecord(oPiece)
+    oDraft.value.colors ??= []
+    sError.value = ''
+    bConfirm.value = false
+    sDuplicated.value = `Copia creada con ${aCopies.length === 1 ? 'su parte pendiente' : `sus ${aCopies.length} partes pendientes`}, fecha de hoy y las tarifas actuales; esta es la copia.`
   } catch (oError) {
     sError.value = oError instanceof Error ? oError.message : String(oError)
   } finally {
@@ -433,7 +459,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
             <span class="status-dot mr-2" :class="`bg-${PRINT_STATUS_COLOR[oSummary.sStatus]}`" />{{ oSummary.sStatus }}
           </v-chip>
         </div>
-        <OrderSelect v-model="sOrder" :o-current="oProps.oProject ?? undefined" />
+        <OrderSelect v-model="sOrder" :o-current="oStoredProject ?? undefined" />
         <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
       </div>
       <v-divider />
@@ -477,7 +503,10 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
               </v-alert>
 
               <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
-                <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
+                <span class="part__thumb">
+                  <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
+                  <span v-if="oSelected.units > 1" class="part__units" :title="`${oSelected.units} piezas en esta placa`" :aria-label="`${oSelected.units} piezas en esta placa`" role="img">{{ oSelected.units }}</span>
+                </span>
                 <div class="part__body">
                   <div class="part__title">
                     <span v-if="oSelected.plateIndex" class="part__plate">{{ oSelected.plateIndex }}</span>{{ oSelected.title }}
@@ -580,6 +609,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
       </v-card-text>
 
       <v-divider />
+      <v-alert v-if="sDuplicated" type="success" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">{{ sDuplicated }}</v-alert>
       <v-alert v-if="bConfirm && aParts.length" type="warning" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">
         <strong>Desagrupar</strong>: las {{ aParts.length === 1 ? 'parte queda' : `${aParts.length} partes quedan` }} como impresiones sueltas.
         <strong>Borrar todo</strong>: se eliminan la pieza y {{ aParts.length === 1 ? 'su impresión' : `sus ${aParts.length} impresiones` }}; sus gramos vuelven a las bobinas.{{ iSalesWithIt ? ` ${iSalesWithIt === 1 ? 'Una venta la incluye y conserva' : `${iSalesWithIt} ventas la incluyen y conservan`} sus importes.` : '' }}
@@ -592,6 +622,10 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
             <v-btn color="error" variant="flat" @click="deleteAll">Borrar todo</v-btn>
           </template>
           <v-btn v-else color="error" variant="flat" @click="deleteAll">Confirmar eliminación</v-btn>
+          <template v-if="aParts.length && !bConfirm">
+            <v-btn v-if="xs" :icon="mdiContentCopy" variant="text" aria-label="Duplicar" title="Duplicar como pendiente" :loading="bDuplicating" @click="duplicateThis" />
+            <v-btn v-else :prepend-icon="mdiContentCopy" variant="text" title="Duplicar como pendiente" :loading="bDuplicating" @click="duplicateThis">Duplicar</v-btn>
+          </template>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
@@ -647,6 +681,29 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   background: rgb(var(--v-theme-surface));
   cursor: pointer;
+}
+/* Pieces on the plate: a solid circle on the corner of the picture */
+.part__thumb {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.part__units {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+  box-shadow: 0 0 0 2px rgb(var(--v-theme-surface));
 }
 .part:hover,
 .part:focus-visible {

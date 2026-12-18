@@ -31,6 +31,7 @@ import type { SliceShot } from '../lib/sliceShot'
 import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
+import { duplicatePrint } from '../domain/duplicate'
 import type { Print, PrintStatus } from '../domain/types'
 import { plateSplit, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { knownCredits, LICENSES, normalizeLicense } from '../domain/gallery'
@@ -66,6 +67,7 @@ const oDraft = ref<PrintDraft>(emptyPrint())
 const bNew = computed(() => !oDraft.value.id)
 const sError = ref('')
 const bConfirmDelete = ref(false)
+const sDuplicated = ref('') // notice after «Duplicar»: the editor now shows the copy
 
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
@@ -76,6 +78,7 @@ watch(bOpen, (bIsOpen) => {
   bConfirmDelete.value = false
   oShotResult.value = null
   sShotError.value = ''
+  sDuplicated.value = ''
 })
 
 /* ── Reading a screenshot of the slice result (Bambu Studio or Bambu Handy) ── */
@@ -287,10 +290,19 @@ const save = async () => {
   bOpen.value = false
 }
 
-/** Same job again: new record, in progress today, current rates. */
-const repeat = () => {
-  const { id: _sId, createdAt: _sCreated, updatedAt: _sUpdated, rates: _oRates, ...oFields } = sanitize(oDraft.value)
-  oDraft.value = { ...oFields, status: 'En curso', date: todayIso(), failureCause: undefined, completedPct: undefined }
+/** Same job again: a pending copy of today, saved at once and opened in place of the original.
+ *  It has no frozen rates, so electricity and amortization are the ones in force. */
+const duplicate = async () => {
+  const oData = oDataStore.oData
+  const oSource = oDataStore.oData?.prints.find((oPrint) => oPrint.id === oDraft.value.id)
+  if (!oData || !oSource) return
+  const oCopy = duplicatePrint(oSource, todayIso())
+  await oDataStore.upsert('prints', oCopy)
+  oDraft.value = cloneRecord(oCopy)
+  oDraft.value.colors ??= []
+  sError.value = ''
+  bConfirmDelete.value = false
+  sDuplicated.value = `Copia creada como pendiente con fecha de hoy y las tarifas actuales; esta es la copia${oSource.projectId ? ', en la misma pieza' : ''}.`
 }
 
 const remove = async () => {
@@ -615,6 +627,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
       </v-card-text>
 
       <v-divider />
+      <v-alert v-if="sDuplicated" type="success" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">{{ sDuplicated }}</v-alert>
       <v-card-actions class="editor__actions ga-2">
         <template v-if="!bNew">
           <template v-if="!bConfirmDelete">
@@ -622,8 +635,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
             <v-btn v-else :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirmDelete = true">Eliminar</v-btn>
           </template>
           <v-btn v-else color="error" variant="flat" @click="remove">{{ xs ? 'Confirmar' : 'Confirmar eliminación' }}</v-btn>
-          <v-btn v-if="xs" :icon="mdiContentCopy" variant="text" aria-label="Repetir" @click="repeat" />
-          <v-btn v-else :prepend-icon="mdiContentCopy" variant="text" @click="repeat">Repetir</v-btn>
+          <v-btn v-if="xs" :icon="mdiContentCopy" variant="text" aria-label="Duplicar" title="Duplicar como pendiente" @click="duplicate" />
+          <v-btn v-else :prepend-icon="mdiContentCopy" variant="text" title="Duplicar como pendiente" @click="duplicate">Duplicar</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>

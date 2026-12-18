@@ -275,6 +275,8 @@ const sLostOf = (aParts: Print[]) =>
           <div class="plate__image">
             <PrintThumb :o-print="oPart" :i-size="xs ? 104 : 128" :b-rounded="true" b-zoom />
             <span v-if="oPart.plateIndex" class="plate__badge">{{ oPart.plateIndex }}</span>
+            <!-- Several pieces printed at once on this plate -->
+            <span v-if="oPart.units > 1" class="plate__units" :title="`${oPart.units} piezas en esta placa`" :aria-label="`${oPart.units} piezas en esta placa`" role="img">{{ oPart.units }}</span>
           </div>
           <div class="plate__name">{{ oPart.title }}</div>
           <div class="d-flex align-center justify-space-between ga-1">
@@ -448,6 +450,24 @@ const sLostOf = (aParts: Print[]) =>
   font-weight: 600;
   background: rgba(var(--v-theme-primary), 0.18);
   color: rgb(var(--v-theme-primary));
+}
+/* Pieces on the plate: a solid circle, opposite the plate number */
+.plate__units {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+  box-shadow: 0 0 0 2px rgb(var(--v-theme-surface-light));
 }
 .plate__name {
   font-weight: 600;

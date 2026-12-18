@@ -76,3 +76,39 @@ export function pieceFrom(oSource: DuplicateSource, aPrints: Print[]): Partial<P
   if (oProject.plates?.length) oCopy.plates = structuredClone(oProject.plates)
   return oCopy
 }
+
+/* ── «Duplicar» from the editors: a pending copy of the same job ──────── */
+
+/** A single print (or a part, which stays in its piece) as a new pending print of today: no order,
+ *  no outcome and no frozen rates, so its costs use the electricity and amortization in force. */
+export function duplicatePrint(oPrint: Print, sToday: IsoDate): Print {
+  const {
+    id: _sId,
+    createdAt: _sCreated,
+    updatedAt: _sUpdated,
+    rates: _oRates,
+    failureCause: _sCause,
+    completedPct: _iPct,
+    startedAt: _sStarted,
+    saleId: _sSale,
+    saleLine: _sLine,
+    ...oFields
+  } = structuredClone(oPrint)
+  return createRecord<Print>({ ...oFields, status: 'Pendiente', date: sToday })
+}
+
+/** A piece in several parts as a new piece with one pending print per part. It keeps the source's
+ *  place in Proyectos (bTracked) but never its order. */
+export function duplicatePiece(oProject: Project, aPrints: Print[], sToday: IsoDate, bTracked: boolean): { oPiece: Project; aParts: Print[] } {
+  const oFrom = pieceFrom({ sKind: 'project', oProject }, aPrints)
+  const oPiece = createRecord<Project>({
+    ...oFrom,
+    name: oProject.name,
+    units: 1,
+    ...(oProject.notes ? { notes: oProject.notes } : {}),
+    ...(bTracked ? { tracked: true } : {}),
+  })
+  const { aParts, iUnits } = duplicatedParts({ sKind: 'project', oProject }, aPrints, oPiece.id, sToday)
+  oPiece.units = iUnits
+  return { oPiece, aParts }
+}

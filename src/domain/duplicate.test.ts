@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { duplicatedParts, pieceFrom } from './duplicate'
+import { duplicatedParts, duplicatePiece, duplicatePrint, pieceFrom } from './duplicate'
 import type { Print, Project } from './types'
 
 const sAt = '2026-12-01T10:00:00Z'
@@ -37,5 +37,51 @@ describe('duplicating a piece', () => {
     expect(oFrom).toMatchObject({ name: 'Planta piraña', photo: 'photos/p.webp', designer: 'Studio Wymr' })
     expect(oFrom.plates).toEqual(oPlant.plates)
     expect(oFrom.plates).not.toBe(oPlant.plates)
+  })
+})
+
+describe('«Duplicar» in the editors', () => {
+  const oRates = { eurPerKwh: 0.2, startupKwh: 0.05, runningKw: 0.1, amortEurPerHour: 0.3, amortScenarioId: 'old' }
+  it('a print becomes a pending copy of today without order, outcome or frozen rates', () => {
+    const oSource = makePrint('stand', {
+      status: 'Fallida',
+      completedPct: 40,
+      failureCause: 'Atasco',
+      startedAt: '2026-12-01T09:00:00Z',
+      saleId: 's1',
+      saleLine: 'l1',
+      rates: oRates,
+      units: 3,
+      designer: 'Someone',
+      notes: 'Brim de 5 mm',
+      photo: 'photos/stand.webp',
+    })
+    const oCopy = duplicatePrint(oSource, '2026-12-18')
+    expect(oCopy.id).not.toBe('stand')
+    expect(oCopy).toMatchObject({ title: 'stand', status: 'Pendiente', date: '2026-12-18', units: 3, designer: 'Someone', notes: 'Brim de 5 mm', photo: 'photos/stand.webp' })
+    for (const sKey of ['rates', 'saleId', 'saleLine', 'failureCause', 'completedPct', 'startedAt']) expect(oCopy).not.toHaveProperty(sKey)
+    oCopy.usage[0]!.grams = 99
+    expect(oSource.usage[0]!.grams).toBe(20)
+  })
+  it('a part stays in its piece', () => {
+    expect(duplicatePrint(makePrint('head', { projectId: 'pr1', plateIndex: 1 }), '2026-12-18')).toMatchObject({ projectId: 'pr1', plateIndex: 1 })
+  })
+  it('a piece becomes a new piece with its parts pending, without its order', () => {
+    const aPrints = [
+      makePrint('head', { projectId: 'pr1', plateIndex: 1, rates: oRates }),
+      makePrint('pot', { projectId: 'pr1', plateIndex: 14, status: 'En curso' }),
+    ]
+    const oSource = { ...oPlant, saleId: 's1', saleLine: 'l1', notes: 'Pegar con cianoacrilato', tracked: true } as Project
+    const { oPiece, aParts } = duplicatePiece(oSource, aPrints, '2026-12-18', true)
+    expect(oPiece.id).not.toBe('pr1')
+    expect(oPiece).toMatchObject({ name: 'Planta piraña', units: 1, tracked: true, notes: 'Pegar con cianoacrilato', photo: 'photos/p.webp' })
+    expect(oPiece).not.toHaveProperty('saleId')
+    expect(oPiece).not.toHaveProperty('saleLine')
+    expect(aParts.map((oPart) => [oPart.plateIndex, oPart.status, oPart.projectId, oPart.date])).toEqual([
+      [1, 'Pendiente', oPiece.id, '2026-12-18'],
+      [14, 'Pendiente', oPiece.id, '2026-12-18'],
+    ])
+    expect(aParts[0]).not.toHaveProperty('rates')
+    expect(duplicatePiece(oSource, aPrints, '2026-12-18', false).oPiece).not.toHaveProperty('tracked')
   })
 })
