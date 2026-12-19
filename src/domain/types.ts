@@ -292,7 +292,7 @@ export interface ShopSettings {
 
 /* ── Quotes (Calculadora) ─────────────────────────────────────────── */
 
-export type QuoteSource = 'print' | 'project' | 'file' | 'manual'
+export type QuoteSource = 'print' | 'project' | 'file' | 'manual' | 'commission'
 
 /**
  * Quote: the price of an item for every tier, from a cost frozen when it was
@@ -307,6 +307,7 @@ export interface Quote extends BaseRecord {
   sourceFile?: string
   plates?: { index: number; name: string; minutes: number; grams: number }[] // plates used from the file
   manual?: { grams: number; pricePerKg: number; minutes: number; plates: number }
+  photo?: string // commission: its picture, which becomes the cover of its shop card
   units: number // units of the order (for a file: pieces the cost is shared between)
   handMinutes: number // extra hands-on minutes per unit for this piece (assembly, gluing, painting)
   basis: CostBasis

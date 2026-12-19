@@ -3,6 +3,7 @@ import { printCosts } from './calc'
 import { defaultSettings } from './defaults'
 import {
   averagePricePerGram,
+  commissionBasis,
   basisFromManual,
   basisFromPlates,
   basisFromPrint,
@@ -217,5 +218,20 @@ describe('tiers', () => {
   it('takes the commission out of a typed price', () => {
     const oPlatform = tierPrices({ ...oItem, prices: { platform: 10 } }, DEFAULT_PRICING).find((oTier) => oTier.oCircle.key === 'platform')!
     expect(oPlatform.oQuote.fCommission).toBeCloseTo(oPlatform.oQuote.fTotal * 0.12, 6)
+  })
+})
+
+describe('commission with a fixed price', () => {
+  it('charges the price typed, with no filament, light or printer behind it', () => {
+    const oBasis = commissionBasis()
+    expect(oBasis).toMatchObject({ fFilament: 0, fElectricity: 0, fAmortization: 0, fMinutes: 0, fGrams: 0, bFailuresIncluded: true })
+    const aTiers = tierPrices({ basis: oBasis, units: 1, handMinutes: 30, failureRate: 0.2, prices: { friend: 25, customer: 25 } }, DEFAULT_PRICING)
+    for (const oTier of aTiers.filter((oCandidate) => oCandidate.oCircle.key === 'friend' || oCandidate.oCircle.key === 'customer')) {
+      expect(oTier.bFixed).toBe(true)
+      expect(oTier.oQuote.fPrice).toBe(25)
+      expect(oTier.oQuote.fUnitRealCost).toBe(0) // nothing printed yet
+    }
+    // The hands-on time is still counted: it is what the rule would charge
+    expect(aTiers[0].fSuggested).toBeGreaterThan(0)
   })
 })

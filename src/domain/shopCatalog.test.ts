@@ -118,6 +118,24 @@ describe('ordered pieces that left the catalogue', () => {
   })
 })
 
+describe('commissions with a fixed price', () => {
+  const oQuote = makeQuote({ id: 'q-enc', source: 'commission', printId: undefined, photo: 'photos/enc.webp', prices: { friend: 25, customer: 25 } })
+  const oEntry: GalleryEntry = { ...oCard, id: 'g-enc', title: 'Soporte a medida', printId: undefined, quoteId: 'q-enc', showPrintTime: false }
+  const oData = { gallery: [oEntry], prints: [], projects: [], quotes: [oQuote], sales: [] as Sale[] }
+  it('are asked for instead of added to the cart, with their price and nothing ready', () => {
+    const oItem = shopItem(oEntry, oData, new Map())
+    expect(oItem).toMatchObject({ title: 'Soporte a medida', request: true, available: 0 })
+    expect(oItem.printMinutes).toBeUndefined()
+    const oCatalogue = buildCatalogue(oData, new Map(), new Map(), DEFAULT_PRICING, 0, '')
+    expect(oCatalogue.oSnapshot.items['g-enc']).toMatchObject({ title: 'Soporte a medida', prices: { friend: 25, customer: 25 } })
+  })
+  it('leave the fingerprint of the other cards alone and spot a change of price', () => {
+    expect(cardHash(oCard, { quotes: [makeQuote({})] }, DEFAULT_PRICING)).toBe(cardHash(oCard, { quotes: [makeQuote({})] }, DEFAULT_PRICING))
+    const sBefore = cardHash(oEntry, oData, DEFAULT_PRICING)
+    expect(cardHash(oEntry, { quotes: [{ ...oQuote, prices: { friend: 30 } }] }, DEFAULT_PRICING)).not.toBe(sBefore)
+  })
+})
+
 describe('commissions by code', () => {
   const oPrivate: GalleryEntry = { ...oCard, id: 'g-planta', title: 'Planta piraña', published: false, privateCode: 'ABCDEFGH', privateFor: 'c-primo' }
   const oData = { gallery: [oCard, oPrivate], prints: [], projects: [], quotes: [makeQuote({})], sales: [] as Sale[] }

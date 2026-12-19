@@ -126,6 +126,33 @@ describe('requests («Solicitar pieza»)', () => {
     expect(oCheck.bOk && oCheck.oOrder).toMatchObject({ kind: 'request', comment: 'Un soporte en rosa', items: [], total: 0, status: 'Nuevo', name: 'ana', phone: '600 11 22 33' })
     expect(oCheck.bOk && oCheck.oOrder.number).toMatch(/^S-[A-Z0-9]{5}$/)
   })
+  it('asks for a commission of the catalogue with its piece, units and details', () => {
+    const oContext = { aCustomers, oSnapshot, sNow: 'now', sId: 'r2' }
+    const oCheck = checkRequest({ code: 'abcd-efgh-jkmn', itemId: 'soporte', qty: 2, name: 'Ana', phone: '600 11 22 33', text: 'En rosa' }, oContext)
+    expect(oCheck.bOk && oCheck.oOrder).toMatchObject({
+      kind: 'request',
+      name: 'Ana',
+      phone: '600 11 22 33',
+      comment: 'En rosa',
+      items: [{ itemId: 'soporte', title: 'Soporte', qty: 2, unitPrice: 3.5 }],
+      subtotal: 7,
+      fee: 0,
+      total: 7,
+      status: 'Nuevo',
+    })
+    // The piece and the details are checked, and a commission for someone else is refused
+    expect(checkRequest({ code: 'abcd-efgh-jkmn', itemId: 'nada', name: 'Ana', phone: '600112233' }, oContext)).toMatchObject({ bOk: false, iStatus: 409 })
+    expect(checkRequest({ code: 'abcd-efgh-jkmn', itemId: 'soporte', qty: 0, name: 'Ana', phone: '600112233' }, oContext)).toMatchObject({ bOk: false, iStatus: 400 })
+    expect(checkRequest({ code: 'abcd-efgh-jkmn', itemId: 'soporte', name: 'Ana', phone: '12' }, oContext)).toMatchObject({ bOk: false, sMessage: 'El teléfono no parece correcto.' })
+    const oOnlyLuis = { ...oSnapshot, items: { ...oSnapshot.items, planta: { title: 'Planta', prices: { friend: 40 }, only: 'luis' } } }
+    expect(checkRequest({ code: 'abcd-efgh-jkmn', itemId: 'planta', name: 'Ana', phone: '600112233' }, { ...oContext, oSnapshot: oOnlyLuis })).toMatchObject({ bOk: false, iStatus: 403 })
+  })
+  it('shows a commission request in «Tus pedidos» with its piece and what it would cost', () => {
+    const aMine = customerOrders('ABCDEFGHJKMN', aCustomers, [
+      order({ id: 'D', number: 'S-D', kind: 'request', status: 'Nuevo', items: [{ itemId: 'soporte', title: 'Soporte', qty: 2, unitPrice: 3.5 }], subtotal: 7, total: 7 }),
+    ], [])!
+    expect(aMine[0]).toMatchObject({ kind: 'request', state: 'received', total: 7, items: [{ itemId: 'soporte', title: 'Soporte', qty: 2 }] })
+  })
   it('shows in «Tus pedidos» as received, answered with the code, or rejected with the reason', () => {
     const request = (sId: string, oFields: Partial<Order>) => order({ id: sId, number: `S-${sId}`, kind: 'request', items: [], total: 0, link: 'https://x.test/p', comment: 'Pieza', ...oFields })
     const aMine = customerOrders('ABCDEFGHJKMN', aCustomers, [

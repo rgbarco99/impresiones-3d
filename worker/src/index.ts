@@ -20,7 +20,7 @@ interface Env {
   GITHUB_API?: string // only for local tests
 }
 
-const VERSION = '7' // 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos); 6: «Tus pedidos» item by item (units ready, plates of the unit under way); 7: the order belongs to the parent piece (reads projects.json)
+const VERSION = '8' // 8: commissions with a fixed price («Por encargo»: the request carries its piece, name and phone); 2: «Tus pedidos» (POST /mis-pedidos); 3: preparation, assembly and item ids; 4: requests (POST /solicitud), commissions for one person; 5: saved phone and address (POST /mis-datos); 6: «Tus pedidos» item by item (units ready, plates of the unit under way); 7: the order belongs to the parent piece (reads projects.json)
 const MAX_BODY = 20_000
 const ORDERS_PATH = 'data/orders.json'
 
@@ -159,7 +159,7 @@ async function placeOrder(oRequest: Request, oEnv: Env): Promise<Response> {
   return reply(oRequest, oEnv, 503, { error: 'El buzón está ocupado. Volver a intentarlo en unos segundos.' })
 }
 
-/** «Solicitar pieza»: a link and/or a text, filed with the orders as a request without prices. */
+/** «Por encargo»: a piece of the catalogue, or a link and/or a text, filed with the orders as a request. */
 async function placeRequest(oRequest: Request, oEnv: Env): Promise<Response> {
   const sIp = oRequest.headers.get('CF-Connecting-IP') ?? 'local'
   // Their own quota: asking for a piece does not use up the orders of the same connection
@@ -173,8 +173,18 @@ async function placeRequest(oRequest: Request, oEnv: Env): Promise<Response> {
     return reply(oRequest, oEnv, 400, { error: 'Solicitud no válida.' })
   }
   for (let iAttempt = 0; iAttempt < 4; iAttempt++) {
-    const [oCustomers, oOrders] = await Promise.all([readJson<ListFile<Customer>>(oEnv, 'data/customers.json'), readJson<ListFile<Order>>(oEnv, ORDERS_PATH)])
-    const oCheck = checkRequest(oBody, { aCustomers: oCustomers.value?.items ?? [], sNow: new Date().toISOString(), sId: crypto.randomUUID() })
+    // The prices of the catalogue: a commission is asked for with the price of its tier
+    const [oSettings, oCustomers, oOrders] = await Promise.all([
+      readJson<Settings>(oEnv, 'data/settings.json'),
+      readJson<ListFile<Customer>>(oEnv, 'data/customers.json'),
+      readJson<ListFile<Order>>(oEnv, ORDERS_PATH),
+    ])
+    const oCheck = checkRequest(oBody, {
+      aCustomers: oCustomers.value?.items ?? [],
+      oSnapshot: oSettings.value?.shop?.snapshot,
+      sNow: new Date().toISOString(),
+      sId: crypto.randomUUID(),
+    })
     if (!oCheck.bOk) return reply(oRequest, oEnv, oCheck.iStatus, { error: oCheck.sMessage })
     const aOrders = oOrders.value?.items ?? []
     const oFile: ListFile<Order> = { schemaVersion: oOrders.value?.schemaVersion ?? 1, items: [...aOrders, oCheck.oOrder] }

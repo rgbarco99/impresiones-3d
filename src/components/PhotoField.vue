@@ -11,7 +11,7 @@ import type { ThreeMfFile, ThreeMfPlate } from '../lib/threemf'
 import type { FilamentUsage } from '../domain/types'
 
 const sPhoto = defineModel<string | undefined>({ required: true })
-const oProps = defineProps<{ sTitle: string; aUsage: FilamentUsage[]; iSize: number; iHeight?: number; sFallback?: string }>()
+const oProps = defineProps<{ sTitle: string; aUsage: FilamentUsage[]; iSize: number; iHeight?: number; sFallback?: string; bNoModel?: boolean }>()
 const emit = defineEmits<{ plate: [oPlate: ThreeMfPlate, oFile: ThreeMfFile] }>()
 
 const bPicker = ref(false)
@@ -132,8 +132,8 @@ const onDrop = (oEvent: DragEvent) => {
 
     <div class="photo-actions mt-3">
       <v-btn class="photo-actions__paste" variant="tonal" color="primary" :prepend-icon="mdiContentPaste" :loading="bBusy" @click="pasteFromClipboard">Pegar imagen</v-btn>
-      <v-btn size="small" variant="tonal" :prepend-icon="mdiUpload" @click="oImageInput?.click()">Subir imagen</v-btn>
-      <v-btn size="small" variant="tonal" :prepend-icon="mdiCubeOutline" @click="oModelInput?.click()">Placa del .3mf</v-btn>
+      <v-btn size="small" variant="tonal" :class="{ 'photo-actions__paste': oProps.bNoModel }" :prepend-icon="mdiUpload" @click="oImageInput?.click()">Subir imagen</v-btn>
+      <v-btn v-if="!oProps.bNoModel" size="small" variant="tonal" :prepend-icon="mdiCubeOutline" @click="oModelInput?.click()">Placa del .3mf</v-btn>
     </div>
     <input ref="oImageInput" type="file" accept="image/*" hidden @change="onImageInput" />
     <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />

@@ -28,6 +28,12 @@ describe('quotes in the shop', () => {
     expect(quoteShopState({ id: 'q1' }, [oCard({ quoteId: 'q1', published: false })], new Map())).toBe('unpublished')
     expect(cardOfQuote({ id: 'q1' }, aGallery)?.id).toBe('g1')
   })
+  it('makes the card of a commission from its own photo and description', () => {
+    const oQuote = makeQuote({ id: 'q-enc', source: 'commission', title: '  Soporte a medida  ', photo: 'photos/enc.webp', notes: 'Se acuerda por WhatsApp', prices: { friend: 25, customer: 25 } })
+    const oDraft = cardForQuote(oQuote, { gallery: [], prints: [oPrint], projects: [] })
+    expect(oDraft).toMatchObject({ title: 'Soporte a medida', photos: ['photos/enc.webp'], description: 'Se acuerda por WhatsApp', showPrintTime: false, published: true, forSale: true, quoteId: 'q-enc' })
+    expect(oDraft.printId).toBeUndefined()
+  })
   it('publishes the newest quote of each piece and every loose one', () => {
     const aChosen = quotesToPublish([
       makeQuote({ id: 'old', printId: 'p1', date: '2026-12-01' }),

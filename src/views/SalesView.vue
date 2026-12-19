@@ -145,8 +145,9 @@ const aOrderRows = computed(() =>
 )
 const oOpenOrder = ref<Order | null>(null)
 const bOrder = computed({ get: () => !!oOpenOrder.value, set: (bValue: boolean) => void (bValue || (oOpenOrder.value = null)) })
+/** A request of a commission names its piece; a free one, its link and what was written. */
 const itemsText = (oOrder: Order) =>
-  oOrder.kind === 'request'
+  oOrder.kind === 'request' && !oOrder.items.length
     ? `Solicitud: ${[oOrder.link ? linkHost(oOrder.link) : '', oOrder.comment ?? ''].filter(Boolean).join(' · ')}`
     : oOrder.items.map((oItem) => (oItem.qty > 1 ? `${oItem.qty} × ${oItem.title}` : oItem.title)).join(', ')
 const linkHost = (sLink: string) => {
@@ -472,7 +473,7 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             <v-chip size="small" variant="tonal" :color="ORDER_STATUS_COLOR[oOrder.status]">{{ statusText(oOrder) }}</v-chip>
           </div>
           <div class="row__money text-tabular">
-            <template v-if="oOrder.kind !== 'request'">
+            <template v-if="oOrder.kind !== 'request' || oOrder.items.length">
               <div class="font-weight-medium">{{ formatEur(oOrder.total) }}</div>
               <div v-if="oOrder.discount" class="text-caption text-medium-emphasis">−{{ formatEur(oOrder.discount) }}</div>
             </template>
@@ -564,7 +565,10 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
         </v-card-item>
         <v-divider />
         <v-card-text v-if="oOpenOrder.kind === 'request'">
-          <div class="text-overline">Pieza solicitada</div>
+          <div class="text-overline">{{ oOpenOrder.items.length ? 'Encargo solicitado' : 'Pieza solicitada' }}</div>
+          <div v-for="oItem in oOpenOrder.items" :key="oItem.itemId" class="d-flex justify-space-between text-tabular py-1">
+            <span>{{ oItem.qty }} × {{ oItem.title }}</span><span>{{ formatEur(oItem.qty * oItem.unitPrice) }}</span>
+          </div>
           <a v-if="oOpenOrder.link" :href="oOpenOrder.link" target="_blank" rel="noopener" class="request-link">
             <v-icon :icon="mdiOpenInNew" size="16" class="mr-1" />{{ oOpenOrder.link }}
           </a>
@@ -584,7 +588,12 @@ const usesText = (oCode: DiscountCode, iUsed: number) => (oCode.maxUses === null
             </v-btn>
           </div>
           <div class="text-caption text-medium-emphasis mt-3">
-            Para venderla: un presupuesto de la pieza y, en su fila de Presupuestos, el candado («Encargo por código»); al responder se adjunta el código y en la tienda sale «Ver el encargo».
+            <template v-if="oOpenOrder.items.length">
+              Encargo con precio fijo: se concreta con el cliente y, cuando esté cerrado, se registra como venta. La impresión real se enlaza después en su presupuesto.
+            </template>
+            <template v-else>
+              Para venderla: un presupuesto de la pieza y, en su fila de Presupuestos, el candado («Encargo por código»); al responder se adjunta el código y en la tienda sale «Ver el encargo».
+            </template>
           </div>
 
           <!-- Answer: message and optional commission -->

@@ -320,6 +320,21 @@ const addCommission = () => {
   bCommission.value = false
 }
 
+/* A commission of the catalogue: its piece is asked for with the details, and answered later */
+const oRequestItem = ref<ShopItem | null>(null)
+const iRequestQty = ref(1)
+function openRequest(oItem: ShopItem, iQty = 1) {
+  oRequestItem.value = oItem
+  iRequestQty.value = Math.max(1, iQty)
+  sCommissionTab.value = 'request'
+  sCommissionError.value = ''
+  sRequestError.value = ''
+  oRequestSent.value = null
+  bDetail.value = false
+  bCommission.value = true
+  void askSavedDetails()
+}
+
 /* Request: the page of the piece and/or a description; one of the two is enough */
 const sRequestLink = ref('')
 const sRequestText = ref('')
@@ -327,7 +342,9 @@ const sRequestError = ref('')
 const bRequestBusy = ref(false)
 const oRequestSent = ref<{ sNumber: string } | null>(null)
 const sLinkProblem = computed(() => (sRequestLink.value.trim() && !normalizeLink(sRequestLink.value) ? 'No parece una dirección web.' : ''))
-const bRequestOk = computed(() => !sLinkProblem.value && (!!sRequestLink.value.trim() || !!sRequestText.value.trim()))
+const bRequestOk = computed(() =>
+  oRequestItem.value ? !!oForm.name.trim() && bPhoneOk.value : !sLinkProblem.value && (!!sRequestLink.value.trim() || !!sRequestText.value.trim()),
+)
 async function sendRequest() {
   sRequestError.value = ''
   if (!bRequestOk.value) return
@@ -337,7 +354,11 @@ async function sendRequest() {
   try {
     const oRequest: PieceRequest = {
       code: sCode.value,
-      ...(sRequestLink.value.trim() ? { link: normalizeLink(sRequestLink.value)! } : {}),
+      ...(oRequestItem.value
+        ? { itemId: oRequestItem.value.id, qty: iRequestQty.value, name: oForm.name.trim(), ...(oForm.phone.trim() ? { phone: oForm.phone.trim() } : {}) }
+        : sRequestLink.value.trim()
+          ? { link: normalizeLink(sRequestLink.value)! }
+          : {}),
       ...(sRequestText.value.trim() ? { text: sRequestText.value.trim() } : {}),
     }
     const oResponse = await fetch(`${sEndpoint}/solicitud`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(oRequest) })
@@ -347,12 +368,16 @@ async function sendRequest() {
     oRequestSent.value = { sNumber: oAnswer.number }
     sRequestLink.value = ''
     sRequestText.value = ''
+    oRequestItem.value = null
   } catch (oError) {
     sRequestError.value = oError instanceof Error && oError.message !== 'Failed to fetch' ? oError.message : 'Sin conexión con el buzón. Volver a intentarlo en un rato.'
   } finally {
     bRequestBusy.value = false
   }
 }
+/** What the piece says on its corner: ready, printed when ordered, or a commission to ask for. */
+const pillOf = (oItem: ShopItem): string => (oItem.available > 0 ? 'Lista ya' : oItem.request ? 'Por encargo' : 'Se imprime al pedir')
+
 const stateText = (oMine: CustomerOrder) => (oMine.kind === 'request' ? (CUSTOMER_REQUEST_TEXT[oMine.state] ?? CUSTOMER_ORDER_TEXT[oMine.state]) : CUSTOMER_ORDER_TEXT[oMine.state])
 const linkHost = (sLink: string) => {
   try {
@@ -565,7 +590,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <template #fallback><span class="card__blank" :style="{ borderColor: oItem.colors[0]?.hex ?? '#C9CDD3' }" /></template>
               </ShopPicture>
               <span v-if="oItem.unavailable" class="pill pill--off">No disponible</span>
-              <span v-else class="pill" :class="oItem.available > 0 ? 'pill--ready' : 'pill--order'">{{ oItem.available > 0 ? 'Lista ya' : 'Por encargo' }}</span>
+              <span v-else class="pill" :class="oItem.available > 0 ? 'pill--ready' : 'pill--order'">{{ pillOf(oItem) }}</span>
             </button>
             <div class="card__body">
               <button type="button" class="card__title" @click="openItem(oItem)">{{ oItem.title }}</button>
@@ -581,11 +606,12 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                   type="button"
                   class="add"
                   :class="{ 'add--in': oCart[oItem.id] }"
-                  :aria-label="`Añadir ${oItem.title}`"
-                  @click="add(oItem)"
+                  :aria-label="oItem.request ? `Solicitar ${oItem.title}` : `Añadir ${oItem.title}`"
+                  :title="oItem.request ? 'Se solicita: no va al carrito' : undefined"
+                  @click="oItem.request ? openRequest(oItem) : add(oItem)"
                 >
-                  <v-icon :icon="mdiPlus" size="20" />
-                  <span v-if="oCart[oItem.id]" class="add__count">{{ oCart[oItem.id] }}</span>
+                  <v-icon :icon="oItem.request ? mdiLockOpenVariantOutline : mdiPlus" size="20" />
+                  <span v-if="!oItem.request && oCart[oItem.id]" class="add__count">{{ oCart[oItem.id] }}</span>
                 </button>
               </div>
             </div>
@@ -635,7 +661,7 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
           </div>
           <div class="detail__body">
             <span v-if="oOpen.unavailable" class="pill pill--inline pill--off">No disponible</span>
-            <span v-else class="pill pill--inline" :class="oOpen.available > 0 ? 'pill--ready' : 'pill--order'">{{ oOpen.available > 0 ? (oOpen.available === 1 ? '1 lista ya' : `${oOpen.available} listas ya`) : 'Por encargo' }}</span>
+            <span v-else class="pill pill--inline" :class="oOpen.available > 0 ? 'pill--ready' : 'pill--order'">{{ oOpen.available > 0 ? (oOpen.available === 1 ? '1 lista ya' : `${oOpen.available} listas ya`) : pillOf(oOpen) }}</span>
             <h2 class="detail__title">{{ oOpen.title }}</h2>
             <div v-if="priceOf(oOpen) !== undefined" class="price price--big">{{ formatEur(priceOf(oOpen)!) }}</div>
             <p v-if="oOpen.description" class="detail__text">{{ oOpen.description }}</p>
@@ -655,8 +681,10 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <span aria-live="polite">{{ iOpenQty }}</span>
                 <button type="button" aria-label="Una más" :disabled="iOpenQty >= 99" @click="iOpenQty++"><v-icon :icon="mdiPlus" size="18" /></button>
               </div>
-              <button type="button" class="btn btn--gold btn--wide" @click="addOpen">Añadir al pedido · {{ formatEur(priceOf(oOpen)! * iOpenQty) }}</button>
+              <button v-if="oOpen.request" type="button" class="btn btn--gold btn--wide" @click="openRequest(oOpen, iOpenQty)">Solicitar por encargo</button>
+              <button v-else type="button" class="btn btn--gold btn--wide" @click="addOpen">Añadir al pedido · {{ formatEur(priceOf(oOpen)! * iOpenQty) }}</button>
             </div>
+            <p v-if="oOpen.request" class="detail__text detail__note">Se prepara a medida: al solicitarla se responde para concretarla antes de nada.</p>
           </div>
         </div>
       </v-dialog>
@@ -665,17 +693,17 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
       <v-dialog v-model="bCommission" :fullscreen="smAndDown" max-width="520" scrollable>
         <div class="order shop-vars">
           <div class="order__head">
-            <h2 class="order__title">Por encargo</h2>
+            <h2 class="order__title">{{ oRequestItem ? 'Solicitar por encargo' : 'Por encargo' }}</h2>
             <button type="button" class="icon-btn" aria-label="Cerrar" @click="bCommission = false"><v-icon :icon="mdiClose" /></button>
           </div>
           <div class="order__scroll">
-            <div class="choice choice--tabs" role="tablist" aria-label="Por encargo">
+            <div v-if="!oRequestItem" class="choice choice--tabs" role="tablist" aria-label="Por encargo">
               <button type="button" role="tab" :class="{ 'choice--on': sCommissionTab === 'code' }" :aria-selected="sCommissionTab === 'code'" @click="sCommissionTab = 'code'">Buscar por código</button>
               <button type="button" role="tab" :class="{ 'choice--on': sCommissionTab === 'request' }" :aria-selected="sCommissionTab === 'request'" @click="sCommissionTab = 'request'">Solicitar pieza</button>
             </div>
 
             <!-- By code -->
-            <template v-if="sCommissionTab === 'code'">
+            <template v-if="sCommissionTab === 'code' && !oRequestItem">
               <p class="hint">Una pieza preparada aparte, que no está en el catálogo: se abre con el código que llega con ella (8 letras y números).</p>
               <form class="discount" @submit.prevent="searchCommission">
                 <input
@@ -722,9 +750,45 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
               <div v-if="oRequestSent" class="sent">
                 <v-icon :icon="mdiCheckCircle" size="48" class="sent__icon" />
                 <div class="sent__number">{{ oRequestSent.sNumber }}</div>
-                <p>Solicitud enviada. La respuesta se ve en «Tus pedidos»; si la pieza se prepara, llega con un código para pedirla aquí.</p>
+                <p>Solicitud enviada. La respuesta se ve en «Tus pedidos»; para concretarla se contesta por teléfono o por aquí.</p>
                 <button type="button" class="btn btn--dark" @click="oRequestSent = null">Solicitar otra pieza</button>
               </div>
+              <!-- A commission of the catalogue: its piece, the units and the details -->
+              <template v-else-if="oRequestItem">
+                <div class="found">
+                  <span class="found__picture" :style="{ background: tint(oRequestItem) }">
+                    <ShopPicture :o-photo="oRequestItem.photos[0]" :i-width="320" :s-alt="oRequestItem.title">
+                      <template #fallback><span class="card__blank" :style="{ borderColor: oRequestItem.colors[0]?.hex ?? '#C9CDD3' }" /></template>
+                    </ShopPicture>
+                  </span>
+                  <div class="found__body">
+                    <div class="found__title">{{ oRequestItem.title }}</div>
+                    <div v-if="priceOf(oRequestItem) !== undefined" class="price">{{ formatEur(priceOf(oRequestItem)!) }}</div>
+                    <div class="stepper stepper--tight" role="group" aria-label="Cantidad">
+                      <button type="button" aria-label="Una menos" :disabled="iRequestQty <= 1" @click="iRequestQty--"><v-icon :icon="mdiMinus" size="18" /></button>
+                      <span aria-live="polite">{{ iRequestQty }}</span>
+                      <button type="button" aria-label="Una más" :disabled="iRequestQty >= 99" @click="iRequestQty++"><v-icon :icon="mdiPlus" size="18" /></button>
+                    </div>
+                  </div>
+                </div>
+                <p class="hint">Se prepara a medida: con estos datos se responde para concretarla. Nada se cobra todavía.</p>
+                <label class="label" for="request-name">Nombre</label>
+                <input id="request-name" v-model="oForm.name" class="field" autocomplete="name" />
+                <label class="label" for="request-phone">Teléfono</label>
+                <input
+                  id="request-phone"
+                  v-model="oForm.phone"
+                  class="field"
+                  type="tel"
+                  autocomplete="tel"
+                  :placeholder="oSavedDetails.phoneEnd ? `Guardado, acabado en ${oSavedDetails.phoneEnd}` : 'Para contestar la solicitud'"
+                />
+                <label class="label" for="request-text">Comentario</label>
+                <textarea id="request-text" v-model="sRequestText" class="field" rows="3" maxlength="1000" placeholder="Colores, tamaño, fecha, cualquier detalle" />
+                <p v-if="sRequestError" class="error" role="alert">{{ sRequestError }}</p>
+                <PrivacyNotice v-if="oContent?.privacy" :o-owner="oContent.privacy" />
+              </template>
+
               <template v-else>
                 <p class="hint">Una pieza que no está en el catálogo: el enlace a su página (MakerWorld, Printables…) y/o una descripción. Con uno de los dos basta.</p>
                 <label class="label" for="request-link">Enlace de la pieza</label>
@@ -759,7 +823,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <strong>{{ oMine.number }}</strong>
                 <span class="state" :class="`state--${oMine.state}`">{{ stateText(oMine) }}</span>
               </div>
-              <div class="mine__meta">{{ sOrderDate(oMine.createdAt) }}{{ oMine.kind === 'request' ? ' · Solicitud de pieza' : ` · ${formatEur(oMine.total)}` }}</div>
+              <div class="mine__meta">
+                {{ sOrderDate(oMine.createdAt) }}{{ oMine.kind === 'request' && !oMine.items.length ? ' · Solicitud de pieza' : oMine.kind === 'request' ? ` · Encargo · ${formatEur(oMine.total)}` : ` · ${formatEur(oMine.total)}` }}
+              </div>
               <div v-if="oMine.kind === 'request'" class="mine__request">
                 <a v-if="oMine.link" :href="oMine.link" target="_blank" rel="noopener" class="link"><v-icon :icon="mdiOpenInNew" size="14" class="mr-1" />{{ linkHost(oMine.link) }}</a>
                 <p v-if="oMine.text">{{ oMine.text }}</p>
@@ -1841,6 +1907,13 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 }
 .found + .detail__buy {
   margin-top: 14px;
+}
+.stepper--tight {
+  margin-top: 8px;
+}
+.detail__note {
+  margin-top: 10px;
+  font-size: 0.875rem;
 }
 .mine__request {
   margin-top: 8px;

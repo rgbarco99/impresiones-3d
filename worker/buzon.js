@@ -3048,7 +3048,11 @@ function normalizeLink(sTyped) {
 	const sLink = /^https?:\/\//i.test(sTrimmed) ? sTrimmed : `https://${sTrimmed}`;
 	return /^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(sLink) && sLink.length <= 500 ? sLink : null;
 }
-/** Checks a request and builds it as an order of kind «request», without items or prices. */
+/**
+* Checks a request and builds it as an order of kind «request». A free request
+* carries a link and/or a description; a commission of the catalogue («Por encargo»)
+* carries its piece, with the units and the price of the tier, and the details typed.
+*/
 function checkRequest(oRequest, oContext) {
 	const fail = (iStatus, sMessage) => ({
 		bOk: false,
@@ -3061,8 +3065,30 @@ function checkRequest(oRequest, oContext) {
 	const sLink = sTypedLink ? normalizeLink(sTypedLink) : null;
 	if (sTypedLink && !sLink) return fail(400, "El enlace no parece una dirección web.");
 	const sText = text(oRequest.text, 1e3);
-	if (!sLink && !sText) return fail(400, "Falta el enlace de la pieza o una descripción.");
-	const sPhone = phoneOnFile(oCustomer);
+	const aItems = [];
+	const sItemId = text(oRequest.itemId, 80);
+	if (sItemId) {
+		const oItem = oContext.oSnapshot?.items[sItemId];
+		const fPrice = oItem?.prices[currentCircle(oCustomer.circle)];
+		if (!oItem || fPrice === void 0) return fail(409, "Ese encargo ya no está disponible. Recargar el catálogo.");
+		if (oItem.only && oItem.only !== oCustomer.id) return fail(403, `«${oItem.title}» es un encargo para otra persona.`);
+		const iQty = Math.round(Number(oRequest.qty ?? 1));
+		if (!(iQty >= 1 && iQty <= 99)) return fail(400, "Cantidad no válida.");
+		aItems.push({
+			itemId: sItemId,
+			title: oItem.title,
+			qty: iQty,
+			unitPrice: fPrice
+		});
+	} else if (!sLink && !sText) return fail(400, "Falta el enlace de la pieza o una descripción.");
+	const sName = text(oRequest.name, 80) || oCustomer.name;
+	const sPhone = text(oRequest.phone, 30) || phoneOnFile(oCustomer);
+	if (sItemId) {
+		if (!sName) return fail(400, "Falta el nombre.");
+		if (!sPhone) return fail(400, "Falta el teléfono.");
+		if (sPhone.replace(/\D/g, "").length < 6) return fail(400, "El teléfono no parece correcto.");
+	}
+	const fSubtotal = cents(aItems.reduce((fSum, oItem) => fSum + oItem.qty * oItem.unitPrice, 0));
 	return {
 		bOk: true,
 		oOrder: {
@@ -3072,17 +3098,17 @@ function checkRequest(oRequest, oContext) {
 			number: newRequestNumber(),
 			kind: "request",
 			customerId: oCustomer.id,
-			name: oCustomer.name,
+			name: sName,
 			phone: sPhone,
 			delivery: "mano",
 			...sLink ? { link: sLink } : {},
 			...sText ? { comment: sText } : {},
-			items: [],
-			subtotal: 0,
+			items: aItems,
+			subtotal: fSubtotal,
 			fee: 0,
 			discountPct: 0,
 			discount: 0,
-			total: 0,
+			total: fSubtotal,
 			status: "Nuevo"
 		},
 		oCustomer
@@ -3135,14 +3161,18 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, oWork = {
 			return {
 				number: oOrder.number,
 				createdAt: oOrder.createdAt,
-				total: 0,
+				total: oOrder.total,
 				state: sState,
 				kind: "request",
 				...oOrder.link ? { link: oOrder.link } : {},
 				...oOrder.comment ? { text: oOrder.comment } : {},
 				...oOrder.status !== "Nuevo" && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {},
 				...oOrder.status === "Aceptado" && oOrder.answerCode ? { code: oOrder.answerCode } : {},
-				items: []
+				items: oOrder.items.map((oItem) => ({
+					itemId: oItem.itemId,
+					title: oItem.title,
+					qty: oItem.qty
+				}))
 			};
 		}
 		const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : void 0;
@@ -3165,7 +3195,7 @@ function customerOrders(sCode, aCustomers, aOrders, aSales, oWork = {
 	});
 }
 // worker/src/index.ts
-var VERSION = "7";
+var VERSION = "8";
 var MAX_BODY = 2e4;
 var ORDERS_PATH = "data/orders.json";
 var oEncoder = new TextEncoder();
@@ -3293,7 +3323,7 @@ async function placeOrder(oRequest, oEnv) {
 	}
 	return reply(oRequest, oEnv, 503, { error: "El buzón está ocupado. Volver a intentarlo en unos segundos." });
 }
-/** «Solicitar pieza»: a link and/or a text, filed with the orders as a request without prices. */
+/** «Por encargo»: a piece of the catalogue, or a link and/or a text, filed with the orders as a request. */
 async function placeRequest(oRequest, oEnv) {
 	if (tooMany(`request:${oRequest.headers.get("CF-Connecting-IP") ?? "local"}`)) return reply(oRequest, oEnv, 429, { error: "Demasiadas solicitudes seguidas. Volver a intentarlo en unos minutos." });
 	const sBody = await oRequest.text();
@@ -3305,9 +3335,14 @@ async function placeRequest(oRequest, oEnv) {
 		return reply(oRequest, oEnv, 400, { error: "Solicitud no válida." });
 	}
 	for (let iAttempt = 0; iAttempt < 4; iAttempt++) {
-		const [oCustomers, oOrders] = await Promise.all([readJson(oEnv, "data/customers.json"), readJson(oEnv, ORDERS_PATH)]);
+		const [oSettings, oCustomers, oOrders] = await Promise.all([
+			readJson(oEnv, "data/settings.json"),
+			readJson(oEnv, "data/customers.json"),
+			readJson(oEnv, ORDERS_PATH)
+		]);
 		const oCheck = checkRequest(oBody, {
 			aCustomers: oCustomers.value?.items ?? [],
+			oSnapshot: oSettings.value?.shop?.snapshot,
 			sNow: (/* @__PURE__ */ new Date()).toISOString(),
 			sId: crypto.randomUUID()
 		});

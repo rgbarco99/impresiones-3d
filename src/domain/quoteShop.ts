@@ -39,6 +39,19 @@ export function cardForQuote(oQuote: Quote, oData: ShopData): CardDraft {
   const oExisting = cardOfQuote(oQuote, oData.gallery) ?? cardOfPiece(oQuote, oData.gallery)
   if (oExisting) return { ...oExisting, quoteId: oQuote.id, forSale: true, published: true }
 
+  // Commission: nothing is printed yet, so its card is its own picture and its title
+  if (oQuote.source === 'commission') {
+    return {
+      title: oQuote.title.trim() || 'Encargo',
+      photos: oQuote.photo ? [oQuote.photo] : [],
+      ...(oQuote.notes?.trim() ? { description: oQuote.notes.trim() } : {}),
+      showPrintTime: false,
+      published: true,
+      forSale: true,
+      quoteId: oQuote.id,
+    }
+  }
+
   const oProject = oQuote.projectId ? oData.projects.find((oCandidate) => oCandidate.id === oQuote.projectId) : undefined
   const oPrint = !oProject && oQuote.printId ? oData.prints.find((oCandidate) => oCandidate.id === oQuote.printId) : undefined
   const oSource = oProject ?? oPrint

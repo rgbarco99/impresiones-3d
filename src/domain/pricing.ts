@@ -235,6 +235,21 @@ export function basisFromManual(
   }
 }
 
+/**
+ * Commission with a fixed price («Por encargo»): nothing is printed yet, so it
+ * carries no filament, electricity or printer; only the hands-on time counts.
+ */
+export const commissionBasis = (): CostBasis => ({
+  fFilament: 0,
+  fElectricity: 0,
+  fAmortization: 0,
+  fMinutes: 0,
+  fGrams: 0,
+  fPlates: 0,
+  bFailuresIncluded: true,
+  bEstimated: true,
+})
+
 /* ── Failure surcharge ──────────────────────────────────────────────── */
 
 /** Cost of failed and cancelled prints over the cost of the correct ones, in the window. */

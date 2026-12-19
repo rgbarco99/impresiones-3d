@@ -218,6 +218,10 @@ export interface PieceRequest {
   code: string // invitation
   link?: string
   text?: string
+  itemId?: string // commission of the catalogue: the piece asked for, instead of a link
+  qty?: number
+  name?: string
+  phone?: string
 }
 
 /** A link as typed: the scheme is added when missing; null when it is not a web address. */
@@ -230,8 +234,12 @@ export function normalizeLink(sTyped: string): string | null {
 
 export type RequestCheck = { bOk: true; oOrder: Order; oCustomer: Customer } | { bOk: false; iStatus: number; sMessage: string }
 
-/** Checks a request and builds it as an order of kind «request», without items or prices. */
-export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<OrderContext, 'aCustomers' | 'sNow' | 'sId'>): RequestCheck {
+/**
+ * Checks a request and builds it as an order of kind «request». A free request
+ * carries a link and/or a description; a commission of the catalogue («Por encargo»)
+ * carries its piece, with the units and the price of the tier, and the details typed.
+ */
+export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<OrderContext, 'aCustomers' | 'sNow' | 'sId'> & Partial<Pick<OrderContext, 'oSnapshot'>>): RequestCheck {
   const fail = (iStatus: number, sMessage: string): RequestCheck => ({ bOk: false, iStatus, sMessage })
   const oCustomer = customerOfCode(text(oRequest.code, 40), oContext.aCustomers)
   if (!oCustomer) return fail(403, 'La invitación no es válida. Pedir un enlace nuevo a quien lo compartió.')
@@ -239,8 +247,31 @@ export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<Ord
   const sLink = sTypedLink ? normalizeLink(sTypedLink) : null
   if (sTypedLink && !sLink) return fail(400, 'El enlace no parece una dirección web.')
   const sText = text(oRequest.text, 1000)
-  if (!sLink && !sText) return fail(400, 'Falta el enlace de la pieza o una descripción.')
-  const sPhone = phoneOnFile(oCustomer)
+
+  // Commission of the catalogue: its price is the fixed one of the tier
+  const aItems: OrderItem[] = []
+  const sItemId = text(oRequest.itemId, 80)
+  if (sItemId) {
+    const oItem = oContext.oSnapshot?.items[sItemId]
+    const fPrice = oItem?.prices[currentCircle(oCustomer.circle)]
+    if (!oItem || fPrice === undefined) return fail(409, 'Ese encargo ya no está disponible. Recargar el catálogo.')
+    if (oItem.only && oItem.only !== oCustomer.id) return fail(403, `«${oItem.title}» es un encargo para otra persona.`)
+    const iQty = Math.round(Number(oRequest.qty ?? 1))
+    if (!(iQty >= 1 && iQty <= 99)) return fail(400, 'Cantidad no válida.')
+    aItems.push({ itemId: sItemId, title: oItem.title, qty: iQty, unitPrice: fPrice })
+  } else if (!sLink && !sText) {
+    return fail(400, 'Falta el enlace de la pieza o una descripción.')
+  }
+
+  // Left empty, or a free request: the name and the phone of the customer's record
+  const sName = text(oRequest.name, 80) || oCustomer.name
+  const sPhone = text(oRequest.phone, 30) || phoneOnFile(oCustomer)
+  if (sItemId) {
+    if (!sName) return fail(400, 'Falta el nombre.')
+    if (!sPhone) return fail(400, 'Falta el teléfono.')
+    if (sPhone.replace(/\D/g, '').length < 6) return fail(400, 'El teléfono no parece correcto.')
+  }
+  const fSubtotal = cents(aItems.reduce((fSum, oItem) => fSum + oItem.qty * oItem.unitPrice, 0))
   const oOrder: Order = {
     id: oContext.sId,
     createdAt: oContext.sNow,
@@ -248,17 +279,17 @@ export function checkRequest(oRequest: Partial<PieceRequest>, oContext: Pick<Ord
     number: newRequestNumber(),
     kind: 'request',
     customerId: oCustomer.id,
-    name: oCustomer.name,
+    name: sName,
     phone: sPhone,
     delivery: 'mano',
     ...(sLink ? { link: sLink } : {}),
     ...(sText ? { comment: sText } : {}),
-    items: [],
-    subtotal: 0,
+    items: aItems,
+    subtotal: fSubtotal,
     fee: 0,
     discountPct: 0,
     discount: 0,
-    total: 0,
+    total: fSubtotal,
     status: 'Nuevo',
   }
   return { bOk: true, oOrder, oCustomer }
@@ -346,14 +377,14 @@ export function customerOrders(sCode: string, aCustomers: Customer[], aOrders: O
         return {
           number: oOrder.number,
           createdAt: oOrder.createdAt,
-          total: 0,
+          total: oOrder.total,
           state: sState,
           kind: 'request' as const,
           ...(oOrder.link ? { link: oOrder.link } : {}),
           ...(oOrder.comment ? { text: oOrder.comment } : {}),
           ...(oOrder.status !== 'Nuevo' && oOrder.reply?.trim() ? { reply: oOrder.reply.trim() } : {}),
           ...(oOrder.status === 'Aceptado' && oOrder.answerCode ? { code: oOrder.answerCode } : {}),
-          items: [],
+          items: oOrder.items.map((oItem) => ({ itemId: oItem.itemId, title: oItem.title, qty: oItem.qty })),
         }
       }
       const oSale = oOrder.saleId ? aSales.find((oCandidate) => oCandidate.id === oOrder.saleId) : undefined

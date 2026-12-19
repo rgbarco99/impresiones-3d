@@ -4,6 +4,7 @@
 import { mdiCashRegister, mdiClose, mdiDelete } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
+import PhotoField from './PhotoField.vue'
 import { useOpenGuard } from '../composables/useOpenGuard'
 import { pricingOf, tierLabel, tierPrices, type CircleKey } from '../domain/pricing'
 import { cloneRecord, touch } from '../domain/records'
@@ -62,9 +63,11 @@ const sSource = computed(() => {
   if (!oQuote) return ''
   if (oQuote.source === 'file') return `${oQuote.sourceFile ?? 'Fichero'}${oQuote.plates?.length ? `, ${oQuote.plates.length === 1 ? '1 placa' : `${oQuote.plates.length} placas`}` : ''}`
   if (oQuote.source === 'manual') return 'valores a mano'
+  if (oQuote.source === 'commission') return 'encargo con precio fijo'
   if (oQuote.source === 'project') return 'pieza por partes, coste real con sus fallos'
   return 'impresión, coste real'
 })
+const bCommission = computed(() => oDraft.value?.source === 'commission')
 const bExisting = computed(() => !!oDataStore.oData?.quotes.some((oQuote) => oQuote.id === oDraft.value?.id))
 const sSigned = (fValue: number) => `${fValue < -0.004 ? '−' : fValue > 0.004 ? '+' : ''}${formatEur(Math.abs(fValue))}`
 
@@ -142,9 +145,15 @@ async function remove() {
             <v-text-field v-model.number="oDraft.forSale" type="number" min="0" label="Listas para vender" placeholder="0" :hint="sReadyHint" persistent-hint />
           </v-col>
           <v-col cols="12" :sm="bMade ? 3 : 6" class="d-flex align-center text-body-2 text-medium-emphasis">
-            Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar. Tu tiempo y los precios siguen las reglas de hoy.
+            <template v-if="bCommission">Encargo: sin filamento ni luz todavía. El precio es el escrito y solo cuenta tu tiempo.</template>
+            <template v-else>Coste por unidad {{ formatEur(fMachine) }} (filamento, luz y amortización), congelado al guardar. Tu tiempo y los precios siguen las reglas de hoy.</template>
           </v-col>
         </v-row>
+
+        <div v-if="bCommission" class="d-flex align-start ga-3 mt-2">
+          <PhotoField v-model="oDraft.photo" :s-title="oDraft.title || 'Encargo'" :a-usage="[]" :i-size="96" />
+          <div class="text-body-2 text-medium-emphasis">Foto del encargo: es la que sale en la tienda.</div>
+        </div>
 
         <div class="text-subtitle-2 mt-2 mb-1">Precio por tier</div>
         <div class="text-caption text-medium-emphasis mb-2">En blanco, el precio sigue la regla de su tier; escrito, queda fijo.</div>

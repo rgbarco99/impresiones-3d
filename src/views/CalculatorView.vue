@@ -5,10 +5,11 @@
    hands-on time, the printer, a margin and any commission; the breakdown of
    the chosen tier shows where every euro comes from. A result can be saved as
    a quote with its cost frozen. */
-import { mdiAlertOutline, mdiCalendarBlankOutline, mdiCancel, mdiChevronDown, mdiContentSaveOutline, mdiLockOutline, mdiStorefrontOutline, mdiCubeOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiPencilOutline, mdiPrinter3dNozzleOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
+import { mdiAlertOutline, mdiCalendarBlankOutline, mdiCancel, mdiChevronDown, mdiContentSaveOutline, mdiFileUploadOutline, mdiGridLarge, mdiHandBackRightOutline, mdiLockOutline, mdiPencilOutline, mdiStorefrontOutline, mdiTimerOutline, mdiTune, mdiWeightGram } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
+import PhotoField from '../components/PhotoField.vue'
 import PricingRulesDialog from '../components/PricingRulesDialog.vue'
 import PrintThumb from '../components/PrintThumb.vue'
 import PrivateLinkDialog from '../components/PrivateLinkDialog.vue'
@@ -27,6 +28,7 @@ import {
   basisFromPlates,
   basisFromPrint,
   basisFromProject,
+  commissionBasis,
   failureRate,
   orderHandMinutes,
   pricingOf,
@@ -53,7 +55,7 @@ const oRoute = useRoute()
 const sToday = todayIso()
 const oRules = computed(() => pricingOf(oDataStore.oData?.settings ?? {}))
 
-type SourceTab = 'print' | 'file' | 'manual'
+type SourceTab = 'print' | 'file' | 'manual' | 'commission'
 const sTab = ref<SourceTab>('print')
 const iUnits = ref(1)
 const fHandMinutes = ref(0)
@@ -194,6 +196,15 @@ const fAveragePla = computed(() => Math.round(averagePricePerGram(oDataStore.oDa
 const oManual = ref({ fGrams: 50, fPricePerKg: 0, iHours: 2, iMinutes: 0, iPlates: 1 })
 watch(fAveragePla, (fValue) => (oManual.value.fPricePerKg ||= fValue), { immediate: true })
 
+/* ── Source: commission with a fixed price ──────────────────────────── */
+const oCommission = ref<{ sTitle: string; sPhoto: string | undefined; sNotes: string }>({ sTitle: '', sPhoto: undefined, sNotes: '' })
+const sCommissionPrice = ref('')
+const fCommissionPrice = computed(() => {
+  const fValue = Number(sCommissionPrice.value.replace(',', '.'))
+  return sCommissionPrice.value.trim() && Number.isFinite(fValue) && fValue >= 0 ? Math.round(fValue * 100) / 100 : undefined
+})
+const bCommissionOk = computed(() => !!oCommission.value.sTitle.trim() && fCommissionPrice.value !== undefined)
+
 /* ── Cost basis per unit ────────────────────────────────────────────── */
 const iBatch = computed(() => Math.max(1, Math.round(Number(iUnits.value) || 1)))
 const oBasis = computed<CostBasis | null>(() => {
@@ -204,6 +215,7 @@ const oBasis = computed<CostBasis | null>(() => {
     const oCosts = oPrint.value ? mCosts.value.get(oPrint.value.id) : undefined
     return oPrint.value && oCosts ? basisFromPrint(oPrint.value, oCosts) : null
   }
+  if (sTab.value === 'commission') return commissionBasis()
   if (sTab.value === 'file') {
     if (aChosenPlates.value.length === 0) return null
     const aPlates = aChosenPlates.value.map((oPlate) => ({ minutes: oPlate.iPredictedMinutes ?? 0, filaments: oPlate.aFilaments }))
@@ -248,6 +260,8 @@ const oPiece = computed(() => {
     if (oFile.value.sDesigner) aFacts.push(`Diseño de ${oFile.value.sDesigner}`)
     return { sTitle: sFileTitle.value, oThumb: null, sImage: sFileCover.value, aFacts, sStatus: undefined }
   }
+  if (sTab.value === 'commission')
+    return { sTitle: oCommission.value.sTitle.trim() || 'Encargo', oThumb: { photo: oCommission.value.sPhoto, usage: [], title: oCommission.value.sTitle }, sImage: undefined, aFacts: ['Precio fijo'], sStatus: undefined }
   return { sTitle: 'Valores a mano', oThumb: null, sImage: undefined, aFacts: [] as string[], sStatus: undefined }
 })
 
@@ -274,6 +288,7 @@ const parsePrice = (sValue: string | undefined) => {
 }
 const oTypedPrices = computed(() => {
   const oResult: Partial<Record<CircleKey, number>> = {}
+  if (sTab.value === 'commission' && fCommissionPrice.value !== undefined) for (const oCircle of oRules.value.circles) oResult[oCircle.key] = fCommissionPrice.value
   for (const [sKey, sValue] of Object.entries(mTyped.value)) {
     const fValue = parsePrice(sValue)
     if (fValue !== undefined) oResult[sKey as CircleKey] = fValue
@@ -345,6 +360,7 @@ const oLicense = computed(() => {
 const sSourceTitle = computed(() => {
   if (sTab.value === 'print') return oProject.value?.name ?? oPrint.value?.title ?? ''
   if (sTab.value === 'file') return sFileTitle.value
+  if (sTab.value === 'commission') return oCommission.value.sTitle.trim() || 'Encargo'
   return 'Presupuesto'
 })
 const bQuote = ref(false)
@@ -360,6 +376,7 @@ const sameQuote = (oLeft: Quote, oRight: Quote) =>
   oLeft.printId === oRight.printId &&
   oLeft.projectId === oRight.projectId &&
   oLeft.sourceFile === oRight.sourceFile &&
+  (oLeft.source !== 'commission' || oLeft.title === oRight.title) &&
   oLeft.units === oRight.units &&
   oLeft.handMinutes === oRight.handMinutes &&
   (oLeft.forSale ?? 0) === (oRight.forSale ?? 0) &&
@@ -384,6 +401,8 @@ async function saveDraft() {
             plates: aChosenPlates.value.map((oPlate) => ({ index: oPlate.index, name: oPlate.name, minutes: oPlate.iPredictedMinutes ?? 0, grams: oPlate.aFilaments.reduce((fSum, oFilament) => fSum + oFilament.grams, 0) })),
           }
         : {}),
+      ...(sTab.value === 'commission' && oCommission.value.sPhoto ? { photo: oCommission.value.sPhoto } : {}),
+      ...(sTab.value === 'commission' && oCommission.value.sNotes.trim() ? { notes: oCommission.value.sNotes.trim() } : {}),
       ...(sTab.value === 'manual'
         ? { manual: { grams: Number(oManual.value.fGrams) || 0, pricePerKg: Number(oManual.value.fPricePerKg) || 0, minutes: (Number(oManual.value.iHours) || 0) * 60 + (Number(oManual.value.iMinutes) || 0), plates: Number(oManual.value.iPlates) || 1 } }
         : {}),
@@ -448,6 +467,8 @@ function resetCalculator() {
   iUnits.value = 1
   fHandMinutes.value = 0
   iForSale.value = null
+  oCommission.value = { sTitle: '', sPhoto: undefined, sNotes: '' }
+  sCommissionPrice.value = ''
 }
 
 /* The step-by-step breakdown stays folded unless it was left open */
@@ -502,7 +523,7 @@ const thumbOfQuote = (oQuote: Quote) => {
   const oPrint = !oProject && oQuote.printId ? oData?.prints.find((oCandidate) => oCandidate.id === oQuote.printId) : undefined
   const aParts = oProject ? (oData?.prints ?? []).filter((oPart) => oPart.projectId === oProject.id) : []
   return {
-    photo: oProject ? (oProject.photo ?? aParts.find((oPart) => oPart.photo)?.photo) : oPrint?.photo,
+    photo: oQuote.photo ?? (oProject ? (oProject.photo ?? aParts.find((oPart) => oPart.photo)?.photo) : oPrint?.photo),
     usage: oProject ? aParts.flatMap((oPart) => oPart.usage) : (oPrint?.usage ?? []),
     title: oQuote.title,
   }
@@ -530,7 +551,7 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
         <div v-if="mdAndUp" class="text-body-2 text-medium-emphasis">Tu hora a {{ formatEur(oRules.laborRate) }}</div>
         <v-btn v-if="xs" variant="text" :icon="mdiTune" aria-label="Reglas de precio" title="Reglas de precio" @click="bRules = true" />
         <v-btn v-else variant="text" :prepend-icon="mdiTune" @click="bRules = true">Reglas de precio</v-btn>
-        <v-btn color="primary" variant="flat" :prepend-icon="mdiContentSaveOutline" :loading="bSaving" :disabled="!oBasis" @click="saveDraft">{{ xs ? 'Guardar' : 'Guardar presupuesto' }}</v-btn>
+        <v-btn color="primary" variant="flat" :prepend-icon="mdiContentSaveOutline" :loading="bSaving" :disabled="!oBasis || (sTab === 'commission' && !bCommissionOk)" @click="saveDraft">{{ xs ? 'Guardar' : 'Guardar presupuesto' }}</v-btn>
       </template>
       <v-btn v-else color="primary" variant="flat" :prepend-icon="mdiStorefrontOutline" :loading="sBusyQuote === '*'" :disabled="!aToPublish.length || bPublishing" @click="publishAll">
         Publicar todo<template v-if="aToPublish.length">&nbsp;({{ aToPublish.length }})</template>
@@ -542,9 +563,10 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
       <v-col cols="12" lg="5">
         <v-card border flat class="pa-4">
           <v-btn-toggle v-model="sTab" mandatory density="compact" variant="outlined" divided color="primary" class="source-toggle mb-4">
-            <v-btn value="print" :prepend-icon="xs ? undefined : mdiPrinter3dNozzleOutline">{{ xs ? 'Impresión' : 'Impresión o pieza' }}</v-btn>
-            <v-btn value="file" :prepend-icon="xs ? undefined : mdiCubeOutline">{{ xs ? '.3mf' : 'Fichero .3mf' }}</v-btn>
-            <v-btn value="manual" :prepend-icon="xs ? undefined : mdiPencilOutline">A mano</v-btn>
+            <v-btn value="print">Impresión</v-btn>
+            <v-btn value="file">{{ xs ? '.3mf' : 'Fichero .3mf' }}</v-btn>
+            <v-btn value="manual">A mano</v-btn>
+            <v-btn value="commission">{{ xs ? 'Encargo' : 'Por encargo' }}</v-btn>
           </v-btn-toggle>
           <template v-if="sTab === 'print'">
             <v-autocomplete v-model="sItemId" :items="aItems" label="Impresión correcta o pieza por partes" clearable auto-select-first hide-details>
@@ -585,6 +607,27 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
             </template>
           </template>
 
+          <template v-else-if="sTab === 'commission'">
+            <v-row dense>
+              <v-col cols="12" sm="7">
+                <v-text-field v-model="oCommission.sTitle" label="Qué es el encargo" placeholder="Soporte a medida, pieza pintada…" autofocus hide-details />
+              </v-col>
+              <v-col cols="12" sm="5">
+                <v-text-field v-model="sCommissionPrice" label="Precio fijo" suffix="€/ud" inputmode="decimal" hide-details />
+              </v-col>
+              <v-col cols="12">
+                <v-textarea v-model="oCommission.sNotes" label="Descripción para la tienda" rows="2" auto-grow hide-details />
+              </v-col>
+            </v-row>
+            <div class="commission mt-3">
+              <PhotoField v-model="oCommission.sPhoto" :s-title="oCommission.sTitle || 'Encargo'" :a-usage="[]" :i-size="112" b-no-model />
+              <div class="text-caption text-medium-emphasis">
+                Foto del encargo, la que ve el cliente.
+                <div class="mt-2">Sin filamento ni luz: solo cuenta tu tiempo. En la tienda se solicita, no se añade al pedido.</div>
+              </div>
+            </div>
+          </template>
+
           <template v-else>
             <v-row dense>
               <v-col cols="6"><v-text-field v-model.number="oManual.fGrams" type="number" min="0" label="Filamento" suffix="g" /></v-col>
@@ -596,7 +639,7 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
           </template>
 
           <!-- The piece -->
-          <div v-if="oBasis && oPiece" class="piece mt-4">
+          <div v-if="oBasis && oPiece && sTab !== 'commission'" class="piece mt-4">
             <div class="piece__head">
               <div class="piece__picture">
                 <PrintThumb v-if="oPiece.oThumb" :o-print="oPiece.oThumb" :i-size="xs ? 84 : 104" b-zoom />
@@ -666,8 +709,8 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
                   v-model.number="iUnits"
                   type="number"
                   min="1"
-                  :label="sTab === 'print' ? 'Unidades por pedido' : 'Piezas que salen'"
-                  :hint="sTab === 'print' ? 'Se piden juntas: la preparación se reparte' : 'El coste del fichero se reparte entre ellas'"
+                  :label="sTab === 'file' || sTab === 'manual' ? 'Piezas que salen' : 'Unidades por pedido'"
+                  :hint="sTab === 'file' || sTab === 'manual' ? 'El coste del fichero se reparte entre ellas' : 'Se piden juntas: la preparación se reparte'"
                 />
               </v-col>
               <v-col cols="6" :md="sTab === 'print' ? 4 : 6">
@@ -688,7 +731,7 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
             </v-row>
             <div class="hands mt-3 text-tabular">
               <div class="hands__row"><span>Por pieza (soportes, limpieza)</span><span>{{ sMinutes(oRules.minutes.piece) }}</span></div>
-              <div class="hands__row">
+              <div v-if="oHands.fPlates > 0" class="hands__row">
                 <span>Cambio de placa ({{ formatNumber(Math.round(oHands.fPlates * 100) / 100) }} × {{ sMinutes(oRules.minutes.plate) }})</span><span>{{ sMinutes(oHands.fPlateMinutes) }}</span>
               </div>
               <div v-if="fExtra" class="hands__row"><span>Trabajo extra</span><span>{{ sMinutes(fExtra) }}</span></div>
@@ -852,7 +895,7 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
           </v-card>
         </template>
         <v-card v-else border flat class="pa-8 text-center text-medium-emphasis">
-          {{ sTab === 'print' ? 'Elegir una impresión correcta o una pieza por partes.' : sTab === 'file' ? 'Abrir un .3mf laminado y marcar sus placas.' : 'Indicar gramos y tiempo.' }}
+          {{ sTab === 'print' ? 'Elegir una impresión correcta o una pieza por partes.' : sTab === 'file' ? 'Abrir un .3mf laminado y marcar sus placas.' : sTab === 'commission' ? 'Poner qué es el encargo y su precio fijo.' : 'Indicar gramos y tiempo.' }}
         </v-card>
       </v-col>
     </v-row>
@@ -875,7 +918,10 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
           />
           <PrintThumb :o-print="thumbOfQuote(oQuote)" :i-size="44" />
           <div class="saved__main">
-            <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
+            <div class="d-flex align-center ga-2">
+              <div class="font-weight-medium text-truncate">{{ oQuote.title }}</div>
+              <v-chip v-if="oQuote.source === 'commission'" size="x-small" variant="tonal" color="primary">Por encargo</v-chip>
+            </div>
             <div class="text-caption text-medium-emphasis text-truncate text-tabular">{{ formatDate(oQuote.date) }} · {{ sQuoteUnits(oQuote) }}<template v-if="readyOf(oQuote)"> · {{ readyOf(oQuote) === 1 ? '1 lista' : `${readyOf(oQuote)} listas` }}</template> · {{ tierSummary(oQuote) }}</div>
             <div v-if="stateOf(oQuote) === 'changed'" class="text-caption text-medium-emphasis">{{ QUOTE_SHOP_TEXT.changed }}</div>
             <div v-if="stateOf(oQuote) !== 'unpublished' && isUnavailable(oQuote)" class="text-caption text-medium-emphasis">No disponible en la tienda</div>
@@ -945,6 +991,14 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
 </template>
 
 <style scoped>
+.commission {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.commission > :first-child {
+  flex: 0 0 240px;
+}
 .dropzone {
   display: flex;
   align-items: center;
@@ -1300,9 +1354,11 @@ const readyOf = (oQuote: Quote) => quoteStock(oQuote, oDataStore.oData?.sales ??
 }
 .source-toggle {
   width: 100%;
+  height: auto;
+  flex-wrap: wrap;
 }
 .source-toggle .v-btn {
-  flex: 1 1 0;
+  flex: 1 1 120px;
 }
 .fold {
   background: transparent;

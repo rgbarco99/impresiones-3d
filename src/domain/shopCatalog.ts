@@ -26,6 +26,7 @@ export interface ShopItem {
   colors: PublicColor[]
   printMinutes?: number
   available: number // ready now; the rest is printed to order
+  request?: true // commission («Por encargo»): it is asked for, not added to the cart
   unavailable?: true // shown in grey, without a price: cannot be ordered now
   date: IsoDate
 }
@@ -82,6 +83,10 @@ export interface ShopFile {
 }
 
 export const firstName = (sName: string): string => sName.trim().split(/\s+/)[0] ?? ''
+
+/** A card selling a commission quote: it is asked for from the shop, not added to the cart. */
+export const isCommission = (oEntry: Pick<GalleryEntry, 'quoteId'>, oData: Pick<DataSet, 'quotes'>): boolean =>
+  !!oEntry.quoteId && oData.quotes.find((oCandidate) => oCandidate.id === oEntry.quoteId)?.source === 'commission'
 
 /** Cost basis of a card: its quote, or its print or piece. */
 function entryBasis(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | 'projects' | 'quotes'>, mCosts: Map<string, PrintCosts>): CostBasis | null {
@@ -143,6 +148,7 @@ export function shopItem(oEntry: GalleryEntry, oData: Pick<DataSet, 'prints' | '
   if (oEntry.creditUrl?.trim()) oItem.creditUrl = oEntry.creditUrl.trim()
   if (oEntry.license?.trim()) oItem.license = oEntry.license.trim()
   if (oEntry.showPrintTime && fMinutes > 0) oItem.printMinutes = Math.round(fMinutes)
+  if (isCommission(oEntry, oData)) oItem.request = true
   if (oEntry.unavailable) oItem.unavailable = true
   return oItem
 }
@@ -237,7 +243,9 @@ export function cardHash(oEntry: GalleryEntry, oData: Pick<DataSet, 'quotes'>, o
     // Only when set, so the fingerprints of the other cards stay as they were
     ...(oEntry.unavailable ? { unavailable: true } : {}),
   }
-  const oPriceSource = oQuote ? { units: oQuote.units, handMinutes: oQuote.handMinutes, basis: oQuote.basis, failureRate: oQuote.failureRate, prices: oQuote.prices ?? {} } : null
+  const oPriceSource = oQuote
+    ? { units: oQuote.units, handMinutes: oQuote.handMinutes, basis: oQuote.basis, failureRate: oQuote.failureRate, prices: oQuote.prices ?? {}, ...(oQuote.source === 'commission' ? { source: oQuote.source } : {}) }
+    : null
   return CARD_HASH_VERSION + hashText(JSON.stringify({ oCard, oPriceSource, sQuote: oEntry.quoteId ?? '', oRules }))
 }
 
