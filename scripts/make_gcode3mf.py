@@ -74,7 +74,8 @@ def write(path, plates, names):
         z.writestr('Metadata/model_settings.config', model_settings(names))
         for idx, (minutes, plate, objects) in plates.items():
             z.writestr(f'Metadata/plate_{idx}.gcode', gcode(plate))
-            z.writestr(f'Metadata/plate_{idx}.png', SRC.read(f'Metadata/plate_{idx + 6}.png'))
+            # Any multi-plate project works as a source: its first renders stand in for the cat's plates
+            z.writestr(f'Metadata/plate_{idx}.png', SRC.read(f'Metadata/plate_{idx}.png'))
 
 BICOLOR = {1: {'model': 3000, 'support': 500, 'tower': 200}, 2: {'model': 1500, 'tower': 300, 'flush': 600}}
 v1 = {1: (95, BICOLOR, ['Gato cuerpo']), 2: (40, {1: {'model': 2000}}, ['Peana']), 3: (20, {2: {'model': 800}}, ['Ojo', 'Ojo'])}

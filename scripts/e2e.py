@@ -19,6 +19,23 @@ DATA_ROOT = Path(os.environ.get('IMPRESIONES_3D_DATA') or APP.parent / 'impresio
 PRIVATE_FIXTURES = DATA_ROOT / 'fixtures'
 
 
+def model_credits(oPath: Path):
+    """Author and licence written in a .3mf, with the licence as the app shows it
+    (domain/gallery.ts normalizeLicense), so the tests follow whatever file is dropped in."""
+    import zipfile
+    with zipfile.ZipFile(oPath) as oZip:
+        sText = oZip.read('3D/3dmodel.model').decode('utf-8', 'replace')[:8000]
+    oMeta = dict(re.findall(r'<metadata name="([^"]+)">([^<]*)</metadata>', sText))
+    sDesigner, sLicense = oMeta.get('Designer'), oMeta.get('License')
+    assert sDesigner and sLicense, f'{oPath.name} carries no Designer/License: use a .3mf downloaded from MakerWorld'
+    if re.search(r'standard digital file', sLicense, re.I):
+        sLicense = 'Standard Digital File License (MakerWorld)'
+    elif re.fullmatch(r'(?:cc[\s-]*)?(by(?:-nc)?(?:-sa|-nd)?)(?:\s*(\d\.\d))?', sLicense, re.I):
+        oMatch = re.fullmatch(r'(?:cc[\s-]*)?(by(?:-nc)?(?:-sa|-nd)?)(?:\s*(\d\.\d))?', sLicense, re.I)
+        sLicense = f'CC {oMatch.group(1).upper()} {oMatch.group(2) or "4.0"}'
+    return sDesigner, sLicense
+
+
 def fixture(sName: str) -> Path:
     """A fixture file: the private data repo first, since fixtures with real data never
     go to the public repo; scripts/fixtures only holds the ones that can be published."""

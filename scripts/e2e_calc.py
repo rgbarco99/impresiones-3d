@@ -10,7 +10,9 @@ SCRIPTS = Path(__file__).resolve().parent
 exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 undo_real_orders()  # pieces as they were before real orders made parts for customers
 reset_shop_data()  # the steps count the quotes, cards and sales they create
-PIRANHA = fixture('piranha.3mf')
+# A sliced model: the step needs the estimate from the G-code and a licence that forbids selling.
+# Bambu Studio: laminar y «Exportar fichero laminado de la placa» (.gcode.3mf) de un modelo de MakerWorld.
+SLICED_3MF = fixture('modelo-laminado.gcode.3mf')
 
 def quotes():
     try: return data('quotes')
@@ -116,7 +118,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Fichero .3mf').click()
     with page.expect_file_chooser() as fc:
         page.get_by_text('Seleccionar o arrastrar un .3mf laminado').click()
-    fc.value.set_files(PIRANHA)
+    fc.value.set_files(SLICED_3MF)
     page.get_by_text('Coste estimado por unidad').wait_for(timeout=20000)
     page.get_by_text('No permite vender las impresiones del modelo').wait_for()
     print('file: estimate', page.locator('.cost__value').first.inner_text(), '| plate pictures', page.locator('.plates__image').count())
