@@ -110,7 +110,7 @@ const reviewClosed = () => {
   <PrintDialog v-model="bPrint" :o-print="oPrint" :o-defaults="oDefaults" :o-patch="oPatch" />
   <PlatePickerDialog v-model="bPicker" @picked="onPlate" />
   <WeighDialog v-model="bWeigh" :s-filament-id="oQuick.sFilamentId" />
-  <LoadSpoolDialog v-model="bLoad" />
+  <LoadSpoolDialog v-model="bLoad" :s-slot="oQuick.sSlot" />
   <SaleDialog v-model="bSale" :o-sale="oQuick.oSale" :o-from="oQuick.oSellFrom" :i-request="oQuick.iRequest" />
   <v-snackbar v-model="bError" color="error" :timeout="5000">{{ sError }}</v-snackbar>
   <v-snackbar v-model="oClosedNotice.bShow" :timeout="10000" color="surface-variant" multi-line>

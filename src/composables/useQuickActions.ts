@@ -3,7 +3,7 @@
    callers only say what to open. */
 
 import { reactive } from 'vue'
-import type { Print, PrintStatus, Sale } from '../domain/types'
+import type { AmsSlot, Print, PrintStatus, Sale } from '../domain/types'
 
 export type QuickAction = 'newPrint' | 'fromSliced' | 'weigh' | 'loadSpool' | 'finish' | 'sell'
 
@@ -20,6 +20,7 @@ export const oQuick = reactive({
   oPrint: null as Print | null,
   sStatus: 'OK' as PrintStatus,
   sFilamentId: '',
+  sSlot: undefined as AmsSlot | undefined, // slot a spool is loaded into
   oSale: null as Sale | null, // sale to edit
   oSellFrom: null as SellFrom | null,
 })
@@ -30,6 +31,15 @@ export function runQuick(sAction: Exclude<QuickAction, 'finish'>, sFilamentId = 
   oQuick.oSale = null
   oQuick.oSellFrom = null
   oQuick.sFilamentId = sFilamentId
+  oQuick.sSlot = undefined
+  oQuick.iRequest++
+}
+
+/** Loads a spool, into a given slot when it is asked for from «Cargado en la impresora». */
+export function loadSpool(sSlot?: AmsSlot): void {
+  oQuick.sAction = 'loadSpool'
+  oQuick.sFilamentId = ''
+  oQuick.sSlot = sSlot
   oQuick.iRequest++
 }
 

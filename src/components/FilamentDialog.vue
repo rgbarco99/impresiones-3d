@@ -16,9 +16,9 @@ import { useDisplay } from 'vuetify'
 import ColorSwatch from './ColorSwatch.vue'
 import SpoolRing from './SpoolRing.vue'
 import { useLookups } from '../composables/useLookups'
-import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, STOCK_LEVEL_COLOR, stockLevel, todayIso } from '../domain/calc'
+import { DEFAULT_ALERT_THRESHOLD_G, hasSpare, isWeighing, STOCK_LEVEL_COLOR, stockLevel, todayIso } from '../domain/calc'
 import { lineColorOptions, normalizeName, type ColorOption } from '../domain/colors'
-import { AMS_SLOTS, BRANDS, FILAMENT_STATUS_COLOR, FILAMENT_STATUSES, MATERIALS } from '../domain/options'
+import { BRANDS, FILAMENT_STATUS_COLOR, FILAMENT_STATUSES, MATERIALS } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Filament, FilamentStatus, StockAdjustment } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
@@ -63,11 +63,13 @@ watch(bOpen, (bIsOpen) => {
 
 /* ── Stock info for existing spools ─────────────────────────────────── */
 const oStock = computed(() => (oDraft.value.id ? mStock.value.get(oDraft.value.id) : undefined))
-const aWeighings = computed(() =>
+/** Weighings and purges of this spool, newest first. */
+const aMovements = computed(() =>
   (oDataStore.oData?.stock ?? [])
     .filter((oAdjustment) => oAdjustment.filamentId === oDraft.value.id)
-    .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date)),
+    .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt)),
 )
+const bLoaded = computed(() => !!oDraft.value.amsSlot && oDraft.value.amsSlot !== 'Guardado')
 const fPricePerKg = computed(() => (oDraft.value.nominalWeightG > 0 ? (Number(oDraft.value.price) / oDraft.value.nominalWeightG) * 1000 : 0))
 const fRemainingValue = computed(() =>
   oStock.value && oDraft.value.nominalWeightG > 0 ? (oStock.value.fRemainingG * Number(oDraft.value.price)) / oDraft.value.nominalWeightG : 0,
@@ -117,6 +119,8 @@ const sanitize = (oFilament: FilamentDraft): FilamentDraft => {
 const save = async () => {
   if (!validate()) return
   const oFilament = sanitize(oDraft.value)
+  // An exhausted spool comes off the printer: the slot it held is free
+  if (oFilament.status === 'Agotado') delete oFilament.amsSlot
   const oRecord = bNew.value ? createRecord<Filament>(oFilament) : touch(oFilament as Filament)
   await oDataStore.upsert('filaments', oRecord)
   bOpen.value = false
@@ -146,7 +150,7 @@ const bConfirmDelete = ref(false)
 const bCanDelete = computed(() => (oStock.value?.iPrintCount ?? 0) === 0)
 const remove = async () => {
   if (!oDraft.value.id || !bCanDelete.value) return
-  for (const oAdjustment of aWeighings.value) await oDataStore.remove('stock', oAdjustment.id)
+  for (const oAdjustment of aMovements.value) await oDataStore.remove('stock', oAdjustment.id)
   await oDataStore.remove('filaments', oDraft.value.id)
   bOpen.value = false
 }
@@ -253,7 +257,14 @@ const addWeighing = async () => {
             <section class="form-section">
               <div class="form-section__title"><v-icon :icon="mdiBellOutline" size="20" color="primary" />Impresora y aviso</div>
               <v-row dense align="center">
-                <v-col cols="12" sm="4"><v-select v-model="oDraft.amsSlot" :items="AMS_SLOTS" label="Ranura AMS" clearable /></v-col>
+                <v-col cols="12" sm="4">
+                  <div class="slot-chip">
+                    <v-chip size="small" :color="bLoaded ? 'primary' : 'pending'" :variant="bLoaded ? 'flat' : 'tonal'">
+                      {{ bLoaded ? `En la impresora · ${oDraft.amsSlot}` : 'Guardada' }}
+                    </v-chip>
+                    <span class="text-caption text-medium-emphasis">La ranura se cambia al cargar la bobina</span>
+                  </div>
+                </v-col>
                 <v-col cols="5" sm="3">
                   <v-switch v-model="oDraft.notify" color="primary" label="Notificar" hide-details inset />
                 </v-col>
@@ -308,6 +319,9 @@ const addWeighing = async () => {
                 <div class="mt-4 text-tabular">
                   <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Consumido</span><span>{{ formatNumber(Math.round(oStock.fConsumedG)) }} g</span></div>
                   <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Impresiones</span><span>{{ oStock.iPrintCount }}</span></div>
+                  <div v-if="oStock.fSpentG > 0" class="cost__line">
+                    <span class="flex-grow-1 text-medium-emphasis">Purgas de carga</span><span>{{ formatNumber(Math.round(oStock.fSpentG)) }} g</span>
+                  </div>
                   <div class="cost__line"><span class="flex-grow-1 text-medium-emphasis">Valor restante</span><span>{{ formatEur(fRemainingValue) }}</span></div>
                   <div v-if="oStock.oLastWeighing" class="cost__line">
                     <span class="flex-grow-1 text-medium-emphasis">Último pesaje</span><span>{{ formatDate(oStock.oLastWeighing.date) }}</span>
@@ -329,14 +343,26 @@ const addWeighing = async () => {
                   <v-btn class="mt-3" :prepend-icon="mdiScaleBalance" color="primary" variant="tonal" block :disabled="oWeighing.measuredG === null" @click="addWeighing">
                     Guardar pesaje
                   </v-btn>
-                  <div v-for="oAdjustment in aWeighings" :key="oAdjustment.id" class="weighing">
+                  <div v-for="oAdjustment in aMovements" :key="oAdjustment.id" class="weighing">
                     <div class="flex-grow-1">
-                      <div class="text-body-2 font-weight-medium">{{ formatNumber(oAdjustment.measuredG - oAdjustment.tareG) }} g netos</div>
-                      <div class="text-caption text-medium-emphasis">
-                        {{ formatDate(oAdjustment.date) }}, medido {{ formatNumber(oAdjustment.measuredG) }} g y tara {{ formatNumber(oAdjustment.tareG) }} g
-                      </div>
+                      <template v-if="isWeighing(oAdjustment)">
+                        <div class="text-body-2 font-weight-medium">{{ formatNumber(oAdjustment.measuredG - oAdjustment.tareG) }} g netos</div>
+                        <div class="text-caption text-medium-emphasis">
+                          {{ formatDate(oAdjustment.date) }}, medido {{ formatNumber(oAdjustment.measuredG) }} g y tara {{ formatNumber(oAdjustment.tareG) }} g
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div class="text-body-2 font-weight-medium">−{{ formatNumber(oAdjustment.spentG ?? 0) }} g de purga</div>
+                        <div class="text-caption text-medium-emphasis">{{ formatDate(oAdjustment.date) }}{{ oAdjustment.notes ? `, ${oAdjustment.notes}` : '' }}</div>
+                      </template>
                     </div>
-                    <v-btn :icon="mdiDelete" size="small" variant="text" aria-label="Eliminar pesaje" @click="oDataStore.remove('stock', oAdjustment.id)" />
+                    <v-btn
+                      :icon="mdiDelete"
+                      size="small"
+                      variant="text"
+                      :aria-label="isWeighing(oAdjustment) ? 'Eliminar pesaje' : 'Eliminar purga'"
+                      @click="oDataStore.remove('stock', oAdjustment.id)"
+                    />
                   </div>
                 </div>
               </template>
@@ -390,6 +416,13 @@ const addWeighing = async () => {
   font-size: 1.75rem;
   font-weight: 600;
   line-height: 1.1;
+}
+.slot-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 4px 0 8px;
 }
 .weighing {
   display: flex;

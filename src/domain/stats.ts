@@ -357,7 +357,7 @@ export function stockStats(oData: Pick<DataSet, 'filaments' | 'prints'>, mStock:
   const aRows = oData.filaments
     .filter((oFilament) => oFilament.status !== 'Agotado')
     .map((oFilament): StockRow => {
-      const oStock = mStock.get(oFilament.id) ?? { fRemainingG: 0, fRemainingPct: 0, fConsumedG: 0, bEstimated: false, iPrintCount: 0 }
+      const oStock = mStock.get(oFilament.id) ?? { fRemainingG: 0, fRemainingPct: 0, fConsumedG: 0, fSpentG: 0, bEstimated: false, iPrintCount: 0 }
       const fDailyG = (mRecent.get(oFilament.id) ?? 0) / iDays
       return {
         oFilament,

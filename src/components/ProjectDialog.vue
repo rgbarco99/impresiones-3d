@@ -173,6 +173,28 @@ const addExisting = async () => {
   if (oGroupTarget.value) bGroup.value = true
 }
 
+/* ── One part: deleted, or taken out as a print of its own ──────────── */
+const oPartToDelete = ref<Print | null>(null)
+const bDeletingPart = ref(false)
+/** Sales that list this very part, so the confirmation can say so. */
+const iSalesWithPart = computed(() => {
+  const sId = oPartToDelete.value?.id
+  if (!sId) return 0
+  return (oDataStore.oData?.sales ?? []).filter((oSale) => oSale.lines.some((oLine) => oLine.printId === sId)).length
+})
+/** The part goes for good; its grams go back to the spools. The piece stays. */
+const deletePart = async () => {
+  const oSelected = oPartToDelete.value
+  if (!oSelected) return
+  bDeletingPart.value = true
+  try {
+    await oDataStore.remove('prints', oSelected.id)
+    oPartToDelete.value = null
+  } finally {
+    bDeletingPart.value = false
+  }
+}
+
 /** Back to an independent print; the title keeps the piece name so it still makes sense alone. */
 const detach = async (oSelected: Print) => {
   const { projectId: _sProject, plateIndex: _iPlate, ...oRest } = oSelected
@@ -523,6 +545,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                     <v-btn v-bind="oMenuProps" :icon="mdiDotsVertical" size="small" variant="text" aria-label="Más acciones" @click.stop @keydown.enter.stop />
                   </template>
                   <v-list density="compact">
+                    <v-list-item title="Eliminar la parte" subtitle="Se borra la impresión de la parte" base-color="error" @click="oPartToDelete = oSelected" />
                     <v-list-item title="Sacar de esta impresión" subtitle="Queda como impresión independiente" @click="detach(oSelected)" />
                   </v-list>
                 </v-menu>
@@ -634,6 +657,23 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
     </v-card>
 
     <PrintDialog v-model="bPartDialog" :o-print="oPart" :o-defaults="oPartDefaults" />
+    <v-dialog :model-value="!!oPartToDelete" max-width="460" @update:model-value="oPartToDelete = null">
+      <v-card>
+        <v-card-item :prepend-icon="mdiDelete" title="Eliminar la parte" />
+        <v-card-text class="text-body-2">
+          Se elimina «{{ oPartToDelete?.title }}» de esta pieza y sus gramos vuelven a las bobinas. La pieza y el resto de partes
+          se quedan como están.
+          <div v-if="iSalesWithPart" class="mt-2">
+            {{ iSalesWithPart === 1 ? 'Una venta la incluye y conserva' : `${iSalesWithPart} ventas la incluyen y conservan` }} sus importes.
+          </div>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="oPartToDelete = null">Cancelar</v-btn>
+          <v-btn color="error" variant="flat" :loading="bDeletingPart" @click="deletePart">Eliminar</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-dialog v-model="bDuplicate" max-width="560" :fullscreen="xs">
       <v-card>
         <v-card-item title="Duplicar otra pieza o impresión">

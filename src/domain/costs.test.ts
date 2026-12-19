@@ -105,6 +105,46 @@ describe('spool stock', () => {
     expect(oStock.fRemainingG).toBe(350)
   })
 
+  it('subtracts the purge of each load, and forgets the ones before a weighing', () => {
+    const makeSpend = (oOverrides: Partial<StockAdjustment>): StockAdjustment => ({
+      id: 's',
+      createdAt: '2026-09-02T10:00:00Z',
+      updatedAt: '2026-09-02T10:00:00Z',
+      filamentId: 'black',
+      date: '2026-09-02',
+      measuredG: 0,
+      tareG: 0,
+      spentG: 2,
+      reason: 'Purga',
+      ...oOverrides,
+    })
+    const aPrints = [makePrint({ usage: [{ filamentId: 'black', grams: 100 }] })]
+
+    const oStock = spoolStock(oBlack, { prints: aPrints, stock: [makeSpend({ id: 's1' }), makeSpend({ id: 's2', spentG: 3 })] })
+    expect(oStock.fSpentG).toBe(5)
+    expect(oStock.fConsumedG).toBe(105)
+    expect(oStock.fRemainingG).toBe(895)
+    expect(oStock.iPrintCount).toBe(1) // a purge is not a print
+
+    // A weighing is the new baseline: purges before it are already in what the scale read
+    const oWeighing: StockAdjustment = {
+      id: 'w',
+      createdAt: '2026-09-10T12:00:00Z',
+      updatedAt: '2026-09-10T12:00:00Z',
+      filamentId: 'black',
+      date: '2026-09-10',
+      measuredG: 600,
+      tareG: 200,
+    }
+    const oAfter = spoolStock(oBlack, {
+      prints: [],
+      stock: [oWeighing, makeSpend({ id: 'old' }), makeSpend({ id: 'new', date: '2026-09-11', createdAt: '2026-09-11T10:00:00Z', spentG: 4 })],
+    })
+    expect(oAfter.fSpentG).toBe(4)
+    expect(oAfter.fRemainingG).toBe(396)
+    expect(oAfter.oLastWeighing?.id).toBe('w') // a purge is never taken for a weighing
+  })
+
   it('alerts only for flagged spools below the threshold without a spare', () => {
     const oFlagged = makeFilament({ id: 'a', notify: true, alertThresholdG: 200 })
     const aPrints = [makePrint({ usage: [{ filamentId: 'a', grams: 900 }] })]

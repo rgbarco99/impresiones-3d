@@ -1,24 +1,28 @@
 <script setup lang="ts">
 /* Loading a spool into an AMS slot (or the auxiliary feed): the spool that was
    there goes back to storage, the new one takes the slot and an unopened
-   spool becomes "En uso". */
+   spool becomes "En uso". Loading purges the nozzle, so those grams are taken
+   off the spool that goes in: this is the only place where a slot changes. */
 import { mdiClose, mdiTrayArrowDown } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import ColorSwatch from './ColorSwatch.vue'
 import { useLookups } from '../composables/useLookups'
+import { purgeOnLoadG, todayIso } from '../domain/calc'
 import { FILAMENT_STATUS_ORDER } from '../domain/options'
-import { touch } from '../domain/records'
-import type { AmsSlot, Filament } from '../domain/types'
+import { createRecord, touch } from '../domain/records'
+import type { AmsSlot, Filament, StockAdjustment } from '../domain/types'
 import { formatNumber } from '../lib/format'
 import { useDataStore } from '../stores/data'
 
 const bOpen = defineModel<boolean>({ required: true })
+const oProps = defineProps<{ sSlot?: AmsSlot }>()
 const oDataStore = useDataStore()
 const { mStock } = useLookups()
 
 const SLOTS: AmsSlot[] = ['A1', 'A2', 'A3', 'A4', 'Auxiliar']
 const sSlot = ref<AmsSlot>('A1')
 const sFilamentId = ref('')
+const fPurge = ref(0)
 const bSaving = ref(false)
 
 const aFilaments = computed(() => oDataStore.oData?.filaments ?? [])
@@ -27,9 +31,10 @@ const oOccupant = computed(() => occupantOf(sSlot.value))
 
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
-  // First empty slot, otherwise A1
-  sSlot.value = SLOTS.find((sCandidate) => !occupantOf(sCandidate)) ?? 'A1'
+  // The slot asked for, otherwise the first empty one, otherwise A1
+  sSlot.value = oProps.sSlot ?? SLOTS.find((sCandidate) => !occupantOf(sCandidate)) ?? 'A1'
   sFilamentId.value = ''
+  fPurge.value = purgeOnLoadG(oDataStore.oData?.settings)
 })
 
 const aItems = computed(() =>
@@ -44,11 +49,13 @@ const aItems = computed(() =>
     })),
 )
 const oChosen = computed(() => aFilaments.value.find((oFilament) => oFilament.id === sFilamentId.value))
+const fPurgeG = computed(() => Math.max(0, Number(fPurge.value) || 0))
 const sSummary = computed(() => {
   if (!oChosen.value) return ''
   let sText = `${oChosen.value.name} pasa a ${sSlot.value}`
   if (oChosen.value.status === 'Sin abrir') sText += ' y queda «En uso»'
   if (oOccupant.value) sText += `; ${oOccupant.value.name} vuelve a «Guardado»`
+  if (fPurgeG.value > 0) sText += `. Se descuentan ${formatNumber(fPurgeG.value)} g de purga`
   return `${sText}.`
 })
 
@@ -59,6 +66,21 @@ async function save() {
   try {
     if (oOccupant.value) await oDataStore.upsert('filaments', touch<Filament>({ ...oOccupant.value, amsSlot: 'Guardado' }))
     await oDataStore.upsert('filaments', touch<Filament>({ ...oNew, amsSlot: sSlot.value, status: oNew.status === 'Sin abrir' ? 'En uso' : oNew.status }))
+    // The purge goes against the spool that goes in: it is what the nozzle pushes out
+    if (fPurgeG.value > 0) {
+      await oDataStore.upsert(
+        'stock',
+        createRecord<StockAdjustment>({
+          filamentId: oNew.id,
+          date: todayIso(),
+          measuredG: 0,
+          tareG: 0,
+          spentG: fPurgeG.value,
+          reason: 'Purga',
+          notes: `Carga en ${sSlot.value}`,
+        }),
+      )
+    }
     bOpen.value = false
   } finally {
     bSaving.value = false
@@ -88,6 +110,18 @@ async function save() {
             </v-list-item>
           </template>
         </v-autocomplete>
+        <v-text-field
+          v-model.number="fPurge"
+          type="number"
+          min="0"
+          step="0.5"
+          label="Purga de la carga (g)"
+          density="compact"
+          hint="Lo que sale por la boquilla al cambiar de filamento"
+          persistent-hint
+          class="mt-2"
+          style="max-width: 240px"
+        />
         <div v-if="sSummary" class="text-body-2 mt-3">{{ sSummary }}</div>
       </v-card-text>
       <v-card-actions>

@@ -5,6 +5,7 @@ import { useDisplay } from 'vuetify'
 import ColorSwatch from '../components/ColorSwatch.vue'
 import FilamentDialog from '../components/FilamentDialog.vue'
 import SpoolRing from '../components/SpoolRing.vue'
+import SpoolSlotDialog from '../components/SpoolSlotDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { hasSpare, pricePerGram, STOCK_LEVEL_COLOR, stockLevel, type StockLevel } from '../domain/calc'
 import { FILAMENT_STATUS_COLOR } from '../domain/options'
@@ -88,6 +89,17 @@ const openEditor = (oFilament: Filament | null) => {
   oSelected.value = oFilament
   bDialog.value = true
 }
+
+/* The AMS panel only shows: what a slot holds opens as a viewer, and the spool
+   that is loaded changes from «Cargar bobina», never by editing a record. */
+const bSlotDialog = ref(false)
+const sSlotShown = ref<AmsSlot>('A1')
+const oSlotFilament = ref<Filament | null>(null)
+const openSlot = (sSlot: AmsSlot, oFilament: Filament | undefined) => {
+  sSlotShown.value = sSlot
+  oSlotFilament.value = oFilament ?? null
+  bSlotDialog.value = true
+}
 </script>
 
 <template>
@@ -111,8 +123,8 @@ const openEditor = (oFilament: Filament | null) => {
           type="button"
           class="ams-slot"
           :class="{ 'ams-slot--empty': !oSlot.oFilament, 'ams-slot--low': oSlot.bLow }"
-          :disabled="!oSlot.oFilament"
-          @click="oSlot.oFilament && openEditor(oSlot.oFilament)"
+          :aria-label="oSlot.oFilament ? `${oSlot.sSlot}: ${oSlot.oFilament.name}` : `${oSlot.sSlot}: vacía`"
+          @click="openSlot(oSlot.sSlot, oSlot.oFilament)"
         >
           <div class="ams-slot__label">{{ oSlot.sSlot === 'Auxiliar' ? 'Aux.' : oSlot.sSlot }}</div>
           <template v-if="oSlot.oFilament">
@@ -178,6 +190,7 @@ const openEditor = (oFilament: Filament | null) => {
     </section>
     <v-empty-state v-if="aGroups.length === 0" title="Sin bobinas" text="Ninguna bobina coincide con la búsqueda." />
 
+    <SpoolSlotDialog v-model="bSlotDialog" :s-slot="sSlotShown" :o-filament="oSlotFilament" @open="openEditor" />
     <FilamentDialog v-model="bDialog" :o-filament="oSelected" />
   </div>
 </template>
@@ -213,13 +226,12 @@ const openEditor = (oFilament: Filament | null) => {
   text-align: center;
   transition: border-color 0.15s;
 }
-.ams-slot:hover:not(:disabled),
+.ams-slot:hover,
 .ams-slot:focus-visible {
   border-color: rgb(var(--v-theme-primary));
   outline: none;
 }
 .ams-slot--empty {
-  cursor: default;
   border-style: dashed;
   background: transparent;
 }

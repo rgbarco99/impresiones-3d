@@ -7,9 +7,11 @@ import type {
   Filament,
   FrozenRates,
   IsoDate,
+  IsoDateTime,
   Print,
   PrintStatus,
   Project,
+  Settings,
   StockAdjustment,
 } from './types'
 
@@ -18,6 +20,9 @@ export const ACTUAL_SCENARIO_ID = 'actual'
 
 /** Low-stock threshold for spools flagged "Notificar" without their own value. */
 export const DEFAULT_ALERT_THRESHOLD_G = 150
+
+/** Grams the printer purges when a spool is loaded: little, but it adds up. */
+export const DEFAULT_PURGE_ON_LOAD_G = 2
 
 /** Statuses that count as machine time (same rule as Notion: no Pending, no In progress). */
 export const CLOSED_STATUSES: PrintStatus[] = ['OK', 'Fallida', 'Cancelada']
@@ -172,24 +177,33 @@ export function withFrozenRates(oPrint: Print, oData: CostInputs): Print {
 
 const normalize = (sValue: string | undefined): string => (sValue ?? '').trim().toLocaleLowerCase('es')
 
-/** True if the print happened after the weighing (same day: compare creation times). */
-function isAfterWeighing(oPrint: Print, oWeighing: StockAdjustment): boolean {
-  if (oPrint.date !== oWeighing.date) return oPrint.date > oWeighing.date
-  return oPrint.createdAt > oWeighing.createdAt
+/** A weighing is a scale reading; a spend (purge) only takes grams away. */
+export const isWeighing = (oEntry: Pick<StockAdjustment, 'spentG'>): boolean => oEntry.spentG === undefined
+
+/** True if what happened is later than the weighing (same day: compare creation times). */
+function isAfterWeighing(oEvent: { date: IsoDate; createdAt: IsoDateTime }, oWeighing: StockAdjustment): boolean {
+  if (oEvent.date !== oWeighing.date) return oEvent.date > oWeighing.date
+  return oEvent.createdAt > oWeighing.createdAt
 }
+
+/** Grams purged when loading this spool, as set up or by default. */
+export const purgeOnLoadG = (oSettings: Pick<Settings, 'purgeOnLoadG'> | undefined): number =>
+  oSettings?.purgeOnLoadG ?? DEFAULT_PURGE_ON_LOAD_G
 
 export interface SpoolStock {
   fRemainingG: number
   fRemainingPct: number
   fConsumedG: number
+  fSpentG: number // of the consumed grams, those gone outside a print (purges)
   oLastWeighing?: StockAdjustment
   bEstimated: boolean // some consumption comes from an estimated split
   iPrintCount: number
 }
 
 export function spoolStock(oFilament: Filament, oData: Pick<DataSet, 'prints' | 'stock'>): SpoolStock {
-  const oLastWeighing = oData.stock
-    .filter((oAdjustment) => oAdjustment.filamentId === oFilament.id)
+  const aOwnEntries = oData.stock.filter((oAdjustment) => oAdjustment.filamentId === oFilament.id)
+  const oLastWeighing = aOwnEntries
+    .filter(isWeighing)
     .sort((oLeft, oRight) => oRight.date.localeCompare(oLeft.date) || oRight.createdAt.localeCompare(oLeft.createdAt))[0]
 
   let fConsumedG = 0
@@ -205,6 +219,15 @@ export function spoolStock(oFilament: Filament, oData: Pick<DataSet, 'prints' | 
     if (oPrint.usageEstimated) bEstimated = true
   }
 
+  /* Grams gone without a print: the purge of each load */
+  let fSpentG = 0
+  for (const oEntry of aOwnEntries) {
+    if (isWeighing(oEntry)) continue
+    if (oLastWeighing && !isAfterWeighing(oEntry, oLastWeighing)) continue
+    fSpentG += oEntry.spentG ?? 0
+  }
+  fConsumedG += fSpentG
+
   const fStartG = oLastWeighing
     ? oLastWeighing.measuredG - oLastWeighing.tareG
     : oFilament.nominalWeightG - (oFilament.usedBeforeG ?? 0)
@@ -213,6 +236,7 @@ export function spoolStock(oFilament: Filament, oData: Pick<DataSet, 'prints' | 
     fRemainingG,
     fRemainingPct: oFilament.nominalWeightG > 0 ? Math.min(1, fRemainingG / oFilament.nominalWeightG) : 0,
     fConsumedG,
+    fSpentG,
     oLastWeighing,
     bEstimated,
     iPrintCount,

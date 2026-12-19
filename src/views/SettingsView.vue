@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import ShopLiveChip from '../components/ShopLiveChip.vue'
-import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiStar, mdiStarOutline, mdiStorefrontOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
+import { mdiDelete, mdiFlash, mdiKey, mdiLock, mdiPlus, mdiPrinter3d, mdiPrinter3dNozzle, mdiStar, mdiStarOutline, mdiStorefrontOutline, mdiTimerSand, mdiTagOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
-import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
+import { ACTUAL_SCENARIO_ID, amortizationBase, DEFAULT_PURGE_ON_LOAD_G, effectiveAt, eurPerHour, realPrinterHours, todayIso } from '../domain/calc'
 import type { Settings } from '../domain/types'
 import { daysUntil, formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useAuthStore } from '../stores/auth'
@@ -85,9 +85,11 @@ const save = async () => {
       power: oEdited.power,
       amortization: oEdited.amortization,
       printerHoursOffset: oEdited.printerHoursOffset,
+      purgeOnLoadG: oEdited.purgeOnLoadG,
       shop: { ...oFresh.shop, name: oEdited.shop?.name?.trim() || undefined, welcome: oEdited.shop?.welcome?.trim() || undefined, endpoint: oEdited.shop?.endpoint?.trim().replace(/\/+$/, '') || undefined },
     }
     if (oToSave.printerHoursOffset === undefined) delete oToSave.printerHoursOffset
+    if (!(Number(oToSave.purgeOnLoadG) >= 0)) delete oToSave.purgeOnLoadG
     for (const sKey of ['name', 'welcome', 'endpoint'] as const) if (oToSave.shop![sKey] === undefined) delete oToSave.shop![sKey]
     if (Object.keys(oToSave.shop!).length === 0) delete oToSave.shop
     // Keep histories sorted by date for readable files
@@ -240,6 +242,29 @@ const sBuild = `${__APP_BUILD__.sha}, compilada el ${new Date(__APP_BUILD__.date
           </v-col>
         </v-row>
         <v-btn :prepend-icon="mdiPlus" variant="tonal" size="small" class="mt-2" @click="addPower">Nuevo perfil</v-btn>
+      </v-card-text>
+    </v-card>
+
+    <!-- Filament -->
+    <v-card border flat class="mb-4">
+      <v-card-item :prepend-icon="mdiPrinter3dNozzle" title="Filamento" subtitle="Lo que se gasta fuera de las impresiones" />
+      <v-card-text>
+        <v-row dense align="center">
+          <v-col cols="6" sm="3">
+            <v-text-field
+              v-model.number="oDraft.purgeOnLoadG"
+              type="number"
+              min="0"
+              step="0.5"
+              label="Purga por carga (g)"
+              :placeholder="String(DEFAULT_PURGE_ON_LOAD_G)"
+            />
+          </v-col>
+          <v-col cols="12" sm="9" class="text-body-2 text-medium-emphasis">
+            Se descuenta de la bobina que entra cada vez que se carga en el AMS. La purga de los cambios de color dentro de una
+            impresión ya viene del laminador.
+          </v-col>
+        </v-row>
       </v-card-text>
     </v-card>
 

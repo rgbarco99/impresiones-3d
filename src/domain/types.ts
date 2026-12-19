@@ -39,12 +39,22 @@ export interface Filament extends BaseRecord {
   notes?: string
 }
 
-/** Scale reading: from this date on, remaining = measured - tare - later consumptions. */
+/** Why grams left a spool without a print behind them. */
+export type StockSpendReason = 'Purga'
+
+/**
+ * Movement of one spool, of either kind:
+ * - weighing: a scale reading, so from this date remaining = measured - tare - later consumptions;
+ * - spend: grams gone outside any print (`spentG`), such as the purge when the spool is loaded.
+ *   A spend leaves `measuredG` and `tareG` at 0: they say nothing about what is left.
+ */
 export interface StockAdjustment extends BaseRecord {
   filamentId: string
   date: IsoDate
   measuredG: number
   tareG: number
+  spentG?: number // set = a spend, not a weighing
+  reason?: StockSpendReason
   notes?: string
 }
 
@@ -256,6 +266,8 @@ export interface Settings {
   }
   /** Hours to add to the registered ones so the total matches the printer's own counter. */
   printerHoursOffset?: number
+  /** Grams purged when a spool is loaded into the printer; defaults to DEFAULT_PURGE_ON_LOAD_G. */
+  purgeOnLoadG?: number
   /** Sale price rules per customer circle (Calculadora); defaults in domain/pricing.ts. */
   pricing?: PricingSettings
   /** Private shop: order inbox, keys and the prices the inbox checks orders against. */
