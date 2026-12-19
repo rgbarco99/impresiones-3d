@@ -9,7 +9,6 @@ import {
   mdiNoteTextOutline,
   mdiScaleBalance,
   mdiTagOutline,
-  mdiTune,
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
@@ -280,17 +279,6 @@ const addWeighing = async () => {
                 </v-col>
               </v-row>
               <div class="text-caption text-medium-emphasis mt-2">El aviso solo aparece si no queda otra bobina igual sin abrir.</div>
-            </section>
-
-            <section class="form-section">
-              <div class="form-section__title"><v-icon :icon="mdiTune" size="20" color="primary" />Calibración</div>
-              <v-row dense>
-                <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.kFactor" type="number" step="0.001" label="Factor K" /></v-col>
-                <v-col cols="6" sm="4">
-                  <v-text-field v-model.number="oDraft.flowRatio" type="number" step="0.001" label="Ratio de flujo" hint="Vacío = por defecto" persistent-hint />
-                </v-col>
-                <v-col cols="12" sm="4"><v-text-field v-model="oDraft.calibrationDate" type="date" label="Fecha de calibración" /></v-col>
-              </v-row>
             </section>
 
             <section class="form-section">

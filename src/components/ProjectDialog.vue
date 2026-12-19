@@ -15,6 +15,7 @@ import {
   mdiOpenInNew,
   mdiPlus,
   mdiPuzzleOutline,
+  mdiAutoFix,
   mdiTagOutline,
 } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
@@ -26,14 +27,13 @@ import PrintDialog from './PrintDialog.vue'
 import PrintThumb from './PrintThumb.vue'
 import ReimportDialog from './ReimportDialog.vue'
 import { useLookups } from '../composables/useLookups'
-import { projectSummary, todayIso } from '../domain/calc'
+import { piecesFromParts, projectSummary, todayIso } from '../domain/calc'
 import { PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
 import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
-import { sourceKey } from '../domain/reimport'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { usageFromSlice } from '../domain/colors'
 import { duplicatedParts, duplicatePiece, pieceFrom, type DuplicateSource } from '../domain/duplicate'
@@ -74,7 +74,6 @@ watch(bOpen, (bIsOpen) => {
   }
   sError.value = ''
   bConfirm.value = false
-  oSameFile.value = null
   sDuplicated.value = ''
 })
 
@@ -201,6 +200,11 @@ const detach = async (oSelected: Print) => {
   await oDataStore.upsert('prints', touch({ ...oRest, title: `${oDraft.value.name.trim()} · ${oSelected.title}` } as Print))
 }
 
+/* What the plates give: 4 bases and 4 logos are 4 pieces, never 8 */
+const iPiecesFromParts = computed(() => piecesFromParts(aParts.value))
+const bUnitsMismatch = computed(() => iPiecesFromParts.value > 0 && iPiecesFromParts.value !== Math.max(1, Number(oDraft.value.units) || 1))
+const useUnitsFromParts = () => void (oDraft.value.units = iPiecesFromParts.value)
+
 /* ── Duplicate: the parts of another piece or print, as pending ──────── */
 const bDuplicate = ref(false)
 const sDuplicateKey = ref<string | null>(null)
@@ -298,7 +302,6 @@ const aTakenPlates = computed(() => aParts.value.map((oCandidate) => oCandidate.
 const bReimport = ref(false)
 const oReimportFile = ref<File | null>(null)
 const oReimportInput = ref<HTMLInputElement | null>(null)
-const oSameFile = ref<{ oProject: Project; oFile: File } | null>(null)
 const bCanReimport = computed(() => !!oDraft.value.id && !!(oDraft.value.plates?.length || oDraft.value.sourceFile))
 const oStoredProject = computed(() => oDataStore.oData?.projects.find((oProject) => oProject.id === oDraft.value.id) ?? null)
 
@@ -310,22 +313,6 @@ const onReimportInput = (oEvent: Event) => {
   const oFile = (oEvent.target as HTMLInputElement).files?.[0]
   ;(oEvent.target as HTMLInputElement).value = ''
   if (oFile) openReimport(oFile)
-}
-/** Switches the editor to the piece imported from the same file and compares. */
-const updateSameFile = () => {
-  const oMatch = oSameFile.value
-  if (!oMatch) return
-  oDraft.value = cloneRecord(oMatch.oProject)
-  oDraft.value.colors ??= []
-  oSameFile.value = null
-  openReimport(oMatch.oFile)
-}
-const addAsNew = () => {
-  const oMatch = oSameFile.value
-  oSameFile.value = null
-  if (!oMatch) return
-  oPickedFile.value = oMatch.oFile
-  bPicker.value = true
 }
 /* The editor reflects what the re-import stored */
 const onReimported = () => {
@@ -360,16 +347,12 @@ async function onInfoInput(oEvent: Event) {
   }
 }
 
+/** «Añadir partes»: a part per plate of the .3mf, and nothing else. Comparing with
+    what is already here is «Actualizar desde .3mf», which is asked for on purpose. */
 const onModelInput = (oEvent: Event) => {
   const oFile = (oEvent.target as HTMLInputElement).files?.[0]
   ;(oEvent.target as HTMLInputElement).value = ''
   if (!oFile) return
-  const sKey = sourceKey(oFile.name)
-  // This piece came from the same file: compare plate by plate
-  if (bCanReimport.value && oDraft.value.plates?.length && sourceKey(oDraft.value.sourceFile) === sKey) return openReimport(oFile)
-  // Another piece came from it: offer to update that one
-  const oOther = (oDataStore.oData?.projects ?? []).find((oProject) => oProject.id !== oDraft.value.id && oProject.plates?.length && sourceKey(oProject.sourceFile) === sKey)
-  if (oOther && !oDraft.value.id) return void (oSameFile.value = { oProject: oOther, oFile })
   oPickedFile.value = oFile
   bPicker.value = true
 }
@@ -497,18 +480,20 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
                   <v-btn v-if="!aParts.length" size="small" variant="text" :prepend-icon="mdiContentCopy" @click="openDuplicate">Duplicar otra</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="addExisting">Añadir ya hechas</v-btn>
-                  <v-btn size="small" variant="text" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">Partes desde .3mf</v-btn>
                   <v-btn v-if="bCanReimport" size="small" variant="text" :prepend-icon="mdiFileSyncOutline" @click="oReimportInput?.click()">Actualizar desde .3mf</v-btn>
-                  <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" @click="addPart">Añadir parte</v-btn>
+                  <v-btn size="small" variant="text" :prepend-icon="mdiPlus" @click="addPart">Parte en blanco</v-btn>
+                  <v-btn size="small" variant="tonal" color="primary" :prepend-icon="mdiCubeOutline" :loading="bImporting" @click="oModelInput?.click()">
+                    Añadir partes
+                  </v-btn>
                 </div>
                 <v-menu v-else location="bottom end">
                   <template #activator="{ props: oMenuProps }">
                     <v-btn v-bind="oMenuProps" size="small" variant="tonal" color="primary" :prepend-icon="mdiPlus" :loading="bImporting" class="ms-auto">Añadir</v-btn>
                   </template>
                   <v-list density="compact">
-                    <v-list-item :prepend-icon="mdiPlus" title="Parte nueva" @click="addPart" />
+                    <v-list-item :prepend-icon="mdiCubeOutline" title="Añadir partes" subtitle="Una por placa del .3mf" @click="oModelInput?.click()" />
+                    <v-list-item :prepend-icon="mdiPlus" title="Parte en blanco" @click="addPart" />
                     <v-list-item v-if="!aParts.length" :prepend-icon="mdiContentCopy" title="Duplicar otra pieza" @click="openDuplicate" />
-                    <v-list-item :prepend-icon="mdiCubeOutline" title="Partes desde .3mf" @click="oModelInput?.click()" />
                     <v-list-item v-if="bCanReimport" :prepend-icon="mdiFileSyncOutline" title="Actualizar desde .3mf" @click="oReimportInput?.click()" />
                     <v-list-item :prepend-icon="mdiLinkVariantPlus" title="Impresiones ya hechas" @click="addExisting" />
                   </v-list>
@@ -516,18 +501,10 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
               </div>
               <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
               <input ref="oReimportInput" type="file" accept=".3mf" hidden @change="onReimportInput" />
-              <v-alert v-if="oSameFile" type="info" variant="tonal" density="compact" class="mt-3">
-                «{{ oSameFile.oProject.name }}» ya se importó de este fichero. Actualizarla compara placa a placa y cambia solo lo pendiente.
-                <div class="d-flex flex-wrap ga-2 mt-2">
-                  <v-btn size="small" color="primary" variant="flat" @click="updateSameFile">Actualizar «{{ oSameFile.oProject.name }}»</v-btn>
-                  <v-btn size="small" variant="text" @click="addAsNew">Crear otra pieza</v-btn>
-                </div>
-              </v-alert>
-
               <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
                 <span class="part__thumb">
                   <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
-                  <span v-if="oSelected.units > 1" class="part__units" :title="`${oSelected.units} piezas en esta placa`" :aria-label="`${oSelected.units} piezas en esta placa`" role="img">{{ oSelected.units }}</span>
+                  <span v-if="oSelected.units > 1" class="part__units" :title="`${oSelected.units} copias de esta parte en la placa`" :aria-label="`${oSelected.units} copias de esta parte en la placa`" role="img">{{ oSelected.units }}</span>
                 </span>
                 <div class="part__body">
                   <div class="part__title">
@@ -535,7 +512,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   </div>
                   <div class="text-caption text-medium-emphasis text-tabular">
                     {{ formatShortDate(oSelected.date) }}, {{ sDuration(mCosts.get(oSelected.id)?.fHours ?? 0) }},
-                    {{ formatNumber(Math.round(mCosts.get(oSelected.id)?.fGrams ?? 0)) }} g<template v-if="oSelected.units > 1">, {{ oSelected.units }} uds en la placa</template>
+                    {{ formatNumber(Math.round(mCosts.get(oSelected.id)?.fGrams ?? 0)) }} g<template v-if="oSelected.units > 1">, {{ oSelected.units }} copias en la placa</template>
                   </div>
                 </div>
                 <v-chip size="small" variant="tonal" :color="PRINT_STATUS_COLOR[oSelected.status]" class="part__status">{{ oSelected.status }}</v-chip>
@@ -551,15 +528,41 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                 </v-menu>
               </div>
               <div v-if="aParts.length === 0" class="empty-parts text-body-2 text-medium-emphasis">
-                Sin partes. «Duplicar otra» copia como pendientes las partes de otra pieza o impresión, con sus tiempos, gramos e imágenes; «Partes desde .3mf» crea una parte por placa con su imagen; «Añadir ya hechas» agrupa impresiones ya registradas.
+                Sin partes. «Añadir partes» crea una parte por placa del .3mf, con su imagen y su tiempo; «Duplicar otra» copia como pendientes las partes de otra pieza o impresión; «Añadir ya hechas» agrupa impresiones ya registradas.
               </div>
             </section>
 
             <section class="form-section">
               <div class="form-section__title"><v-icon :icon="mdiTagOutline" size="20" color="primary" />Pieza</div>
               <v-row dense>
+                <!-- The mismatch lives in the field: warning colour, message below, wand to fix it -->
                 <v-col cols="12" sm="4">
-                  <v-text-field v-model.number="oDraft.units" type="number" min="1" label="Piezas completas" hint="Reparten el coste total" persistent-hint />
+                  <v-text-field
+                    v-model.number="oDraft.units"
+                    type="number"
+                    min="1"
+                    label="Piezas completas"
+                    :hint="bUnitsMismatch ? `Las placas dan para ${iPiecesFromParts}` : 'Reparten el coste total'"
+                    persistent-hint
+                    :color="bUnitsMismatch ? 'warning' : undefined"
+                    :base-color="bUnitsMismatch ? 'warning' : undefined"
+                    :class="{ 'units-field--warn': bUnitsMismatch }"
+                  >
+                    <template v-if="bUnitsMismatch" #append-inner>
+                      <v-btn
+                        :icon="mdiAutoFix"
+                        size="small"
+                        variant="text"
+                        color="warning"
+                        :aria-label="`Poner ${iPiecesFromParts}`"
+                        @mousedown.stop
+                        @click.stop="useUnitsFromParts"
+                      >
+                        <v-icon :icon="mdiAutoFix" />
+                        <v-tooltip activator="parent" location="top">Poner {{ iPiecesFromParts }}</v-tooltip>
+                      </v-btn>
+                    </template>
+                  </v-text-field>
                 </v-col>
                 <v-col cols="12" sm="8">
                   <v-text-field v-model="oDraft.modelUrl" label="Enlace del modelo" type="url">
@@ -708,6 +711,10 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
 </template>
 
 <style scoped>
+.units-field--warn :deep(.v-messages) {
+  color: rgb(var(--v-theme-warning));
+  opacity: 1;
+}
 .editor__status-wrap {
   flex: none;
 }

@@ -1,7 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, realPrinterHours, resolveActiveScenario } from './calc'
+import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, piecesFromParts, realPrinterHours, resolveActiveScenario } from './calc'
 import { defaultSettings } from './defaults'
 import type { Print, PrintStatus, ShoppingItem } from './types'
+
+describe('complete pieces of a piece in parts', () => {
+  const oPart = (oOverrides: Partial<Print>): Pick<Print, 'status' | 'units' | 'plateIndex' | 'title'> => ({
+    status: 'OK',
+    units: 1,
+    title: 'Parte',
+    ...oOverrides,
+  })
+
+  it('takes the plate that yields fewest: 4 bases and 4 logos are 4 pieces, not 8', () => {
+    const aParts = [oPart({ plateIndex: 1, title: 'Bases', units: 4 }), oPart({ plateIndex: 2, title: 'Logos', units: 4 })]
+    expect(piecesFromParts(aParts)).toBe(4)
+  })
+
+  it('a plate short of copies limits the piece', () => {
+    const aParts = [oPart({ plateIndex: 1, units: 4 }), oPart({ plateIndex: 2, units: 2 })]
+    expect(piecesFromParts(aParts)).toBe(2)
+  })
+
+  it('adds up a plate printed twice and ignores what failed', () => {
+    const aParts = [
+      oPart({ plateIndex: 1, units: 2 }),
+      oPart({ plateIndex: 1, units: 2 }),
+      oPart({ plateIndex: 1, units: 4, status: 'Fallida' }),
+      oPart({ plateIndex: 2, units: 4 }),
+    ]
+    expect(piecesFromParts(aParts)).toBe(4)
+  })
+
+  it('groups by title when the plates have no number, and says nothing without parts', () => {
+    expect(piecesFromParts([oPart({ title: 'Cuerpo', units: 3 }), oPart({ title: 'Tapa', units: 5 })])).toBe(3)
+    expect(piecesFromParts([])).toBe(0)
+  })
+})
 
 describe('calc', () => {
   it('picks the tariff in force on a given date', () => {

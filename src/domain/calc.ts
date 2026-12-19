@@ -317,6 +317,21 @@ export function sortParts(aParts: Print[]): Print[] {
  * done and others pending; OK when nothing is left open and at least one part
  * came out; failed attempts alone never close it.
  */
+/**
+ * Complete pieces the parts add up to. Every plate has to bring its copies for each
+ * piece, so it is the plate that yields fewest: 4 bases and 4 logos make 4 supports,
+ * never 8. Plates printed more than once add up; failed and cancelled parts give nothing.
+ */
+export function piecesFromParts(aParts: Pick<Print, 'status' | 'units' | 'plateIndex' | 'title'>[]): number {
+  const mByPlate = new Map<string, number>()
+  for (const oPart of aParts) {
+    if (oPart.status === 'Fallida' || oPart.status === 'Cancelada') continue
+    const sKey = oPart.plateIndex !== undefined ? `plate:${oPart.plateIndex}` : `title:${oPart.title}`
+    mByPlate.set(sKey, (mByPlate.get(sKey) ?? 0) + Math.max(1, oPart.units || 1))
+  }
+  return mByPlate.size > 0 ? Math.min(...mByPlate.values()) : 0
+}
+
 export function projectStatus(aParts: Pick<Print, 'status'>[]): PrintStatus {
   if (aParts.length === 0) return 'Pendiente'
   const iDone = aParts.filter((oPart) => oPart.status === 'OK').length

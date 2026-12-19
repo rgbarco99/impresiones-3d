@@ -134,5 +134,81 @@ with sync_playwright() as p:
     print('part deleted:', len(parts), '->', len(left), '| prints:', iPrints, '->', len(data('prints')))
     page.screenshot(path=f'{OUT}/707-pieza-sin-parte.png')
 
+    # ── 4. A plate of a piece holds copies of the part, not complete pieces ──
+    page.goto(BASE + '#/proyectos'); page.wait_for_timeout(1500)
+    page.get_by_role('button', name='Todas').click(); page.wait_for_timeout(400)
+    circles = page.locator('.plate__units')
+    aTitles = [c.get_attribute('title') for c in circles.all()]
+    assert aTitles and all('copias de esta parte' in (s or '') for s in aTitles), aTitles
+    assert not any('piezas en esta placa' in (s or '') for s in aTitles), aTitles
+    print('plates:', aTitles[:2])
+
+    piece = [x for x in data('projects') if 'Soporte mando' in x['name']][0]
+    page.locator(f'#pieza-{piece["id"]}').get_by_role('button', name='Editar pieza').click()
+    d = dialog(page)
+    assert d.get_by_label('Piezas completas').input_value() == str(piece['units'])
+    d.locator('.part').first.click()
+    d = dialog(page)
+    d.get_by_label('Copias de la parte en la placa').wait_for()
+    print('part editor: the field counts copies of the part, piece units left alone')
+
+    # ── 5. Price per kilo inside each option of the spool picker ───────
+    d.locator('.usage-row__spool').first.scroll_into_view_if_needed()
+    d.locator('.usage-row__spool').first.click()
+    page.wait_for_timeout(600)
+    aPrices = [x.strip() for x in page.locator('.v-overlay--active .v-list-item .v-list-item__append').all_inner_texts() if x.strip()]
+    assert aPrices and all('/kg' in s for s in aPrices), aPrices
+    print('spools offered:', aPrices[:3])
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/708-bobinas-precio-kg.png')
+    page.keyboard.press('Escape'); page.wait_for_timeout(400)
+    d.get_by_role('button', name='Cancelar').click(); page.wait_for_timeout(600)
+
+    # ── 6. Complete pieces that do not match the copies of the plates ──
+    page.goto(BASE + '#/proyectos'); page.wait_for_timeout(1200)
+    page.get_by_role('button', name='Todas').click(); page.wait_for_timeout(400)
+    page.locator(f'#pieza-{piece["id"]}').get_by_role('button', name='Editar pieza').click()
+    d = dialog(page)
+    field = d.get_by_label('Piezas completas')
+    field.scroll_into_view_if_needed()
+    field.fill('1')  # 4 copias por placa, 1 pieza: no cuadra
+    d.get_by_text('Las placas dan para').wait_for()
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/709-aviso-piezas.png')
+    d.get_by_role('button', name='Poner 4').click(); page.wait_for_timeout(400)
+    assert field.input_value() == '4', field.input_value()
+    assert d.get_by_text('Las placas dan para').count() == 0
+    print('warning: shown with 1 piece and gone after «Poner 4»')
+
+    # ── 7. One button adds the parts; no calibration in a spool ────────
+    assert d.get_by_role('button', name='Añadir partes').count() == 1
+    assert d.get_by_role('button', name='Parte en blanco').count() == 1
+    assert d.get_by_role('button', name='Añadir parte', exact=True).count() == 0
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/710-botones-partes.png')
+
+    # «Añadir partes» añade una parte por placa; comparar es «Actualizar desde .3mf»
+    iBefore = len([x for x in data('prints') if x.get('projectId') == piece['id']])
+    with page.expect_file_chooser() as fc:
+        d.get_by_role('button', name='Añadir partes').click()
+    fc.value.set_files(fixture('test-plates.3mf'))
+    page.get_by_text('Partes desde un .3mf').wait_for(timeout=40000)
+    page.wait_for_timeout(1200)
+    page.screenshot(path=f'{OUT}/711-anadir-partes.png')
+    page.locator('.v-overlay--active').last.get_by_role('button', name=re.compile(r'^Añadir \d+ partes?$')).click()
+    page.wait_for_timeout(4000)
+    iAfter = len([x for x in data('prints') if x.get('projectId') == piece['id']])
+    assert iAfter > iBefore, (iBefore, iAfter)
+    print('añadir partes:', iBefore, '->', iAfter, '(añade, no actualiza)')
+    page.locator('.v-overlay--active').last.get_by_role('button', name='Cancelar').click(); page.wait_for_timeout(800)
+
+    page.goto(BASE + '#/filamentos'); page.wait_for_timeout(1200)
+    page.locator('.spool-card').first.click()
+    d = dialog(page)
+    d.get_by_label('Marca').wait_for()
+    for sGone in ('Calibración', 'Factor K', 'Ratio de flujo', 'Fecha de calibración'):
+        assert d.get_by_text(sGone, exact=True).count() == 0, sGone
+    print('spool record: no calibration fields')
+
     browser.close()
 print('console errors:', [e for e in errors if '404' not in e and 'TUNNEL' not in e] or 'none')

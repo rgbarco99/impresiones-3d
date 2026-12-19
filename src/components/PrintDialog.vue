@@ -28,7 +28,7 @@ import { spoolsForShot, usageFromShot, type ShotSpool } from '../domain/shotUsag
 import { formatMinutes } from '../domain/running'
 import { clipboardImage, readShot } from '../lib/ocr'
 import type { SliceShot } from '../lib/sliceShot'
-import { actualScenario, amortizationBase, eurPerHour, isClosed, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
+import { actualScenario, amortizationBase, eurPerHour, isClosed, pricePerGram, printCosts, resolveActiveScenario, todayIso, withFrozenRates } from '../domain/calc'
 import { FAILURE_CAUSES, PRINT_STATUSES, PRINT_STATUS_COLOR } from '../domain/options'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import { duplicatePrint } from '../domain/duplicate'
@@ -170,6 +170,7 @@ const aFilamentItems = computed(() =>
       title: filamentLabel(oFilament),
       sColor: oFilament.colorHex,
       sSubtitle: `${oFilament.material}, ${oFilament.status.toLowerCase()}, quedan ${formatNumber(Math.round(mStock.value.get(oFilament.id)?.fRemainingG ?? 0))} g`,
+      sPrice: `${formatEur(pricePerGram(oFilament) * 1000)}/kg`,
     })),
 )
 
@@ -407,7 +408,16 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
               <div class="form-section__title"><v-icon :icon="mdiCalendarClock" size="20" color="primary" />Cuándo y cuánto</div>
               <v-row dense>
                 <v-col cols="12" sm="4"><v-text-field v-model="oDraft.date" type="date" label="Fecha" /></v-col>
-                <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.units" type="number" min="1" label="Unidades en la placa" /></v-col>
+                <v-col cols="6" sm="4">
+                  <v-text-field
+                    v-model.number="oDraft.units"
+                    type="number"
+                    min="1"
+                    :label="oDraft.projectId ? 'Copias de la parte en la placa' : 'Unidades en la placa'"
+                    :hint="oDraft.projectId ? 'Copias de esta parte, no piezas completas' : undefined"
+                    :persistent-hint="!!oDraft.projectId"
+                  />
+                </v-col>
                 <v-col cols="6" sm="4">
                   <v-text-field v-model.number="oDraft.minutes" type="number" min="0" label="Tiempo total (min)" :hint="sDuration" persistent-hint />
                 </v-col>
@@ -494,6 +504,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                   <template #item="{ props: oItemProps, item }">
                     <v-list-item v-bind="oItemProps" :subtitle="item.sSubtitle">
                       <template #prepend><ColorSwatch :s-color="item.sColor" :i-size="20" class="mr-3" /></template>
+                      <template #append><span class="text-caption text-medium-emphasis text-tabular">{{ item.sPrice }}</span></template>
                     </v-list-item>
                   </template>
                 </v-autocomplete>
@@ -563,7 +574,7 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
               <div v-if="oCosts" class="cost mt-5 text-tabular">
                 <div class="text-body-2 text-medium-emphasis">Coste total</div>
                 <div class="cost__total">{{ formatEur(oCosts.fTotal) }}</div>
-                <div class="text-body-2">{{ formatEur(oCosts.fPerUnit) }} por unidad</div>
+                <div class="text-body-2">{{ formatEur(oCosts.fPerUnit) }} {{ oDraft.projectId ? 'por copia de la parte' : 'por unidad' }}</div>
 
                 <div v-if="aCostParts.length" class="cost__bar mt-4">
                   <div v-for="oPart in aCostParts" :key="oPart.sLabel" :class="`bg-${oPart.sColor}`" :style="{ width: `${oPart.fShare}%` }" />

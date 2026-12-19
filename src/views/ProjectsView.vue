@@ -276,7 +276,7 @@ const sLostOf = (aParts: Print[]) =>
             <PrintThumb :o-print="oPart" :i-size="xs ? 104 : 128" :b-rounded="true" b-zoom />
             <span v-if="oPart.plateIndex" class="plate__badge">{{ oPart.plateIndex }}</span>
             <!-- Several pieces printed at once on this plate -->
-            <span v-if="oPart.units > 1" class="plate__units" :title="`${oPart.units} piezas en esta placa`" :aria-label="`${oPart.units} piezas en esta placa`" role="img">{{ oPart.units }}</span>
+            <span v-if="oPart.units > 1" class="plate__units" :title="`${oPart.units} copias de esta parte en la placa`" :aria-label="`${oPart.units} copias de esta parte en la placa`" role="img">{{ oPart.units }}</span>
           </div>
           <div class="plate__name">{{ oPart.title }}</div>
           <div class="d-flex align-center justify-space-between ga-1">
