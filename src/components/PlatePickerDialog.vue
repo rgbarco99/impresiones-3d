@@ -8,10 +8,13 @@ import { analyzePlates, OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf,
 import { formatNumber } from '../lib/format'
 
 const bOpen = defineModel<boolean>({ required: true })
-const oProps = withDefaults(defineProps<{ bMultiple?: boolean; oInitialFile?: File | null; aTakenPlates?: number[] }>(), {
+// sPurpose, with one plate: the picture of a print, or the plate that replaces a part
+const oProps = withDefaults(defineProps<{ bMultiple?: boolean; oInitialFile?: File | null; aTakenPlates?: number[]; sPurpose?: 'image' | 'swap'; sSubject?: string }>(), {
   bMultiple: false,
   oInitialFile: null,
   aTakenPlates: () => [],
+  sPurpose: 'image',
+  sSubject: '',
 })
 const emit = defineEmits<{ picked: [aPlates: ThreeMfPlate[], oFile: ThreeMfFile] }>()
 const { smAndDown } = useDisplay()
@@ -121,7 +124,16 @@ const sMeta = (oPlate: ThreeMfPlate) => {
   if (oPlate.objects.length) aParts.push(oPlate.objects.length === 1 ? '1 objeto' : `${oPlate.objects.length} objetos`)
   return aParts.join(', ')
 }
-const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imagen de una placa'))
+const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : oProps.sPurpose === 'swap' ? 'Placa que sustituye a la parte' : 'Imagen de una placa'))
+/* Which part is being replaced, and the file once it is open */
+const sCaption = computed(() => [oProps.sSubject && `Sustituye a «${oProps.sSubject}»`, oFile.value?.sFileName].filter(Boolean).join(' · ') || 'Bambu Studio')
+const sPickHint = computed(() =>
+  oProps.bMultiple
+    ? 'Cada placa marcada se añade como parte pendiente, con su imagen y su tiempo previsto.'
+    : oProps.sPurpose === 'swap'
+      ? 'La placa elegida pasa a ser la parte: imagen, tiempo previsto y gramos.'
+      : 'La placa elegida pasa a ser la imagen.',
+)
 </script>
 
 <template>
@@ -130,7 +142,7 @@ const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imag
       <div class="editor__head">
         <v-icon :icon="mdiCubeOutline" size="28" color="primary" />
         <div class="editor__name">
-          <div class="text-caption text-medium-emphasis">{{ oFile?.sFileName ?? 'Bambu Studio' }}</div>
+          <div class="text-caption text-medium-emphasis">{{ sCaption }}</div>
           <div class="text-h6">{{ sTitle }}</div>
         </div>
         <v-btn :icon="mdiClose" variant="text" aria-label="Cerrar" class="editor__close" @click="bOpen = false" />
@@ -170,7 +182,7 @@ const sTitle = computed(() => (oProps.bMultiple ? 'Partes desde un .3mf' : 'Imag
         <template v-if="oFile && !bLoading">
           <div class="text-body-2 text-medium-emphasis mt-4 mb-3">
             {{ oFile.aPlates.length === 1 ? '1 placa' : `${oFile.aPlates.length} placas` }}.
-            {{ bMultiple ? 'Cada placa marcada se añade como parte pendiente, con su imagen y su tiempo previsto.' : 'La placa elegida pasa a ser la imagen.' }}
+            {{ sPickHint }}
             <template v-if="bSliced">Fichero laminado: del G-code se separan modelo, soporte, expulsado y torre.</template>
             <template v-if="oFile.sPrinterModel && oFile.sPrinterModel !== OWN_PRINTER_MODEL">
               Laminado para la {{ printerName(oFile.sPrinterModel) }}: el tiempo previsto puede no coincidir con la X2D.

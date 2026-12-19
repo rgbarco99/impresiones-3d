@@ -28,19 +28,23 @@ import ProjectDialog from '../components/ProjectDialog.vue'
 import { useLookups } from '../composables/useLookups'
 import { sell } from '../composables/useQuickActions'
 import { itemStock } from '../domain/sales'
-import { isClosed, projectSummary, todayIso } from '../domain/calc'
+import { isClosed, projectSummary, remainingMinutes, todayIso } from '../domain/calc'
 import { finishPatch, plateOf, proposedUsage } from '../domain/finish'
 import { PRINT_STATUS_COLOR } from '../domain/options'
 import { isTracked, lineWork, saleTags } from '../domain/orderLines'
 import { cloneRecord, createRecord, touch } from '../domain/records'
+import { formatMinutes } from '../domain/running'
 import type { Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 import { searchQuery, useSearchText } from '../composables/useSearch'
+import { useRunning } from '../composables/useRunning'
 
 const oDataStore = useDataStore()
 const { mCosts } = useLookups()
 const { xs } = useDisplay()
+// Only for the clock: what is left of a part on the printer ticks down with it
+const { dNow } = useRunning()
 
 type Filter = 'open' | 'done' | 'all'
 const sFilter = ref<Filter>('open')
@@ -116,6 +120,15 @@ watch(
   { immediate: true },
 )
 
+/* ── Print time still ahead: pending plates, what is left of the running one
+      and the failed plates nobody has queued again ── */
+const iLeftOf = (aParts: Print[]) => remainingMinutes(aParts, dNow.value)
+const iLeftAll = computed(() => {
+  const oData = oDataStore.oData
+  if (!oData) return 0
+  return aProjects.value.reduce((iSum, oProject) => iSum + iLeftOf(oData.prints.filter((oPrint) => oPrint.projectId === oProject.id)), 0)
+})
+
 const stockOf = (sProjectId: string) => itemStock(oDataStore.oData!, 'project', sProjectId, mCosts.value)
 const progressOf = (iDone: number, iOpen: number) => (iDone + iOpen === 0 ? 0 : (iDone / (iDone + iOpen)) * 100)
 const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 10) / 10)} h`
@@ -173,6 +186,9 @@ const sLostOf = (aParts: Print[]) =>
         <v-btn value="done">Terminadas</v-btn>
         <v-btn value="all">Todas</v-btn>
       </v-btn-toggle>
+      <span v-if="iLeftAll > 0" class="toolbar__left text-body-2 text-medium-emphasis text-tabular" title="Suma de las placas pendientes y de las fallidas por repetir">
+        Quedan {{ formatMinutes(iLeftAll) }} de impresión
+      </span>
       <v-spacer class="toolbar__spacer" />
       <div class="toolbar__new d-flex ga-2">
         <v-btn variant="tonal" color="primary" :prepend-icon="mdiLinkVariantPlus" @click="bGroup = true">{{ xs ? 'Agrupar' : 'Agrupar ya hechas' }}</v-btn>
@@ -217,15 +233,20 @@ const sLostOf = (aParts: Print[]) =>
             </v-btn>
           </div>
           <div v-if="orderOf(oProject)?.sSurplus" class="text-caption text-medium-emphasis">{{ orderOf(oProject)!.sSurplus }}</div>
-          <v-progress-linear
-            :model-value="progressOf(oSummary.iDone, oSummary.iOpen)"
-            color="success"
-            bg-color="pending"
-            bg-opacity="0.25"
-            height="6"
-            rounded
-            class="mt-2 piece__progress"
-          />
+          <div class="piece__progress-row">
+            <v-progress-linear
+              :model-value="progressOf(oSummary.iDone, oSummary.iOpen)"
+              color="success"
+              bg-color="pending"
+              bg-opacity="0.25"
+              height="6"
+              rounded
+              class="piece__progress"
+            />
+            <span v-if="iLeftOf(oSummary.aParts) > 0" class="text-caption text-medium-emphasis text-tabular">
+              Quedan {{ formatMinutes(iLeftOf(oSummary.aParts)) }}
+            </span>
+          </div>
         </div>
         <div class="piece__cost text-tabular">
           <div class="piece__total">{{ formatEur(oSummary.fTotal) }}</div>
@@ -376,8 +397,14 @@ const sLostOf = (aParts: Print[]) =>
   font-weight: 600;
   line-height: 1.3;
 }
+.piece__progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
 .piece__progress {
-  max-width: 420px;
+  flex: 0 1 420px;
 }
 .piece__cost {
   text-align: right;

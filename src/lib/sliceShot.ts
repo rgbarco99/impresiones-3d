@@ -288,13 +288,33 @@ export function mergeRows(aLines: OcrLine[]): OcrLine[] {
   return aRows
 }
 
-/** «6h38m», «21h44m», «1d2h3m», «45m12s» → minutes. */
+/**
+ * A digit read as the letter it looks like, right before its unit: «Th27m» is
+ * «1h27m», «1hOm» is «1h0m». Only there, so «Total:» and the «s» of «45m30s»
+ * are left alone.
+ */
+const LOOKALIKE: Record<string, string> = { t: '1', i: '1', l: '1', j: '1', '|': '1', '!': '1', o: '0', q: '0', s: '5', b: '8', z: '2', g: '6' }
+const fixLookalikes = (sText: string): string => sText.replace(/(^|[^\d])([tiljq|!osbzg])(?=[dhms])/gi, (_sAll, sBefore: string, sDigit: string) => sBefore + (LOOKALIKE[sDigit.toLowerCase()] ?? sDigit))
+
+/** «6h38m», «21h44m», «1d2h3m», «45m12s» → minutes. Reads it wherever it is in the text. */
 export function parseDuration(sText: string): number | null {
-  const oMatch = sText.replace(/\s+/g, '').match(/(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m(?!m))?(?:(\d+)s)?/i)
+  const sClean = fixLookalikes(sText.replace(/\s+/g, ''))
+  const oToken = sClean.match(/\d+(?:d|h|m(?!m)|s)(?:\d+(?:d|h|m(?!m)|s))*/i)
+  if (!oToken) return null
+  const oMatch = oToken[0].match(/(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m(?!m))?(?:(\d+)s)?/i)
   if (!oMatch || !oMatch[0]) return null
   const [, sDays, sHours, sMinutes, sSeconds] = oMatch
   const fTotal = Number(sDays ?? 0) * 1440 + Number(sHours ?? 0) * 60 + Number(sMinutes ?? 0) + Number(sSeconds ?? 0) / 60
   return fTotal > 0 ? Math.round(fTotal) : null
+}
+
+/** Duration of a row: the rightmost word that reads as one («Tiempo Total: 1h27m»). */
+export function durationOfLine(oLine: OcrLine): number | null {
+  for (let iIndex = oLine.words.length - 1; iIndex >= 0; iIndex--) {
+    const fMinutes = parseDuration(oLine.words[iIndex].text)
+    if (fMinutes !== null) return fMinutes
+  }
+  return null
 }
 
 const lineText = (oLine: OcrLine) => oLine.words.map((oWord) => oWord.text).join(' ')
@@ -522,7 +542,7 @@ function readStudio(aAllLines: OcrLine[], oPixels: Raster): SliceShot | null {
     return { grams: fTotal, modelG: fModel, purgeG: fPurge, ...(sColor ? { colorHex: sColor } : {}), ...(oRow.sLabel ? { label: oRow.sLabel } : {}) }
   })
   const oTime = aLines.find((oLine) => /tiempo/i.test(lineText(oLine)) && /total/i.test(lineText(oLine)))
-  const fMinutes = oTime ? parseDuration(oTime.words[oTime.words.length - 1].text) : null
+  const fMinutes = oTime ? durationOfLine(oTime) : null
   const aWarnings: string[] = []
   if (iFixed) aWarnings.push(iFixed === 1 ? 'Una cifra se ha corregido con los totales de la tabla.' : `${iFixed} cifras se han corregido con los totales de la tabla.`)
   if (fMinutes === null) aWarnings.push('No se ha leído el tiempo total.')

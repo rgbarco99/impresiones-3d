@@ -337,8 +337,9 @@ async function onInfoInput(oEvent: Event) {
       oDraft.value.photo = await savePhoto(oRead.aPlates[0].oImage)
       aFilled.push('imagen')
     }
+    const sMissing = !oRead.sModelUrl && !oDraft.value.modelUrl?.trim() ? ' No trae enlace al modelo: hay que pegarlo a mano.' : ''
     sInfoNote.value = aFilled.length
-      ? `Del .3mf: ${aFilled.join(', ')}.`
+      ? `Del .3mf: ${aFilled.join(', ')}.${sMissing}`
       : 'El .3mf no trae autor, licencia ni enlace (MakerWorld los escribe en los proyectos que se descargan de allí).'
   } catch (oError) {
     sInfoNote.value = oError instanceof Error ? oError.message : 'No se ha podido leer el .3mf.'
@@ -379,6 +380,7 @@ function applyModelInfo(oFile: ThreeMfFile, bReplace: boolean): string[] {
 
 async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
   applyModelInfo(oFile, false)
+  sInfoNote.value = !oFile.sModelUrl && !oDraft.value.modelUrl?.trim() ? 'El .3mf no trae enlace al modelo: hay que pegarlo a mano.' : ''
   if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
   oDraft.value.sourceFile = oFile.sFileName
   if (oFile.sSlicerVersion) oDraft.value.slicerVersion = oFile.sSlicerVersion
@@ -412,6 +414,66 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
         }),
       )
     }
+  } catch (oError) {
+    sError.value = oError instanceof Error ? oError.message : String(oError)
+  } finally {
+    bImporting.value = false
+  }
+}
+
+/* ── One part updated from a .3mf: the chosen plate takes its place ──── */
+const bSwap = ref(false)
+const oPartToSwap = ref<Print | null>(null)
+const sSwapNote = ref('')
+const openSwap = (oSelected: Print) => {
+  oPartToSwap.value = oSelected
+  sSwapNote.value = ''
+  bSwap.value = true
+}
+const plateTitleOf = (iIndex: number, sName: string) => sName || `Placa ${iIndex}`
+
+/**
+ * The plate replaces the part: picture, plate number and, while nothing has been
+ * printed from it, time, grams and spools. A part that is already printed, running
+ * or failed keeps what it recorded, as re-importing the whole file does.
+ */
+async function swapPlate(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
+  const oSelected = oPartToSwap.value
+  const oPlate = aPlates[0]
+  if (!oSelected || !oPlate) return
+  bImporting.value = true
+  try {
+    const bOpenPart = oSelected.status === 'Pendiente'
+    const oOldPlate = (oDraft.value.plates ?? []).find((oCandidate) => oCandidate.index === oSelected.plateIndex)
+    // A title written by hand stays; the one the plate gave follows the new plate
+    const bPlateTitle = !oSelected.title.trim() || oSelected.title === plateTitleOf(oSelected.plateIndex ?? 0, oOldPlate?.name ?? '') || oSelected.title === `Placa ${oSelected.plateIndex}`
+    const sPhoto = oPlate.oImage ? await savePhoto(oPlate.oImage) : oSelected.photo
+    const { modelG: _fModel, purgeG: _fPurge, ...oWithoutSplit } = oSelected
+    const oPart: Print = {
+      ...(bOpenPart ? (oWithoutSplit as Print) : oSelected),
+      title: bPlateTitle ? plateTitleOf(oPlate.index, oPlate.name) : oSelected.title,
+      plateIndex: oPlate.index,
+      ...(sPhoto ? { photo: sPhoto } : {}),
+      ...(bOpenPart
+        ? {
+            minutes: oPlate.iPredictedMinutes ?? oSelected.minutes,
+            usage: usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? []),
+            ...(plateSplit(oPlate) ?? {}),
+            // Only the object list the importer writes is replaced; notes written by hand stay
+            notes: !oSelected.notes || oSelected.notes.startsWith('Objetos: ') ? (oPlate.objects.length ? `Objetos: ${oPlate.objects.join(', ')}` : undefined) : oSelected.notes,
+          }
+        : {}),
+    }
+    await oDataStore.upsert('prints', touch(oPart))
+    // The piece keeps the plan of the new plate; the old number goes if no other part uses it
+    const mPlates = new Map((oDraft.value.plates ?? []).map((oCandidate) => [oCandidate.index, oCandidate]))
+    const iOld = oSelected.plateIndex
+    if (iOld && iOld !== oPlate.index && !aParts.value.some((oCandidate) => oCandidate.id !== oSelected.id && oCandidate.plateIndex === iOld)) mPlates.delete(iOld)
+    mPlates.set(oPlate.index, toPlate(oPlate))
+    oDraft.value.plates = [...mPlates.values()].sort((oLeft, oRight) => oLeft.index - oRight.index)
+    if (!oDraft.value.sourceFile) oDraft.value.sourceFile = oFile.sFileName
+    await persist()
+    sSwapNote.value = bOpenPart ? '' : `«${oPart.title}» usa la placa ${oPlate.index} de ${oFile.sFileName}; el tiempo y los gramos registrados se mantienen.`
   } catch (oError) {
     sError.value = oError instanceof Error ? oError.message : String(oError)
   } finally {
@@ -523,6 +585,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   </template>
                   <v-list density="compact">
                     <v-list-item title="Eliminar la parte" subtitle="Se borra la impresión de la parte" base-color="error" @click="oPartToDelete = oSelected" />
+                    <v-list-item title="Actualizar la parte" subtitle="La sustituye una placa de un .3mf" @click="openSwap(oSelected)" />
                     <v-list-item title="Sacar de esta impresión" subtitle="Queda como impresión independiente" @click="detach(oSelected)" />
                   </v-list>
                 </v-menu>
@@ -636,6 +699,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
 
       <v-divider />
       <v-alert v-if="sDuplicated" type="success" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">{{ sDuplicated }}</v-alert>
+      <v-alert v-if="sSwapNote" type="info" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">{{ sSwapNote }}</v-alert>
       <v-alert v-if="bConfirm && aParts.length" type="warning" variant="tonal" density="compact" class="mx-4 mt-3 mb-0" role="status">
         <strong>Desagrupar</strong>: las {{ aParts.length === 1 ? 'parte queda' : `${aParts.length} partes quedan` }} como impresiones sueltas.
         <strong>Borrar todo</strong>: se eliminan la pieza y {{ aParts.length === 1 ? 'su impresión' : `sus ${aParts.length} impresiones` }}; sus gramos vuelven a las bobinas.{{ iSalesWithIt ? ` ${iSalesWithIt === 1 ? 'Una venta la incluye y conserva' : `${iSalesWithIt} ventas la incluyen y conservan`} sus importes.` : '' }}
@@ -706,6 +770,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
     </v-dialog>
     <GroupPrintsDialog v-model="bGroup" :o-project="oGroupTarget" />
     <PlatePickerDialog v-model="bPicker" b-multiple :o-initial-file="oPickedFile" :a-taken-plates="aTakenPlates" @picked="addPlates" />
+    <PlatePickerDialog v-model="bSwap" s-purpose="swap" :s-subject="oPartToSwap?.title ?? ''" @picked="swapPlate" />
     <ReimportDialog v-model="bReimport" :o-project="oStoredProject" :o-initial-file="oReimportFile" @done="onReimported" />
   </v-dialog>
 </template>

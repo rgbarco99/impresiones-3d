@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, piecesFromParts, realPrinterHours, resolveActiveScenario } from './calc'
+import { ACTUAL_SCENARIO_ID, amortizationBase, effectiveAt, eurPerHour, piecesFromParts, realPrinterHours, remainingMinutes, resolveActiveScenario } from './calc'
 import { defaultSettings } from './defaults'
 import type { Print, PrintStatus, ShoppingItem } from './types'
 
@@ -68,6 +68,25 @@ describe('calc', () => {
       makePrint('En curso', 300),
     ]
     expect(realPrinterHours(aPrints)).toBeCloseTo(3.5, 6)
+  })
+
+  it('adds up the print time still ahead', () => {
+    const dNow = new Date('2026-12-19T12:00:00')
+    const part = (sStatus: PrintStatus, iMinutes: number, iPlate: number, oExtra: Partial<Print> = {}) =>
+      ({ id: `${sStatus}-${iPlate}-${iMinutes}`, status: sStatus, minutes: iMinutes, plateIndex: iPlate, date: '2026-12-18', ...oExtra }) as Print
+    // Plate 1 done, plate 2 running (half of it left), plate 3 failed with nothing queued,
+    // plate 4 failed and already queued again, plate 5 pending twice (two copies)
+    const aParts = [
+      part('OK', 120, 1),
+      part('En curso', 120, 2, { startedAt: '2026-12-19T11:00:00' }),
+      part('Fallida', 45, 3),
+      part('Fallida', 90, 4),
+      part('Pendiente', 90, 4),
+      part('Pendiente', 30, 5),
+      part('Pendiente', 30, 5),
+    ]
+    expect(remainingMinutes(aParts, dNow)).toBe(60 + 45 + 90 + 60)
+    expect(remainingMinutes([part('OK', 120, 1)], dNow)).toBe(0)
   })
 
   it('resolves the built-in "Actual" scenario from real hours', () => {

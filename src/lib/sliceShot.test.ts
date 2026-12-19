@@ -47,6 +47,11 @@ describe('reading numbers as OCR returns them', () => {
     expect(parseDuration('21h44m')).toBe(1304)
     expect(parseDuration('1d2h')).toBe(1560)
     expect(parseDuration('45m30s')).toBe(46)
+    expect(parseDuration('Th27m')).toBe(87) // OCR reads the 1 as a T
+    expect(parseDuration('1hOm')).toBe(60)
+    expect(parseDuration('Tiempo Total: 1h27m')).toBe(87)
+    expect(parseDuration('Total:')).toBeNull()
+    expect(parseDuration('Soporte')).toBeNull()
     expect(parseHandyRange('10/26/2026 19:26-10/27/2026 02:36')).toEqual({ sStart: '2026-10-26T19:26', sEnd: '2026-10-27T02:36', fMinutes: 430 })
     expect(parseHandyRange('23/10/2026 15:01 - 23/10/2026 17:27')?.sStart).toBe('2026-10-23T15:01')
     expect(parseChipTop('PLA| 679')).toEqual({ sMaterial: 'PLA', fGrams: 67 })
