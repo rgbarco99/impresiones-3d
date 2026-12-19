@@ -66,7 +66,7 @@ const PRINTER_MODELS: Record<string, string> = {
 export const OWN_PRINTER_MODEL = 'N6' // Bambu Lab X2D
 export const printerName = (sModelId: string): string => PRINTER_MODELS[sModelId] ?? sModelId
 
-const WANTED = /^(Metadata\/(model_settings\.config|slice_info\.config|plate_\d+\.png)|3D\/3dmodel\.model)$/
+const WANTED = /^(Metadata\/(model_settings\.config|slice_info\.config|plate_\d+\.png|thumbnail\.png)|3D\/3dmodel\.model)$/
 const GCODE = /^Metadata\/plate_(\d+)\.gcode$/
 
 const decodeXml = (sText: string) =>
@@ -119,10 +119,13 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
 
   // Model metadata: it sits at the top of the model file, before any mesh
   const oModelMeta: Record<string, string> = {}
+  const aModelObjects: string[] = []
   const aModelBytes = mFiles['3D/3dmodel.model']
   if (aModelBytes) {
     const sHead = new TextDecoder().decode(aModelBytes.subarray(0, 262_144))
     for (const oMatch of sHead.matchAll(/<metadata\s+name="([^"]+)"[^>]*>([^<]*)<\/metadata>/g)) oModelMeta[oMatch[1]] = decodeXml(oMatch[2]).trim()
+    // Names of the objects, for a file that carries no plate configuration
+    for (const oMatch of sHead.matchAll(/<object\s[^>]*name="([^"]*)"/g)) if (oMatch[1]) aModelObjects.push(decodeXml(oMatch[1]).trim())
   }
 
   // Plate names and the objects on each plate
@@ -184,6 +187,15 @@ export async function readThreeMf(oFile: File): Promise<ThreeMfFile> {
   for (const [sPath, aBytes] of Object.entries(mFiles)) {
     const oMatch = /plate_(\d+)\.png$/.exec(sPath)
     if (oMatch) plateAt(Number(oMatch[1])).oImage = new Blob([aBytes as BlobPart], { type: 'image/png' })
+  }
+
+  // A plain .3mf (from a CAD or a model page, not from Bambu Studio) has no plates:
+  // its package thumbnail and its objects make the single plate it stands for
+  const aThumbnail = mFiles['Metadata/thumbnail.png']
+  if (aThumbnail && ![...mPlates.values()].some((oPlate) => oPlate.oImage)) {
+    const oPlate = plateAt(mPlates.size ? Math.min(...mPlates.keys()) : 1)
+    oPlate.oImage = new Blob([aThumbnail as BlobPart], { type: 'image/png' })
+    if (oPlate.objects.length === 0) oPlate.objects = aModelObjects
   }
 
   for (const iIndex of aGcodePlates) plateAt(iIndex).bGcode = true

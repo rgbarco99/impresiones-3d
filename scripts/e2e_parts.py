@@ -11,7 +11,8 @@ undo_real_orders()  # pieces as they were before real orders made parts for cust
 
 PLATES_3MF = fixture('test-plates.3mf')          # Bambu Studio project: plates and renders, without slicing
 SLICED_3MF = fixture('Gato bicolor.gcode.3mf')   # sliced: time, grams and colours of each plate
-for oFile in (PLATES_3MF, SLICED_3MF):
+PLAIN_3MF = fixture('Prueba_bisagra.3mf')        # plain .3mf: only the model and its package thumbnail
+for oFile in (PLATES_3MF, SLICED_3MF, PLAIN_3MF):
     assert oFile.exists(), f'falta el fixture {oFile}'
 aPlates, aSliced = plates_of(PLATES_3MF), plates_of(SLICED_3MF)
 
@@ -89,6 +90,26 @@ with sync_playwright() as p:
     assert stored['plateIndex'] == oPlate['index'] and stored['photo'].startswith('photos/'), stored
     assert stored['photo'] in files and len(files[stored['photo']]) > 1000, 'la imagen no se ha subido'
     print(f"imagen de placa: {stored['photo']} ({len(files[stored['photo']])} bytes), placa {stored['plateIndex']}")
+    page.get_by_role('button', name='Cancelar').last.click()
+    page.wait_for_timeout(600)
+
+    # 3b. A plain .3mf (no plates from Bambu Studio): its thumbnail is the picture of the print
+    page.get_by_role('button', name='Nueva impresión').click()
+    d = dialog(page)
+    with page.expect_file_chooser() as oChooser:
+        d.get_by_role('button', name='Placa del .3mf').click()
+    oChooser.value.set_files(PLAIN_3MF)
+    page.get_by_text('Placa 1', exact=True).wait_for(timeout=30000)
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/23b-3mf-sin-placas.png')
+    page.get_by_text('Placa 1', exact=True).click()
+    page.get_by_text('Imagen guardada junto a los datos').wait_for(timeout=15000)
+    d = dialog(page)
+    sName = d.get_by_placeholder('Nombre de la impresión').input_value() or d.locator('.editor__title').input_value()
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/23c-impresion-sin-placas.png')
+    print(f'.3mf sin placas: «{sName}», imagen de la miniatura del fichero')
+    assert sName and not sName.startswith('Placa '), f'el .3mf no ha dado su nombre a la impresión: {sName}'
     page.get_by_role('button', name='Cancelar').last.click()
     page.wait_for_timeout(600)
 

@@ -353,7 +353,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
   if (oFile?.sLicense && !oDraft.value.license) oDraft.value.license = normalizeLicense(oFile.sLicense)
   if (oFile?.sModelUrl && !oDraft.value.modelUrl?.trim()) oDraft.value.modelUrl = oFile.sModelUrl
   oDraft.value.plateIndex = oPlate.index
-  if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || `Placa ${oPlate.index}`
+  // A .3mf with no plate names (a plain one) still says what the model is
+  if (!oDraft.value.title.trim()) oDraft.value.title = oPlate.name || oFile?.sTitle || `Placa ${oPlate.index}`
   if (!Number(oDraft.value.minutes) && oPlate.iPredictedMinutes) oDraft.value.minutes = oPlate.iPredictedMinutes
   if (oDraft.value.usage.length === 0 && oPlate.aFilaments.length) {
     oDraft.value.usage = usageFromSlice(oPlate.aFilaments, oDataStore.oData?.filaments ?? [])

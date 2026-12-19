@@ -1,5 +1,33 @@
+import { strToU8, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { modelUrlOf } from './threemf'
+import { modelUrlOf, readThreeMf } from './threemf'
+
+/* A .3mf as a CAD or a model page writes it: the model, its package thumbnail and nothing else */
+const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), (sChar) => sChar.charCodeAt(0))
+const plainThreeMf = (): File => {
+  const aZip = zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    '_rels/.rels': strToU8('<Relationships/>'),
+    '3D/3dmodel.model': strToU8(
+      '<model unit="millimeter"><metadata name="Title">Muestra · Bisagra y alojamiento</metadata>' +
+        '<resources><object id="2" type="model" name="Bisagra y alojamiento"><mesh/></object></resources></model>',
+    ),
+    'Metadata/thumbnail.png': PNG,
+  })
+  return new File([aZip as BlobPart], 'Prueba_bisagra.3mf', { type: 'model/3mf' })
+}
+
+describe('a .3mf that does not come from Bambu Studio', () => {
+  it('takes its picture from the package thumbnail and names its only plate', async () => {
+    const oFile = await readThreeMf(plainThreeMf())
+    expect(oFile.sTitle).toBe('Muestra · Bisagra y alojamiento')
+    expect(oFile.aPlates).toHaveLength(1)
+    expect(oFile.aPlates[0].index).toBe(1)
+    expect(oFile.aPlates[0].objects).toEqual(['Bisagra y alojamiento'])
+    expect(oFile.aPlates[0].oImage?.size).toBe(PNG.length)
+    expect(oFile.aPlates[0].iPredictedMinutes).toBeUndefined() // not sliced: time and grams are typed in
+  })
+})
 
 describe('link of the model in the .3mf metadata', () => {
   it('takes a link to a model site and leaves image servers out', () => {
