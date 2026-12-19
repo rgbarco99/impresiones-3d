@@ -31,3 +31,8 @@ public/ocr
 
 # Python caches of the e2e scripts
 __pycache__
+
+# Fixtures with real data live in impresiones-3d-data/fixtures, never here
+scripts/fixtures/*
+!scripts/fixtures/modelo-makerworld.3mf
+scripts/test-plates.3mf

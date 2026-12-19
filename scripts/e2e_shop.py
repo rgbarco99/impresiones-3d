@@ -14,7 +14,7 @@ sys.argv = ['x', OUT]
 SCRIPTS = Path(__file__).resolve().parent
 exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 reset_shop_data(keep_cards=True)  # the steps count the quotes, cards and sales they create
-PHOTO = FIXTURES / 'foto-pieza.png'
+PHOTO = fixture('foto-pieza.png')
 
 # ── GitHub contents API for the inbox, over HTTP, on the same fake repo ──
 def blob_sha(content):

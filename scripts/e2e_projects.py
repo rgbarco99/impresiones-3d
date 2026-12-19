@@ -16,7 +16,7 @@ seed['data/gallery.json'] = json.dumps({'schemaVersion': 1, 'items': [{
     'title': 'Busto Spider-Man', 'printId': busto['id'], 'photos': [], 'showPrintTime': True, 'published': True}]})
 seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
-TEST_3MF = SCRIPTS / 'test-plates.3mf'
+TEST_3MF = fixture('test-plates.3mf')
 
 def data(name):
     return json.loads(gh.files('impresiones-3d-data')[f'data/{name}.json'])['items']

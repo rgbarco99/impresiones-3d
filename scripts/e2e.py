@@ -16,6 +16,15 @@ SCRIPTS = Path(__file__).resolve().parent
 FIXTURES = SCRIPTS / 'fixtures'
 APP = SCRIPTS.parent
 DATA_ROOT = Path(os.environ.get('IMPRESIONES_3D_DATA') or APP.parent / 'impresiones-3d-data')
+PRIVATE_FIXTURES = DATA_ROOT / 'fixtures'
+
+
+def fixture(sName: str) -> Path:
+    """A fixture file: the private data repo first, since fixtures with real data never
+    go to the public repo; scripts/fixtures only holds the ones that can be published."""
+    oPrivate, oPublic = PRIVATE_FIXTURES / sName, FIXTURES / sName
+    # Missing in both: name the private one, which is where it belongs
+    return oPublic if oPublic.exists() and not oPrivate.exists() else oPrivate
 
 class FakeGitHub:
     def __init__(self):

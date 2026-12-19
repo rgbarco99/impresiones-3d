@@ -86,7 +86,7 @@ with sync_playwright() as p:
     d = dialog(page)
     with page.expect_file_chooser() as fc:
         d.get_by_role('button', name='Datos del .3mf').click()
-    fc.value.set_files(FIXTURES / 'modelo-makerworld.3mf')
+    fc.value.set_files(fixture('modelo-makerworld.3mf'))
     d.get_by_text(re.compile('^Del .3mf:')).wait_for(timeout=15000)
     note = d.get_by_text(re.compile('^Del .3mf:')).inner_text()
     print('3mf info:', note)

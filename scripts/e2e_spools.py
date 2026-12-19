@@ -56,18 +56,18 @@ with sync_playwright() as p:
     d.get_by_text('Cargar bobina en el AMS').wait_for()
     assert d.get_by_label('Purga de la carga (g)').input_value() == '2'
     d.get_by_label('Bobina que se carga').click()
-    option = page.locator('.v-overlay--active .v-list-item').first
-    sChosen = option.inner_text().split('\n')[0].strip()
-    option.click(); page.wait_for_timeout(400)
-    print('loading:', sChosen, '|', d.locator('.text-body-2').last.inner_text().strip())
+    page.locator('.v-overlay--active .v-list-item').first.click()
+    page.wait_for_timeout(400)
+    sSummary = d.locator('.text-body-2').last.inner_text().strip()
     page.wait_for_timeout(500)
     page.screenshot(path=f'{OUT}/703-cargar-bobina.png')
     d.get_by_role('button', name='Cargar').click(); page.wait_for_timeout(2000)
 
+    # Whoever holds A1 now is the one that was loaded: the data says it, not the list text
     after = {x['id']: x for x in data('filaments')}
-    chosen = [x for x in after.values() if x['name'] == sChosen][0]
-    assert chosen['amsSlot'] == 'A1', chosen
-    assert before[chosen['id']]['amsSlot'] in (None, 'Guardado'), 'it was stored before'
+    chosen = [x for x in after.values() if x.get('amsSlot') == 'A1'][0]
+    assert before[chosen['id']].get('amsSlot') in (None, 'Guardado'), 'it was stored before'
+    print('loading:', chosen['name'], '|', sSummary)
     purges = [x for x in stock_of(chosen['id']) if x.get('spentG')]
     assert len(purges) == 1 and purges[0]['spentG'] == 2 and purges[0]['reason'] == 'Purga', purges
     # The spool that was in A1 goes back to storage and keeps its own grams

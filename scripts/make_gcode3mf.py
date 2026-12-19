@@ -1,10 +1,12 @@
 """Synthetic Bambu .gcode.3mf files for the e2e: a first slicing and a re-slice.
 Plate renders come from test-plates.3mf. Filament grams per metre: PLA 1.75 mm at 1.24 g/cm3."""
-import math, zipfile
+import math, os, zipfile
 from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
-FIXTURES = SCRIPTS / 'fixtures'
-SRC = zipfile.ZipFile(SCRIPTS / 'test-plates.3mf')
+# Same rule as the e2e scripts: the private data repo first
+PRIVATE = Path(os.environ.get('IMPRESIONES_3D_DATA') or SCRIPTS.parent.parent / 'impresiones-3d-data') / 'fixtures'
+FIXTURES = PRIVATE if PRIVATE.exists() else SCRIPTS / 'fixtures'
+SRC = zipfile.ZipFile(FIXTURES / 'test-plates.3mf')
 GPM = math.pi * 0.875 ** 2 * 1.24  # g per metre (mm2 * g/cm3 = g/m)
 COLORS = {1: ('#000000', 'GFA01'), 2: ('#FFFFFF', 'GFA01')}
 

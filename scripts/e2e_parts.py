@@ -10,7 +10,7 @@ DATA = DATA_ROOT / 'data'
 seed = {f'data/{p.name}': p.read_text(encoding='utf-8') for p in DATA.glob('*.json')}
 seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
-TEST_3MF = SCRIPTS / 'test-plates.3mf'
+TEST_3MF = fixture('test-plates.3mf')
 
 def data(name):
     return json.loads(gh.files('impresiones-3d-data')[f'data/{name}.json'])['items']

@@ -10,7 +10,7 @@ SCRIPTS = Path(__file__).resolve().parent
 exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 undo_real_orders()  # pieces as they were before real orders made parts for customers
 reset_shop_data()  # the steps count the quotes, cards and sales they create
-PIRANHA = FIXTURES / 'piranha.3mf'
+PIRANHA = fixture('piranha.3mf')
 
 def quotes():
     try: return data('quotes')

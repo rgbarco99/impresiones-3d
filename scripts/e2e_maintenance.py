@@ -45,7 +45,7 @@ def undo_real_orders():
 def use_gallery_fixture():
     """The cards the tests were written against (Rubén later moved the Busto card to his piece in parts), with
     their links to quotes that still exist."""
-    cards = json.loads((FIXTURES / 'gallery-e2e.json').read_text(encoding='utf-8'))
+    cards = json.loads(fixture('gallery-e2e.json').read_text(encoding='utf-8'))
     quotes = {q['id'] for q in json.loads(seed['data/quotes.json'])['items']}
     for card in cards['items']:
         if card.get('quoteId') not in quotes: card.pop('quoteId', None)
@@ -60,8 +60,8 @@ def reset_shop_data(keep_cards=False):
         seed[f'data/{name}.json'] = json.dumps({'schemaVersion': 1, 'items': []}, indent=2)
     if keep_cards:
         # The cards the shop tests were written against (Rubén later removed some from the real data)
-        fixture = FIXTURES / 'gallery-e2e.json'
-        cards = json.loads((fixture if fixture.exists() else ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
+        oCards = fixture('gallery-e2e.json')
+        cards = json.loads((oCards if oCards.exists() else ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
         for card in cards['items']:
             card['published'] = False
             for key in ('publishedHash', 'publishedAt', 'quoteId', 'privateCode', 'privateFor', 'unavailable'):

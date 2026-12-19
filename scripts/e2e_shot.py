@@ -7,7 +7,7 @@ OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 SCRIPTS = Path(__file__).resolve().parent
 exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
-SHOTS = FIXTURES / 'shots'
+SHOTS = fixture('shots')
 
 def copy_image(page, name):
     b64 = base64.b64encode(open(SHOTS / name, 'rb').read()).decode()
