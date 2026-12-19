@@ -323,6 +323,19 @@ const addCommission = () => {
 /* A commission of the catalogue: its piece is asked for with the details, and answered later */
 const oRequestItem = ref<ShopItem | null>(null)
 const iRequestQty = ref(1)
+/** Version of the inbox: from 8 it files the piece of a commission; before that it travels in the text. */
+const iInbox = ref(0)
+async function askInbox() {
+  const sEndpoint = oContent.value?.endpoint
+  if (oProps.bPreview || !sEndpoint || iInbox.value) return
+  try {
+    const oResponse = await fetch(`${sEndpoint}/salud`)
+    const oBody = (await oResponse.json()) as { version?: string }
+    iInbox.value = Math.max(1, Number(oBody.version ?? 1) || 1)
+  } catch {
+    /* no answer: the piece travels in the text, so the request is never left without it */
+  }
+}
 function openRequest(oItem: ShopItem, iQty = 1) {
   oRequestItem.value = oItem
   iRequestQty.value = Math.max(1, iQty)
@@ -333,6 +346,7 @@ function openRequest(oItem: ShopItem, iQty = 1) {
   bDetail.value = false
   bCommission.value = true
   void askSavedDetails()
+  void askInbox()
 }
 
 /* Request: the page of the piece and/or a description; one of the two is enough */
@@ -352,14 +366,18 @@ async function sendRequest() {
   if (!sEndpoint) return void (sRequestError.value = 'Las solicitudes aún no están activadas en esta tienda.')
   bRequestBusy.value = true
   try {
+    // Until the inbox files the piece by itself, it goes at the head of the text
+    const oItem = oRequestItem.value
+    const sPiece = oItem && iInbox.value < 8 ? `Encargo: ${iRequestQty.value} × ${oItem.title}` : ''
+    const sText = [sPiece, sRequestText.value.trim()].filter(Boolean).join('\n')
     const oRequest: PieceRequest = {
       code: sCode.value,
-      ...(oRequestItem.value
-        ? { itemId: oRequestItem.value.id, qty: iRequestQty.value, name: oForm.name.trim(), ...(oForm.phone.trim() ? { phone: oForm.phone.trim() } : {}) }
+      ...(oItem
+        ? { itemId: oItem.id, qty: iRequestQty.value, name: oForm.name.trim(), ...(oForm.phone.trim() ? { phone: oForm.phone.trim() } : {}) }
         : sRequestLink.value.trim()
           ? { link: normalizeLink(sRequestLink.value)! }
           : {}),
-      ...(sRequestText.value.trim() ? { text: sRequestText.value.trim() } : {}),
+      ...(sText ? { text: sText } : {}),
     }
     const oResponse = await fetch(`${sEndpoint}/solicitud`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(oRequest) })
     const oAnswer = (await oResponse.json().catch(() => ({}))) as { number?: string; error?: string }
@@ -451,6 +469,18 @@ const openCart = () => {
 /* Phone and address saved by the shop owner: the form may leave them empty and the inbox takes them.
    Only whether they exist and the last two digits of the phone reach this page. */
 const oSavedDetails = ref<SavedDetails>({})
+const bOtherPhone = ref(false)
+const bOtherAddress = ref(false)
+const bKeptPhone = computed(() => !!oSavedDetails.value.phoneEnd && !bOtherPhone.value)
+const bKeptAddress = computed(() => !!oSavedDetails.value.address && !bOtherAddress.value)
+const useOtherPhone = () => {
+  bOtherPhone.value = true
+  oForm.phone = ''
+}
+const useOtherAddress = () => {
+  bOtherAddress.value = true
+  oForm.address = ''
+}
 let bSavedAsked = false
 async function askSavedDetails() {
   const sEndpoint = oContent.value?.endpoint
@@ -473,9 +503,11 @@ watch(sStep, (sValue) => sValue === 'details' && void askSavedDetails())
 watch(sCode, () => {
   oSavedDetails.value = {}
   bSavedAsked = false
+  bOtherPhone.value = false
+  bOtherAddress.value = false
 })
-const bPhoneOk = computed(() => oForm.phone.replace(/\D/g, '').length >= 6 || (!oForm.phone.trim() && !!oSavedDetails.value.phoneEnd))
-const bAddressOk = computed(() => oForm.delivery === 'mano' || !!oForm.address.trim() || !!oSavedDetails.value.address)
+const bPhoneOk = computed(() => (bKeptPhone.value ? true : oForm.phone.replace(/\D/g, '').length >= 6))
+const bAddressOk = computed(() => oForm.delivery === 'mano' || bKeptAddress.value || !!oForm.address.trim())
 const bFormOk = computed(() => !!oForm.name.trim() && bPhoneOk.value && bAddressOk.value)
 
 async function send() {
@@ -774,15 +806,17 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
                 <p class="hint">Se prepara a medida: con estos datos se responde para concretarla. Nada se cobra todavía.</p>
                 <label class="label" for="request-name">Nombre</label>
                 <input id="request-name" v-model="oForm.name" class="field" autocomplete="name" />
-                <label class="label" for="request-phone">Teléfono</label>
-                <input
-                  id="request-phone"
-                  v-model="oForm.phone"
-                  class="field"
-                  type="tel"
-                  autocomplete="tel"
-                  :placeholder="oSavedDetails.phoneEnd ? `Guardado, acabado en ${oSavedDetails.phoneEnd}` : 'Para contestar la solicitud'"
-                />
+                <template v-if="bKeptPhone">
+                  <span class="label">Teléfono</span>
+                  <div class="kept">
+                    <span><v-icon :icon="mdiCheckCircle" size="16" />Se usa el teléfono que ya tenemos</span>
+                    <button type="button" class="link" @click="useOtherPhone">Usar otro</button>
+                  </div>
+                </template>
+                <template v-else>
+                  <label class="label" for="request-phone">Teléfono</label>
+                  <input id="request-phone" v-model="oForm.phone" class="field" type="tel" autocomplete="tel" placeholder="Para contestar la solicitud" />
+                </template>
                 <label class="label" for="request-text">Comentario</label>
                 <textarea id="request-text" v-model="sRequestText" class="field" rows="3" maxlength="1000" placeholder="Colores, tamaño, fecha, cualquier detalle" />
                 <p v-if="sRequestError" class="error" role="alert">{{ sRequestError }}</p>
@@ -802,7 +836,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
             </template>
           </div>
           <div v-if="sCommissionTab === 'request' && !oRequestSent" class="order__foot">
-            <button type="button" class="btn btn--gold btn--wide" :disabled="!bRequestOk || bRequestBusy" @click="sendRequest">{{ bRequestBusy ? 'Enviando…' : 'Enviar solicitud' }}</button>
+            <div class="order__actions">
+              <button type="button" class="btn btn--gold btn--wide" :disabled="!bRequestOk || bRequestBusy" @click="sendRequest">{{ bRequestBusy ? 'Enviando…' : 'Enviar solicitud' }}</button>
+            </div>
           </div>
         </div>
       </v-dialog>
@@ -912,26 +948,35 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
               <div v-else class="form">
                 <label class="label" for="shop-name">Nombre</label>
                 <input id="shop-name" v-model="oForm.name" class="field" autocomplete="name" />
-                <label class="label" for="shop-phone">Teléfono</label>
-                <input
-                  id="shop-phone"
-                  v-model="oForm.phone"
-                  class="field"
-                  type="tel"
-                  autocomplete="tel"
-                  :placeholder="oSavedDetails.phoneEnd ? `Guardado, acabado en ${oSavedDetails.phoneEnd}` : 'Para confirmar el pedido'"
-                  :aria-describedby="oSavedDetails.phoneEnd ? 'shop-phone-hint' : undefined"
-                />
-                <p v-if="oSavedDetails.phoneEnd" id="shop-phone-hint" class="hint">Vacío: se usa el teléfono guardado. Uno distinto solo vale para este pedido.</p>
+                <template v-if="bKeptPhone">
+                  <span class="label">Teléfono</span>
+                  <div class="kept">
+                    <span><v-icon :icon="mdiCheckCircle" size="16" />Se usa el teléfono que ya tenemos</span>
+                    <button type="button" class="link" @click="useOtherPhone">Usar otro</button>
+                  </div>
+                </template>
+                <template v-else>
+                  <label class="label" for="shop-phone">Teléfono</label>
+                  <input id="shop-phone" v-model="oForm.phone" class="field" type="tel" autocomplete="tel" placeholder="Para confirmar el pedido" />
+                </template>
                 <span class="label">Entrega</span>
                 <div class="choice" role="radiogroup" aria-label="Entrega">
                   <button type="button" role="radio" :aria-checked="oForm.delivery === 'mano'" :class="{ 'choice--on': oForm.delivery === 'mano' }" @click="oForm.delivery = 'mano'">En mano</button>
                   <button type="button" role="radio" :aria-checked="oForm.delivery === 'envio'" :class="{ 'choice--on': oForm.delivery === 'envio' }" @click="oForm.delivery = 'envio'">Envío</button>
                 </div>
                 <template v-if="oForm.delivery === 'envio'">
-                  <label class="label" for="shop-address">Dirección</label>
-                  <textarea id="shop-address" v-model="oForm.address" class="field" rows="2" autocomplete="street-address" :placeholder="oSavedDetails.address ? 'Guardada' : undefined" />
-                  <p class="hint">{{ oSavedDetails.address ? 'Vacío: se usa la dirección guardada. ' : '' }}El coste del envío se confirma aparte.</p>
+                  <template v-if="bKeptAddress">
+                    <span class="label">Dirección</span>
+                    <div class="kept">
+                      <span><v-icon :icon="mdiCheckCircle" size="16" />Se usa la dirección que ya tenemos</span>
+                      <button type="button" class="link" @click="useOtherAddress">Usar otra</button>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <label class="label" for="shop-address">Dirección</label>
+                    <textarea id="shop-address" v-model="oForm.address" class="field" rows="2" autocomplete="street-address" />
+                  </template>
+                  <p class="hint">El coste del envío se confirma aparte.</p>
                 </template>
                 <label class="label" for="shop-comment">Comentario</label>
                 <textarea id="shop-comment" v-model="oForm.comment" class="field" rows="3" placeholder="Colores, fecha, cualquier detalle" />
@@ -1765,6 +1810,9 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 .order__actions {
   display: flex;
   gap: 8px;
+}
+.order__foot .sum + .order__actions,
+.order__foot .error + .order__actions {
   margin-top: 14px;
 }
 .sent {
@@ -1910,6 +1958,28 @@ const sUnits = (iUnits: number) => (iUnits === 1 ? '1 pieza' : `${iUnits} piezas
 }
 .stepper--tight {
   margin-top: 8px;
+  width: max-content;
+}
+/* A detail already on file: it is used without showing it, or another one is typed */
+.kept {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f6f7f9;
+  font-size: 0.9375rem;
+}
+.kept span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kept .link {
+  flex: none;
 }
 .detail__note {
   margin-top: 10px;

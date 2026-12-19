@@ -116,6 +116,7 @@ try:
     page.get_by_role('button', name='Nuevo cliente').click()
     d = dialog(page)
     d.get_by_label('Nombre').fill('Laura Gómez')
+    d.get_by_label('Contacto').fill('600 11 22 33')  # phone on file: the shop uses it without showing it
     d.get_by_role('radio', name=re.compile('^T3')).click()
     d.get_by_role('button', name='Crear invitación').click()
     share_url = d.get_by_label('Enlace').input_value()
@@ -159,10 +160,16 @@ try:
     cpage.get_by_role('button', name='Solicitar por encargo').click()
     cpage.get_by_text('Solicitar por encargo').first.wait_for()
     assert cpage.get_by_role('button', name=re.compile('^Ver pedido')).count() == 0, 'the commission went to the cart'
-    cpage.get_by_label('Teléfono').fill('600 11 22 33')
-    cpage.get_by_label('Comentario').fill('En rojo y azul, para Reyes.')
+    # The phone on file is used without ever being shown; another one can be typed
+    cpage.get_by_text('Se usa el teléfono que ya tenemos').wait_for(timeout=15000)
+    assert '600' not in cpage.locator('.order').inner_text(), 'the saved phone reached the shop'
     cpage.wait_for_timeout(400)
     cpage.screenshot(path=f'{OUT}/724-solicitud-encargo.png')
+    cpage.get_by_role('button', name='Usar otro').click()
+    cpage.get_by_label('Teléfono').fill('611 99 88 77')
+    cpage.get_by_label('Comentario').fill('En rojo y azul, para Reyes.')
+    cpage.wait_for_timeout(400)
+    cpage.screenshot(path=f'{OUT}/724b-otro-telefono.png')
     cpage.get_by_role('button', name='Enviar solicitud').click()
     cpage.get_by_text('Solicitud enviada', exact=False).wait_for(timeout=15000)
     number = cpage.locator('.sent__number').inner_text()
@@ -176,7 +183,7 @@ try:
     assert oRequest['kind'] == 'request' and oRequest['number'] == number, oRequest
     assert oRequest['items'] == [{'itemId': card['id'], 'title': card['title'], 'qty': 2, 'unitPrice': 25}], oRequest['items']
     assert oRequest['total'] == 50 and oRequest['fee'] == 0, oRequest
-    assert oRequest['name'] == 'Laura' and oRequest['phone'] == '600 11 22 33' and oRequest['comment'] == 'En rojo y azul, para Reyes.', oRequest
+    assert oRequest['name'] == 'Laura' and oRequest['phone'] == '611 99 88 77' and oRequest['comment'] == 'En rojo y azul, para Reyes.', oRequest
     print('request stored:', {k: oRequest[k] for k in ('number', 'total', 'phone')})
 
     # «Tus pedidos»: la pieza con su foto y lo que costaría
