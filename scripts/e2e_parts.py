@@ -3,13 +3,14 @@ import json, re, sys
 from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e.py').read().split("with sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e.py').read_text(encoding='utf-8').split("with sync_playwright() as p:")[0])
 
-DATA = Path('/home/claude/impresiones-3d-data/data')
+DATA = DATA_ROOT / 'data'
 seed = {f'data/{p.name}': p.read_text(encoding='utf-8') for p in DATA.glob('*.json')}
 seed['README.md'] = '# data'
 gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
-TEST_3MF = '/home/claude/scripts/test-plates.3mf'
+TEST_3MF = SCRIPTS / 'test-plates.3mf'
 
 def data(name):
     return json.loads(gh.files('impresiones-3d-data')[f'data/{name}.json'])['items']

@@ -1,9 +1,11 @@
 """18/12: «Duplicar» in the editors — a single print and a piece in parts are copied as pending, of today, with
 the rates in force and no order; plates holding several pieces show their count in a circle in Proyectos."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 from datetime import date
 TODAY = date.today().isoformat()
 

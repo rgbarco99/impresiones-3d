@@ -2,13 +2,15 @@
 time, model + support, purge and spools by colour; Bambu Handy fills date, start, time, status and
 spools by AMS slot. OCR files are served by the app (dist/ocr)."""
 import base64, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
-SHOTS = '/home/claude/scripts/fixtures/shots'
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
+SHOTS = FIXTURES / 'shots'
 
 def copy_image(page, name):
-    b64 = base64.b64encode(open(f'{SHOTS}/{name}', 'rb').read()).decode()
+    b64 = base64.b64encode(open(SHOTS / name, 'rb').read()).decode()
     page.evaluate("""async (b64) => {
       const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]);

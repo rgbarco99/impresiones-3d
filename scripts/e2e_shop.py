@@ -6,14 +6,15 @@ retirada, y capturas en escritorio y móvil.
 12/12 01:00: estado «en línea» tras publicar, aceptar sin abrir el editor (venta de pedido en solo lectura),
 «Tus pedidos» en la tienda, rechazo con motivo visible para el cliente y borrado de pedidos."""
 import base64, hashlib, json, re, subprocess, sys, threading, time
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 reset_shop_data(keep_cards=True)  # the steps count the quotes, cards and sales they create
-PHOTO = '/home/claude/scripts/fixtures/foto-pieza.png'
-APP = '/home/claude/impresiones-3d'
+PHOTO = FIXTURES / 'foto-pieza.png'
 
 # ── GitHub contents API for the inbox, over HTTP, on the same fake repo ──
 def blob_sha(content):
@@ -46,7 +47,7 @@ class ContentsApi(BaseHTTPRequestHandler):
 
 contents = ThreadingHTTPServer(('127.0.0.1', 4280), ContentsApi)
 threading.Thread(target=contents.serve_forever, daemon=True).start()
-inbox = subprocess.Popen(['node', f'{APP}/scripts/worker_server.mjs', '4281', 'http://127.0.0.1:4280', 'http://localhost:4173'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+inbox = subprocess.Popen(['node', str(SCRIPTS / 'worker_server.mjs'), '4281', 'http://127.0.0.1:4280', 'http://localhost:4173'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 time.sleep(1.2)
 
 def shop_route(route):

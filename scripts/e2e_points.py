@@ -1,8 +1,10 @@
 """12/12 morning points: author and licence on the piece, ungroup or delete everything, units per order and
 units for sale in the calculator, «Impresora» in the price, and no «Cambios sin publicar» for what follows by itself."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 undo_real_orders()  # pieces as they were before real orders made parts for customers
 use_gallery_fixture()
 
@@ -84,7 +86,7 @@ with sync_playwright() as p:
     d = dialog(page)
     with page.expect_file_chooser() as fc:
         d.get_by_role('button', name='Datos del .3mf').click()
-    fc.value.set_files('/home/claude/scripts/fixtures/modelo-makerworld.3mf')
+    fc.value.set_files(FIXTURES / 'modelo-makerworld.3mf')
     d.get_by_text(re.compile('^Del .3mf:')).wait_for(timeout=15000)
     note = d.get_by_text(re.compile('^Del .3mf:')).inner_text()
     print('3mf info:', note)

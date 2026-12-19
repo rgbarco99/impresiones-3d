@@ -1,8 +1,10 @@
 """Every list search box: type, clear with the x button, no errors (the clear button sets the model to null)."""
 import sys, re
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 
 with sync_playwright() as p:
     browser = p.chromium.launch()

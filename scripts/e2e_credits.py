@@ -1,10 +1,12 @@
 """Author and licence: read from a MakerWorld .3mf in the gallery editor and in the print editor,
 remembered on the print and reused by another card with the same model link."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
-PIRANHA = '/home/claude/inspect/piranha.3mf'
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
+PIRANHA = FIXTURES / 'piranha.3mf'
 
 with sync_playwright() as p:
     browser = p.chromium.launch()

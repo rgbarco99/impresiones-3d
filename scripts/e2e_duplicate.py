@@ -1,9 +1,11 @@
 """12/12 evening: a new piece repeats another one — «Duplicar otra» copies its parts as pending
 (one per plate, from the last attempt that did not fail) with times, grams, spools and plate pictures."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 undo_real_orders()  # pieces as they were before real orders made parts for customers
 
 with sync_playwright() as p:

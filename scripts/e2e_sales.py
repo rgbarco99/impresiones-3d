@@ -2,9 +2,11 @@
 a piece in parts, extras and unpaid; alerts; marking paid and delivered; selling a quote as an order;
 repeating a sale as a gift; customers tab; statistics; phone layout."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 reset_shop_data()  # the steps count the quotes, cards and sales they create
 
 def coll(name):

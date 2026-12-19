@@ -2,10 +2,12 @@
 time is over, «Hecha» closes in one tap (date, spools, frozen rates) with undo and review; without
 spools it opens the editor; quick menu on the phone flags the finished one."""
 import re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
-V1 = '/home/claude/scripts/fixtures/Gato bicolor.gcode.3mf'
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
+V1 = FIXTURES / 'Gato bicolor.gcode.3mf'
 
 def prints(title):
     return [x for x in data('prints') if x['title'] == title]

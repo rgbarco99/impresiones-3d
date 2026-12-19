@@ -4,9 +4,10 @@ import json, re, sys
 from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
-V1 = '/home/claude/scripts/fixtures/Gato bicolor.gcode.3mf'
-V2 = '/home/claude/scripts/fixtures/Gato bicolor (1).gcode.3mf'
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
+V1 = FIXTURES / 'Gato bicolor.gcode.3mf'
+V2 = FIXTURES / 'Gato bicolor (1).gcode.3mf'
 
 with sync_playwright() as p:
     browser = p.chromium.launch()

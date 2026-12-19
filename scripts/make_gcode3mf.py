@@ -1,7 +1,10 @@
 """Synthetic Bambu .gcode.3mf files for the e2e: a first slicing and a re-slice.
 Plate renders come from test-plates.3mf. Filament grams per metre: PLA 1.75 mm at 1.24 g/cm3."""
 import math, zipfile
-SRC = zipfile.ZipFile('/home/claude/scripts/test-plates.3mf')
+from pathlib import Path
+SCRIPTS = Path(__file__).resolve().parent
+FIXTURES = SCRIPTS / 'fixtures'
+SRC = zipfile.ZipFile(SCRIPTS / 'test-plates.3mf')
 GPM = math.pi * 0.875 ** 2 * 1.24  # g per metre (mm2 * g/cm3 = g/m)
 COLORS = {1: ('#000000', 'GFA01'), 2: ('#FFFFFF', 'GFA01')}
 
@@ -74,11 +77,11 @@ def write(path, plates, names):
 BICOLOR = {1: {'model': 3000, 'support': 500, 'tower': 200}, 2: {'model': 1500, 'tower': 300, 'flush': 600}}
 v1 = {1: (95, BICOLOR, ['Gato cuerpo']), 2: (40, {1: {'model': 2000}}, ['Peana']), 3: (20, {2: {'model': 800}}, ['Ojo', 'Ojo'])}
 names1 = {1: 'Cuerpo bicolor', 2: 'Peana', 3: 'Ojos'}
-write('/home/claude/scripts/fixtures/Gato bicolor.gcode.3mf', v1, names1)
+write(FIXTURES / 'Gato bicolor.gcode.3mf', v1, names1)
 BICOLOR2 = {1: {'model': 2800, 'support': 300, 'tower': 150}, 2: {'model': 1500, 'tower': 250, 'flush': 450}}
 v2 = {1: (88, BICOLOR2, ['Gato cuerpo']), 2: (40, {1: {'model': 2000}}, ['Peana']), 4: (25, {2: {'model': 900}}, ['Bigotes'])}
 names2 = {1: 'Cuerpo bicolor', 2: 'Peana', 4: 'Bigotes'}
-write('/home/claude/scripts/fixtures/Gato bicolor (1).gcode.3mf', v2, names2)
+write(FIXTURES / 'Gato bicolor (1).gcode.3mf', v2, names2)
 model1 = (3000 + 500 + 1500) / 1000 * GPM
 purge1 = (200 + 300 + 600) / 1000 * GPM
 model2 = (2800 + 300 + 1500) / 1000 * GPM

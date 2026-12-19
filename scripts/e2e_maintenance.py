@@ -3,9 +3,10 @@ import json, re, sys
 from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 
-ROOT = Path('/home/claude/impresiones-3d-data')
+ROOT = DATA_ROOT
 import base64 as _b64
 BLANK_PNG = _b64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=')
 seed = {f'data/{p.name}': p.read_text(encoding='utf-8') for p in (ROOT / 'data').glob('*.json')}
@@ -44,7 +45,7 @@ def undo_real_orders():
 def use_gallery_fixture():
     """The cards the tests were written against (Rubén later moved the Busto card to his piece in parts), with
     their links to quotes that still exist."""
-    cards = json.loads(Path('/home/claude/scripts/fixtures/gallery-e2e.json').read_text(encoding='utf-8'))
+    cards = json.loads((FIXTURES / 'gallery-e2e.json').read_text(encoding='utf-8'))
     quotes = {q['id'] for q in json.loads(seed['data/quotes.json'])['items']}
     for card in cards['items']:
         if card.get('quoteId') not in quotes: card.pop('quoteId', None)
@@ -59,7 +60,7 @@ def reset_shop_data(keep_cards=False):
         seed[f'data/{name}.json'] = json.dumps({'schemaVersion': 1, 'items': []}, indent=2)
     if keep_cards:
         # The cards the shop tests were written against (Rubén later removed some from the real data)
-        fixture = Path('/home/claude/scripts/fixtures/gallery-e2e.json')
+        fixture = FIXTURES / 'gallery-e2e.json'
         cards = json.loads((fixture if fixture.exists() else ROOT / 'data' / 'gallery.json').read_text(encoding='utf-8'))
         for card in cards['items']:
             card['published'] = False

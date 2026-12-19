@@ -2,9 +2,11 @@
 used elsewhere brings author and licence, a MakerWorld link without them says where they come from;
 «Pegar imagen» and Ctrl+V store a copied picture with the data; no MakerWorld hint under the address."""
 import re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 
 PNG_JS = """async () => {
   const c = document.createElement('canvas'); c.width = 320; c.height = 200;

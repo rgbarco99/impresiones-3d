@@ -3,12 +3,14 @@ hands-on time, prices per tier with order fee and hourly value, breakdown ladder
 quote saved (double click included) and sold, pricing rules with live preview, .3mf with plate pictures,
 typed values, print editor link, phone layout."""
 import json, re, sys
+from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
-exec(open('/home/claude/scripts/e2e_maintenance.py').read().split("\nwith sync_playwright() as p:")[0])
+SCRIPTS = Path(__file__).resolve().parent
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 undo_real_orders()  # pieces as they were before real orders made parts for customers
 reset_shop_data()  # the steps count the quotes, cards and sales they create
-PIRANHA = '/home/claude/inspect/piranha.3mf'
+PIRANHA = FIXTURES / 'piranha.3mf'
 
 def quotes():
     try: return data('quotes')

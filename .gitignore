@@ -28,3 +28,6 @@ worker/dist
 
 # OCR engine copied from node_modules by scripts/copy-ocr.mjs
 public/ocr
+
+# Python caches of the e2e scripts
+__pycache__

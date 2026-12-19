@@ -1,13 +1,21 @@
 """End-to-end check of phase 0 against an in-memory fake of the GitHub API.
 Covers: first-run setup, data repo initialization, settings save (one commit),
 login on a second device with the published encrypted config, wrong password."""
-import base64, json, re, sys
+import base64, json, os, re, sys
+from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 
 BASE = 'http://localhost:4173/impresiones-3d/'
 OUT = sys.argv[1]
 OWNER = 'rgbarco99'
+
+# Paths are taken from this script's own location, so the tests run from any checkout.
+# IMPRESIONES_3D_DATA overrides where the private data repo sits (default: next to the app repo).
+SCRIPTS = Path(__file__).resolve().parent
+FIXTURES = SCRIPTS / 'fixtures'
+APP = SCRIPTS.parent
+DATA_ROOT = Path(os.environ.get('IMPRESIONES_3D_DATA') or APP.parent / 'impresiones-3d-data')
 
 class FakeGitHub:
     def __init__(self):
