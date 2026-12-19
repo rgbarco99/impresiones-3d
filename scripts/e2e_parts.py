@@ -1,41 +1,37 @@
-"""Prints in parts, plate images from a .3mf, colours and the model link, on the fake GitHub."""
+"""Impresiones por partes: la pieza se despliega en sus partes y sus importes cuadran, la imagen de
+una parte sale de la placa de un .3mf, «Añadir partes» trae tiempo y gramos del fichero laminado, y
+el enlace del modelo se abre. Las cifras salen de los datos y del .3mf, nunca escritas a mano."""
 import json, re, sys
 from pathlib import Path
 OUT = sys.argv[1]
 sys.argv = ['x', OUT]
 SCRIPTS = Path(__file__).resolve().parent
-exec((SCRIPTS / 'e2e.py').read_text(encoding='utf-8').split("with sync_playwright() as p:")[0])
+exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
+undo_real_orders()  # pieces as they were before real orders made parts for customers
 
-DATA = DATA_ROOT / 'data'
-seed = {f'data/{p.name}': p.read_text(encoding='utf-8') for p in DATA.glob('*.json')}
-seed['README.md'] = '# data'
-gh.heads['impresiones-3d-data'] = gh._new_commit(seed, None)
-TEST_3MF = fixture('test-plates.3mf')
+PLATES_3MF = fixture('test-plates.3mf')          # Bambu Studio project: plates and renders, without slicing
+SLICED_3MF = fixture('Gato bicolor.gcode.3mf')   # sliced: time, grams and colours of each plate
+for oFile in (PLATES_3MF, SLICED_3MF):
+    assert oFile.exists(), f'falta el fixture {oFile}'
+aPlates, aSliced = plates_of(PLATES_3MF), plates_of(SLICED_3MF)
 
-def data(name):
-    return json.loads(gh.files('impresiones-3d-data')[f'data/{name}.json'])['items']
 
-def login(page, first):
-    page.goto(BASE)
-    if first:
-        page.get_by_text('Configuración inicial').wait_for()
-        page.get_by_label('Contraseña de la app (mín. 12)').fill('contraseña-de-prueba-1')
-        page.get_by_label('Repetir contraseña').fill('contraseña-de-prueba-1')
-        page.get_by_label('Token de GitHub').fill('github_pat_TEST')
-        page.get_by_role('button', name='Configurar').click()
-    else:
-        page.get_by_text('Acceso con contraseña').wait_for()
-        page.get_by_label('Contraseña', exact=True).fill('contraseña-de-prueba-1')
-        page.get_by_role('button', name='Entrar').click()
-    page.get_by_text('Parámetros vigentes').wait_for(timeout=20000)
+def euros(sText):
+    return round(float(re.sub(r'[^\d,]', '', sText).replace(',', '.') or 0), 2)
 
-def context(browser, w, h, scheme='dark'):
-    ctx = browser.new_context(viewport={'width': w, 'height': h}, device_scale_factor=2 if w < 600 else 1,
-                              service_workers='block', locale='es-ES', color_scheme=scheme)
-    ctx.route('https://api.github.com/**', github_route)
-    ctx.route(re.compile(r'.*/config/auth\.json.*'), auth_route)
-    ctx.route('https://makerworld.com/**', lambda r: r.fulfill(status=200, body='<html>mw</html>', content_type='text/html'))
-    return ctx
+
+def column(page, sTitle):
+    """1-based position of a column of the prints table, so the cells are read by name."""
+    oHeads = page.locator('.prints-table thead th')
+    for iIndex in range(oHeads.count()):
+        if oHeads.nth(iIndex).inner_text().strip() == sTitle:
+            return iIndex + 1
+    raise AssertionError(f'no hay columna «{sTitle}»')
+
+
+def parts_of(project_id):
+    return [x for x in data('prints') if x.get('projectId') == project_id]
+
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
@@ -43,105 +39,116 @@ with sync_playwright() as p:
     page = ctx.new_page(); watch(page, 'desk')
     login(page, True)
 
-    # 1. Print in parts: one row, unfolds into its parts
+    # 1. A piece in parts is one row that unfolds, and its figures add up
+    aPieces = [x for x in data('projects') if len(parts_of(x['id'])) >= 2]
+    piece = sorted(aPieces, key=lambda x: (x['units'] > 1, len(parts_of(x['id']))), reverse=True)[0]
+    aTitles = [x['title'] for x in parts_of(piece['id'])]
     page.goto(BASE + '#/impresiones')
-    page.get_by_text('Soporte mando PS5 GTA VI').first.wait_for()
-    page.get_by_role('button', name='Desplegar partes').first.click()
-    page.locator('tr.part-row').filter(has_text='Bases').wait_for()
+    row = page.locator('tr').filter(has_text=piece['name']).first
+    row.wait_for(timeout=20000)
+    row.get_by_role('button', name='Desplegar partes').click()
+    page.locator('tr.part-row').filter(has_text=aTitles[0]).first.wait_for(timeout=10000)
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/20-partes-tabla.png')
-    body = page.inner_text('body')
-    assert '8,89' in body, 'piece total (6,70 + 2,19) not shown'
-    assert '2,22' in body, 'cost per complete stand not shown'
-    print('parts: PS5 stand is one row, 8,89 € total, 2,22 € per stand, unfolds into Bases and Logos')
+    iTotal, iPerUnit = column(page, 'Coste total'), column(page, '€ / ud')
+    fPiece = euros(row.locator(f'td:nth-child({iTotal})').inner_text())
+    aRows = [page.locator('tr.part-row').filter(has_text=sTitle).first for sTitle in aTitles]
+    fParts = round(sum(euros(oRow.locator(f'td:nth-child({iTotal})').inner_text()) for oRow in aRows), 2)
+    fUnit = euros(row.locator(f'td:nth-child({iPerUnit})').inner_text())
+    print(f'«{piece["name"]}»: {fPiece} € = {fParts} € de {len(aTitles)} partes | {fUnit} € por pieza ({piece["units"]} uds)')
+    assert abs(fPiece - fParts) <= 0.02, (fPiece, fParts)
+    assert abs(fUnit - fPiece / piece['units']) <= 0.02, (fUnit, fPiece, piece['units'])
 
-    # 2. Piece editor
-    page.get_by_text('Soporte mando PS5 GTA VI').first.click()
-    page.get_by_text('Partes desde .3mf').wait_for()
+    # 2. The piece editor, with one row per part
+    page.get_by_text(piece['name']).first.click()
+    d = dialog(page)
+    d.get_by_text('Partes').first.wait_for()
+    assert d.locator('.part').count() == len(aTitles), d.locator('.part').count()
     page.wait_for_timeout(500)
     page.screenshot(path=f'{OUT}/21-partes-editor.png')
 
-    # 3. Plate image for a part from a .3mf
-    page.locator('.part').filter(has_text='Bases').click()
-    page.get_by_text('Parte de «Soporte mando PS5 GTA VI»').wait_for()
-    with page.expect_file_chooser() as fc:
+    # 3. The picture of a part, from a plate of a .3mf
+    oPlate = [x for x in aPlates if x['name']][-1]  # a named plate, so the label is recognisable
+    part = parts_of(piece['id'])[0]
+    d.locator('.part').filter(has_text=part['title']).first.click()
+    page.get_by_text(f'Parte de «{piece["name"]}»').wait_for()
+    with page.expect_file_chooser() as oChooser:
         page.get_by_role('button', name='Placa del .3mf').last.click()
-    fc.value.set_files(TEST_3MF)
-    page.wait_for_timeout(1500); page.screenshot(path=f'{OUT}/22-debug.png'); page.get_by_text('Placa 7 · Leaf Parts 1').wait_for(timeout=20000)
+    oChooser.value.set_files(PLATES_3MF)
+    page.get_by_text(oPlate['label']).wait_for(timeout=30000)
     page.wait_for_timeout(500)
     page.screenshot(path=f'{OUT}/22-placas.png')
-    page.get_by_text('Placa 7 · Leaf Parts 1').click()
+    page.get_by_text(oPlate['label']).click()
     page.get_by_text('Imagen guardada junto a los datos').wait_for(timeout=15000)
     page.wait_for_timeout(500)
     page.screenshot(path=f'{OUT}/23-parte-con-placa.png')
     page.get_by_role('button', name='Guardar').last.click()
     page.wait_for_timeout(3000)
-    bases = [x for x in data('prints') if x['title'] == 'Bases'][0]
+    stored = [x for x in data('prints') if x['id'] == part['id']][0]
     files = gh.files('impresiones-3d-data')
-    assert bases['photo'].startswith('photos/') and bases['plateIndex'] == 7, bases
-    assert bases['photo'] in files and isinstance(files[bases['photo']], bytes) and len(files[bases['photo']]) > 1000, 'image not committed'
-    print(f"plate image: committed as {bases['photo']} ({len(files[bases['photo']])} bytes) with plateIndex 7")
-
-    # 4. New piece with parts from a .3mf (2 plates)
+    assert stored['plateIndex'] == oPlate['index'] and stored['photo'].startswith('photos/'), stored
+    assert stored['photo'] in files and len(files[stored['photo']]) > 1000, 'la imagen no se ha subido'
+    print(f"imagen de placa: {stored['photo']} ({len(files[stored['photo']])} bytes), placa {stored['plateIndex']}")
     page.get_by_role('button', name='Cancelar').last.click()
-    page.wait_for_timeout(400)
-    page.get_by_role('button', name='Por partes').click()
-    page.get_by_text('Nueva pieza por partes').click()
-    page.locator('.v-overlay--active .v-card').last.get_by_placeholder('Nombre de la pieza').fill('Piranha Plant')
-    with page.expect_file_chooser() as fc:
-        page.get_by_role('button', name='Partes desde .3mf').click()
-    fc.value.set_files(TEST_3MF)
-    page.get_by_text('Placa 1 · Head Upper').wait_for(timeout=20000)
-    # keep only plates 1 and 2
-    for i in range(3, 18):
-        tile = page.locator('.plate').filter(has_text=re.compile(rf'^Placa {i} '))
-        if tile.count():
-            tile.first.click()
-    page.get_by_role('button', name='Añadir 2 partes').click()
-    page.locator('.part').filter(has_text='Head Upper').wait_for(timeout=20000)
-    page.wait_for_timeout(2500)
-    page.screenshot(path=f'{OUT}/24-pieza-nueva.png')
-    piranha = [x for x in data('projects') if x['name'] == 'Piranha Plant']
-    parts = [x for x in data('prints') if piranha and x.get('projectId') == piranha[0]['id']]
-    assert len(parts) == 2 and all(x['status'] == 'Pendiente' and x['photo'].startswith('photos/') for x in parts), parts
-    assert sorted(x['minutes'] for x in parts) == sorted([round(21233 / 60), round(15099 / 60)]), [x['minutes'] for x in parts]
-    print('new piece: 2 pending parts with plate images and predicted minutes')
-    page.get_by_role('button', name='Guardar').last.click()
     page.wait_for_timeout(600)
 
-    # 5. Model link opens; colours show swatches
-    page.get_by_text('Pokéball 1:1').click()
+    # 4. A new piece takes its parts from a sliced .3mf: one per plate, with time and grams
+    aKeep = aSliced[:2]
+    page.get_by_role('button', name='Por partes').click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Nueva pieza por partes').click()
+    d = dialog(page)
+    d.get_by_placeholder('Nombre de la pieza').fill('Pieza de prueba')
+    with page.expect_file_chooser() as oChooser:
+        d.get_by_role('button', name='Añadir partes').click()
+    oChooser.value.set_files(SLICED_3MF)
+    page.get_by_text(aSliced[0]['label']).wait_for(timeout=30000)
+    for oDrop in aSliced[len(aKeep):]:
+        page.locator('.plate').filter(has_text=oDrop['label']).first.click()
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/24-placas-elegidas.png')
+    page.get_by_role('button', name=f'Añadir {len(aKeep)} partes').click()
+    d = dialog(page)
+    d.locator('.part').filter(has_text=aKeep[0]['name']).wait_for(timeout=30000)
+    page.wait_for_timeout(2000)
+    page.screenshot(path=f'{OUT}/25-pieza-nueva.png')
+    new = [x for x in data('projects') if x['name'] == 'Pieza de prueba'][0]
+    aNew = sorted(parts_of(new['id']), key=lambda x: x['plateIndex'])
+    assert [x['plateIndex'] for x in aNew] == [x['index'] for x in aKeep], aNew
+    assert [x['minutes'] for x in aNew] == [x['minutes'] for x in aKeep], [x['minutes'] for x in aNew]
+    assert all(x['status'] == 'Pendiente' and x['photo'].startswith('photos/') for x in aNew), aNew
+    for oPart, oFrom in zip(aNew, aKeep):
+        fGrams = sum(u['grams'] for u in oPart['usage'])
+        assert abs(fGrams - sum(f['grams'] for f in oFrom['filaments'])) < 0.02, (oPart['title'], fGrams)
+    print('pieza nueva:', [(x['title'], x['minutes'], round(sum(u['grams'] for u in x['usage']), 2)) for x in aNew])
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(1500)
+
+    # 5. The model link opens in a new tab (the colours of a print come from its spools now)
+    linked = [x for x in data('prints') if x.get('modelUrl') and not x.get('projectId')][0]
+    page.get_by_text(linked['title']).first.click()
     page.get_by_text('Modelo y notas').wait_for()
     with ctx.expect_page(timeout=5000) as oPopup:
-        page.locator('.v-overlay--active .v-card').last.get_by_role('button', name='Abrir enlace').click()
-    assert 'makerworld.com' in oPopup.value.url
+        dialog(page).get_by_role('button', name='Abrir enlace').click()
+    assert oPopup.value.url.startswith(linked['modelUrl'][:30]), oPopup.value.url
     oPopup.value.close()
-    page.locator('.v-overlay--active .v-card').last.get_by_label('Colores', exact=True).click()
-    page.get_by_role('option').first.wait_for()
     page.wait_for_timeout(400)
-    page.screenshot(path=f'{OUT}/25-colores.png')
-    page.keyboard.press('Escape')
-    print('model link: opens in a new tab')
+    page.screenshot(path=f'{OUT}/26-modelo-y-notas.png')
+    print(f'enlace del modelo: «{linked["title"]}» se abre en otra pestaña')
     page.get_by_role('button', name='Cancelar').last.click()
-
-    page.goto(BASE + '#/filamentos')
-    page.get_by_text('Cargado en la impresora').wait_for()
-    page.wait_for_timeout(600)
-    page.screenshot(path=f'{OUT}/26-filamentos.png')
     ctx.close()
 
-    # 6. Second device: the plate image comes from the repo
+    # 6. Second device: the plate pictures come from the repo
     phone = context(browser, 390, 844)
     pg = phone.new_page(); watch(pg, 'phone')
     login(pg, False)
     pg.goto(BASE + '#/impresiones')
-    pg.get_by_text('Soporte mando PS5 GTA VI').first.wait_for()
+    pg.get_by_text(piece['name']).first.wait_for(timeout=20000)
     pg.get_by_role('button', name='Desplegar partes').first.click()
-    pg.wait_for_timeout(1200)
+    pg.wait_for_timeout(1500)
     pg.screenshot(path=f'{OUT}/27-partes-movil.png')
-    loaded = pg.evaluate("Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 0).length")
-    assert loaded >= 1, 'plate image not loaded on second device'
-    print(f'second device: {loaded} repo images loaded')
+    iLoaded = pg.evaluate("Array.from(document.images).filter(i => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 0).length")
+    assert iLoaded >= 1, 'no se ha cargado ninguna imagen del repo'
+    print(f'segundo dispositivo: {iLoaded} imágenes del repo')
     browser.close()
 
 print('console errors:', [e for e in errors if '404' not in e and 'TUNNEL' not in e] or 'none')

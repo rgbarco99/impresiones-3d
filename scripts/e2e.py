@@ -36,6 +36,40 @@ def model_credits(oPath: Path):
     return sDesigner, sLicense
 
 
+def plates_of(oPath: Path):
+    """Plates of a .3mf as lib/threemf.ts reads them: number, name, label shown in the picker,
+    predicted minutes and grams (0 when the file is not sliced). The tests take their figures
+    from the file that is dropped in, so changing a fixture does not break them."""
+    import zipfile
+    with zipfile.ZipFile(oPath) as oZip:
+        aNames = oZip.namelist()
+        read = lambda sName: oZip.read(sName).decode('utf-8', 'replace') if sName in aNames else ''
+        sSettings, sSlice = read('Metadata/model_settings.config'), read('Metadata/slice_info.config')
+    mPlates = {}
+    def plate_at(iIndex):
+        return mPlates.setdefault(iIndex, {'index': iIndex, 'name': '', 'minutes': 0, 'grams': 0.0, 'filaments': []})
+    for sBlock in re.findall(r'<plate>(.*?)</plate>', sSettings, re.S):
+        oId = re.search(r'key="plater_id" value="(\d+)"', sBlock)
+        oName = re.search(r'key="plater_name" value="([^"]*)"', sBlock)
+        if oId:
+            plate_at(int(oId.group(1)))['name'] = (oName.group(1) if oName else '').strip()
+    for sBlock in re.findall(r'<plate>(.*?)</plate>', sSlice, re.S):
+        oId = re.search(r'key="index" value="(\d+)"', sBlock)
+        if not oId:
+            continue
+        oPlate = plate_at(int(oId.group(1)))
+        oSeconds = re.search(r'key="prediction" value="(\d+)"', sBlock)
+        oWeight = re.search(r'key="weight" value="([\d.]+)"', sBlock)
+        oPlate['minutes'] = round(int(oSeconds.group(1)) / 60) if oSeconds else 0
+        oPlate['grams'] = float(oWeight.group(1)) if oWeight else 0.0
+        oPlate['filaments'] = [{'color': sColor.upper()[:7], 'grams': float(sGrams)}
+                               for sColor, sGrams in re.findall(r'<filament [^>]*color="([^"]*)"[^>]*used_g="([\d.]+)"', sBlock)]
+    for oPlate in mPlates.values():
+        # plateLabel() in lib/threemf.ts
+        oPlate['label'] = f"Placa {oPlate['index']} · {oPlate['name']}" if oPlate['name'] else f"Placa {oPlate['index']}"
+    return [mPlates[iIndex] for iIndex in sorted(mPlates)]
+
+
 def fixture(sName: str) -> Path:
     """A fixture file: the private data repo first, since fixtures with real data never
     go to the public repo; scripts/fixtures only holds the ones that can be published."""
