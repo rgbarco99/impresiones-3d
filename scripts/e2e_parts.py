@@ -60,13 +60,19 @@ with sync_playwright() as p:
     assert abs(fPiece - fParts) <= 0.02, (fPiece, fParts)
     assert abs(fUnit - fPiece / piece['units']) <= 0.02, (fUnit, fPiece, piece['units'])
 
-    # 2. The piece editor, with one row per part
+    # 2. The piece editor opens with the parts folded, and unfolds into one row per part
     page.get_by_text(piece['name']).first.click()
     d = dialog(page)
-    d.get_by_text('Partes').first.wait_for()
+    d.locator('.parts-toggle').wait_for(timeout=20000)
+    assert d.locator('.part').count() == 0, 'the parts must open folded'
+    assert d.get_by_label('Piezas completas').is_visible(), 'the rest of the editor is in sight'
+    page.wait_for_timeout(500)
+    page.screenshot(path=f'{OUT}/21-partes-plegadas.png')
+    show_parts(d)
     assert d.locator('.part').count() == len(aTitles), d.locator('.part').count()
     page.wait_for_timeout(500)
-    page.screenshot(path=f'{OUT}/21-partes-editor.png')
+    page.screenshot(path=f'{OUT}/21b-partes-editor.png')
+    print('piece editor: folded on opening,', len(aTitles), 'parts once unfolded')
 
     # 3. The picture of a part, from a plate of a .3mf
     oPlate = [x for x in aPlates if x['name']][-1]  # a named plate, so the label is recognisable

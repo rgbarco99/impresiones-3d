@@ -4,6 +4,8 @@ import { useOpenGuard } from '../composables/useOpenGuard'
    colours, notes, picture) and its parts, each one a regular print. Parts are
    saved as they are edited; the piece is saved with Guardar. */
 import {
+  mdiChevronDown,
+  mdiChevronUp,
   mdiCubeOutline,
   mdiClose,
   mdiContentCopy,
@@ -58,6 +60,8 @@ const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
 const sError = ref('')
 const bConfirm = ref(false)
 const sDuplicated = ref('') // notice after «Duplicar»: the editor now shows the copy
+// The parts start folded: a piece with many plates would bury the rest of the editor
+const bParts = ref(false)
 
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
@@ -75,6 +79,7 @@ watch(bOpen, (bIsOpen) => {
   sError.value = ''
   bConfirm.value = false
   sDuplicated.value = ''
+  bParts.value = false
 })
 
 /* ── Parts and figures ──────────────────────────────────────────────── */
@@ -99,6 +104,8 @@ const sProgress = computed(() => {
   if (iFailed) aBits.push(iFailed === 1 ? '1 intento fallido' : `${iFailed} intentos fallidos`)
   return aBits.join(', ')
 })
+/** A piece with no parts shows the hint instead of the fold: there is nothing to hide. */
+const bShowParts = computed(() => bParts.value || aParts.value.length === 0)
 
 
 /* ── Saving the piece ───────────────────────────────────────────────── */
@@ -161,6 +168,7 @@ const addPart = async () => {
   if (!oProject) return
   oPart.value = null
   oPartDefaults.value = { projectId: oProject.id, status: 'Pendiente', modelUrl: oProject.modelUrl, units: 1 }
+  bParts.value = true
   bPartDialog.value = true
 }
 
@@ -169,7 +177,9 @@ const bGroup = ref(false)
 const oGroupTarget = ref<Project | null>(null)
 const addExisting = async () => {
   oGroupTarget.value = await persist()
-  if (oGroupTarget.value) bGroup.value = true
+  if (!oGroupTarget.value) return
+  bParts.value = true
+  bGroup.value = true
 }
 
 /* ── One part: deleted, or taken out as a print of its own ──────────── */
@@ -259,6 +269,7 @@ async function duplicateFrom() {
       await persist()
     }
     for (const oCopy of aCopies) await oDataStore.upsert('prints', oCopy)
+    bParts.value = true
     bDuplicate.value = false
   } catch (oError) {
     sError.value = oError instanceof Error ? oError.message : String(oError)
@@ -281,6 +292,7 @@ async function duplicateThis() {
     for (const oCopy of aCopies) await oDataStore.upsert('prints', oCopy)
     oDraft.value = cloneRecord(oPiece)
     oDraft.value.colors ??= []
+    bParts.value = true
     sError.value = ''
     bConfirm.value = false
     sDuplicated.value = `Copia creada con ${aCopies.length === 1 ? 'su parte pendiente' : `sus ${aCopies.length} partes pendientes`}, fecha de hoy y las tarifas actuales; esta es la copia.`
@@ -414,6 +426,7 @@ async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
         }),
       )
     }
+    bParts.value = true
   } catch (oError) {
     sError.value = oError instanceof Error ? oError.message : String(oError)
   } finally {
@@ -537,8 +550,12 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
             <!-- Parts -->
             <section class="form-section">
               <div class="form-section__title flex-wrap">
-                <v-icon :icon="mdiPuzzleOutline" size="20" color="primary" />Partes
-                <span v-if="aParts.length" class="text-body-2 text-medium-emphasis font-weight-regular">{{ sProgress }}</span>
+                <v-icon :icon="mdiPuzzleOutline" size="20" color="primary" />
+                <button v-if="aParts.length" type="button" class="parts-toggle" :aria-expanded="bParts" @click="bParts = !bParts">
+                  Partes<span class="text-body-2 text-medium-emphasis font-weight-regular ms-2">{{ sProgress }}</span>
+                  <v-icon :icon="bParts ? mdiChevronUp : mdiChevronDown" size="20" class="ms-1" />
+                </button>
+                <template v-else>Partes</template>
                 <div v-if="!xs" class="d-flex flex-wrap ga-2 ms-auto">
                   <v-btn v-if="!aParts.length" size="small" variant="text" :prepend-icon="mdiContentCopy" @click="openDuplicate">Duplicar otra</v-btn>
                   <v-btn size="small" variant="text" :prepend-icon="mdiLinkVariantPlus" @click="addExisting">Añadir ya hechas</v-btn>
@@ -563,6 +580,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
               </div>
               <input ref="oModelInput" type="file" accept=".3mf" hidden @change="onModelInput" />
               <input ref="oReimportInput" type="file" accept=".3mf" hidden @change="onReimportInput" />
+              <template v-if="bShowParts">
               <div v-for="oSelected in aParts" :key="oSelected.id" class="part" :class="`part--${PRINT_STATUS_COLOR[oSelected.status]}`" role="button" tabindex="0" @click="editPart(oSelected)" @keydown.enter="editPart(oSelected)">
                 <span class="part__thumb">
                   <PrintThumb :o-print="oSelected" :i-size="xs ? 48 : 64" b-zoom />
@@ -593,6 +611,7 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
               <div v-if="aParts.length === 0" class="empty-parts text-body-2 text-medium-emphasis">
                 Sin partes. «Añadir partes» crea una parte por placa del .3mf, con su imagen y su tiempo; «Duplicar otra» copia como pendientes las partes de otra pieza o impresión; «Añadir ya hechas» agrupa impresiones ya registradas.
               </div>
+              </template>
             </section>
 
             <section class="form-section">
@@ -776,6 +795,22 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
 </template>
 
 <style scoped>
+/* The «Partes» heading is the fold toggle: name, progress and chevron in one */
+.parts-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.parts-toggle:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 3px;
+}
 .units-field--warn :deep(.v-messages) {
   color: rgb(var(--v-theme-warning));
   opacity: 1;

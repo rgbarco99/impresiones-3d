@@ -89,6 +89,14 @@ def context(browser, w, h, scheme='dark'):
 def dialog(page):
     return page.locator('.v-overlay--active .v-card').last
 
+def show_parts(d):
+    """The parts of a piece come folded in its editor: unfolds them and waits for the list."""
+    oToggle = d.locator('.parts-toggle')
+    oToggle.wait_for(timeout=20000)
+    if oToggle.get_attribute('aria-expanded') != 'true':
+        oToggle.click()
+    d.locator('.part').first.wait_for(timeout=10000)
+
 def login(page, first):
     page.goto(BASE)
     if first:

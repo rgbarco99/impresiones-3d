@@ -19,7 +19,7 @@ with sync_playwright() as p:
     page.goto(BASE + '#/proyectos')
     page.get_by_role('button', name='Nueva por partes').click()
     with page.expect_file_chooser() as fc:
-        dialog(page).get_by_role('button', name='Partes desde .3mf').click()
+        dialog(page).get_by_role('button', name='Añadir partes').click()
     fc.value.set_files(V1)
     page.get_by_text('Placa 1 · Cuerpo bicolor').wait_for(timeout=20000)
     page.get_by_text('Fichero laminado: del G-code se separan').wait_for()
@@ -49,7 +49,7 @@ with sync_playwright() as p:
     card.get_by_role('button', name='Editar pieza').click()
     dialog(page).get_by_text('Partes', exact=True).wait_for()
     with page.expect_file_chooser() as fc:
-        dialog(page).get_by_role('button', name='Partes desde .3mf').click()
+        dialog(page).get_by_role('button', name='Añadir partes').click()
     fc.value.set_files(V2)
     page.get_by_text('Actualizar desde .3mf').last.wait_for()
     page.get_by_text('Se comparan las placas', exact=False).count()

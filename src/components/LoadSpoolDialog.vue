@@ -2,7 +2,8 @@
 /* Loading a spool into an AMS slot (or the auxiliary feed): the spool that was
    there goes back to storage, the new one takes the slot and an unopened
    spool becomes "En uso". Loading purges the nozzle, so those grams are taken
-   off the spool that goes in: this is the only place where a slot changes. */
+   off the spool that goes in: this is the only place where a slot changes.
+   The slot can also be left empty: the spool comes out and nothing goes in. */
 import { mdiClose, mdiTrayArrowDown } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import ColorSwatch from './ColorSwatch.vue'
@@ -20,6 +21,8 @@ const oDataStore = useDataStore()
 const { mStock } = useLookups()
 
 const SLOTS: AmsSlot[] = ['A1', 'A2', 'A3', 'A4', 'Auxiliar']
+/** Chosen instead of a spool: the slot is left with none. */
+const EMPTY_SLOT = 'vacia'
 const sSlot = ref<AmsSlot>('A1')
 const sFilamentId = ref('')
 const fPurge = ref(0)
@@ -37,8 +40,10 @@ watch(bOpen, (bIsOpen) => {
   fPurge.value = purgeOnLoadG(oDataStore.oData?.settings)
 })
 
-const aItems = computed(() =>
-  [...aFilaments.value]
+const aItems = computed(() => [
+  // Taking the spool out is a choice of its own, only where there is one to take out
+  ...(oOccupant.value ? [{ value: EMPTY_SLOT, title: 'Dejar la ranura vacía', sColor: undefined, sSubtitle: `${oOccupant.value.name} vuelve a «Guardado»` }] : []),
+  ...[...aFilaments.value]
     .filter((oFilament) => oFilament.status !== 'Agotado' && oFilament.amsSlot !== sSlot.value)
     .sort((oLeft, oRight) => FILAMENT_STATUS_ORDER[oLeft.status] - FILAMENT_STATUS_ORDER[oRight.status] || oLeft.name.localeCompare(oRight.name, 'es'))
     .map((oFilament) => ({
@@ -47,10 +52,12 @@ const aItems = computed(() =>
       sColor: oFilament.colorHex,
       sSubtitle: `${oFilament.status}${oFilament.amsSlot && oFilament.amsSlot !== 'Guardado' ? `, ahora en ${oFilament.amsSlot}` : ''}, quedan ${formatNumber(Math.round(mStock.value.get(oFilament.id)?.fRemainingG ?? 0))} g`,
     })),
-)
+])
+const bEmptying = computed(() => sFilamentId.value === EMPTY_SLOT)
 const oChosen = computed(() => aFilaments.value.find((oFilament) => oFilament.id === sFilamentId.value))
 const fPurgeG = computed(() => Math.max(0, Number(fPurge.value) || 0))
 const sSummary = computed(() => {
+  if (bEmptying.value) return oOccupant.value ? `${oOccupant.value.name} sale de ${sSlot.value} y vuelve a «Guardado»; la ranura queda vacía.` : ''
   if (!oChosen.value) return ''
   let sText = `${oChosen.value.name} pasa a ${sSlot.value}`
   if (oChosen.value.status === 'Sin abrir') sText += ' y queda «En uso»'
@@ -61,10 +68,14 @@ const sSummary = computed(() => {
 
 async function save() {
   const oNew = oChosen.value
-  if (!oNew) return
+  if (!oNew && !(bEmptying.value && oOccupant.value)) return
   bSaving.value = true
   try {
     if (oOccupant.value) await oDataStore.upsert('filaments', touch<Filament>({ ...oOccupant.value, amsSlot: 'Guardado' }))
+    if (!oNew) {
+      bOpen.value = false
+      return
+    }
     await oDataStore.upsert('filaments', touch<Filament>({ ...oNew, amsSlot: sSlot.value, status: oNew.status === 'Sin abrir' ? 'En uso' : oNew.status }))
     // The purge goes against the spool that goes in: it is what the nozzle pushes out
     if (fPurgeG.value > 0) {
@@ -111,6 +122,7 @@ async function save() {
           </template>
         </v-autocomplete>
         <v-text-field
+          v-if="!bEmptying"
           v-model.number="fPurge"
           type="number"
           min="0"
@@ -127,7 +139,7 @@ async function save() {
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>
-        <v-btn color="primary" variant="flat" :disabled="!oChosen" :loading="bSaving" @click="save">Cargar</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="bEmptying ? !oOccupant : !oChosen" :loading="bSaving" @click="save">{{ bEmptying ? 'Vaciar' : 'Cargar' }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

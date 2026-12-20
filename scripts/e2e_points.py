@@ -57,6 +57,7 @@ with sync_playwright() as p:
     assert all('designer' not in x and 'license' not in x for x in parts)
     card = piece_card(page, 'Gato de Schrödinger')
     card.get_by_role('button', name='Editar pieza').click()
+    show_parts(dialog(page))
     page.locator('.part').first.click()
     d = dialog(page)
     d.get_by_text('Autor y licencia: los de la pieza «Gato de Schrödinger»').wait_for()

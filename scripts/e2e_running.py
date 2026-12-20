@@ -35,7 +35,17 @@ with sync_playwright() as p:
     text = row.inner_text()
     print('running row:', text.replace('\n', ' | '))
     assert 'Empezó a las' in text and 'Quedan 20 min' in text and 'termina a las' in text, text
+    assert row.locator('.running__progress-row span').inner_text().strip() == '0 %', row.inner_text()
     page.screenshot(path=f'{OUT}/300-en-impresora-progreso.png')
+
+    # 1b. Half the sliced time gone, half the figure done: the bar says how much
+    page.clock.fast_forward('00:10:00')
+    row.get_by_text('Quedan 10 min').wait_for(timeout=40000)
+    sPct = row.locator('.running__progress-row span').inner_text().strip()
+    iPct = int(re.sub(r'\D', '', sPct))
+    assert 45 <= iPct <= 55, (sPct, row.inner_text())
+    print('progress:', sPct, 'of', eyes['minutes'], 'min sliced')
+    page.screenshot(path=f'{OUT}/300b-en-impresora-porcentaje.png')
 
     # 2. The sliced time passes: Inicio asks, «Hecha» closes in one tap
     page.clock.fast_forward('00:25:00')

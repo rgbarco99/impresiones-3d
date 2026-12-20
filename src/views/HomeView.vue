@@ -56,6 +56,8 @@ const sRunningMeta = (oPrint: { minutes: number; projectId?: string }, oState: R
   if (sProject) aBits.unshift(`Parte de «${sProject}»`)
   return aBits.join(', ')
 }
+/** How far it has got, over the sliced time: «68 %». */
+const sRunningPct = (oState: RunningState) => `${Math.round((oState.fProgress ?? 0) * 100)} %`
 const sRunningEnd = (oState: RunningState) =>
   !oState.dEnd
     ? ''
@@ -92,17 +94,19 @@ const aPhases = [
               <div class="font-weight-bold">{{ oPrint.title }}</div>
               <div class="text-caption text-medium-emphasis text-tabular">{{ sRunningMeta(oPrint, oState) }}</div>
               <template v-if="oState.dEnd">
-                <v-progress-linear
-                  v-if="!oState.bOverdue"
-                  :model-value="(oState.fProgress ?? 0) * 100"
-                  color="info"
-                  bg-color="pending"
-                  bg-opacity="0.25"
-                  height="4"
-                  rounded
-                  class="running__progress mt-2"
-                  :aria-label="`Progreso estimado de ${oPrint.title}`"
-                />
+                <div v-if="!oState.bOverdue" class="running__progress-row mt-2">
+                  <v-progress-linear
+                    :model-value="(oState.fProgress ?? 0) * 100"
+                    color="info"
+                    bg-color="pending"
+                    bg-opacity="0.25"
+                    height="4"
+                    rounded
+                    class="running__progress"
+                    :aria-label="`Progreso estimado de ${oPrint.title}`"
+                  />
+                  <span class="running__pct text-caption text-medium-emphasis text-tabular">{{ sRunningPct(oState) }}</span>
+                </div>
                 <div class="text-caption text-tabular mt-1" :class="oState.bOverdue ? 'text-success font-weight-medium' : 'text-medium-emphasis'">{{ sRunningEnd(oState) }}</div>
               </template>
             </div>
@@ -249,8 +253,18 @@ const aPhases = [
   flex: 1 1 auto;
   min-width: 0;
 }
-.running__progress {
+.running__progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   max-width: 320px;
+}
+.running__progress {
+  flex: 1 1 auto;
+}
+.running__pct {
+  flex: none;
+  white-space: nowrap;
 }
 .running--due {
   border-left: 3px solid rgb(var(--v-theme-success));

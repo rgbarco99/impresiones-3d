@@ -74,6 +74,7 @@ with sync_playwright() as p:
     print('part to update:', target['title'], '| plate', target.get('plateIndex'), '|', target['minutes'], 'min')
     card.get_by_role('button', name='Editar pieza').click()
     d = dialog(page)
+    show_parts(d)
     row = d.locator('.part').filter(has_text=target['title']).first
     row.scroll_into_view_if_needed()
     row.get_by_role('button', name='Más acciones').click()

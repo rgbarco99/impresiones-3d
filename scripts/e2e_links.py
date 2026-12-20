@@ -20,7 +20,7 @@ with sync_playwright() as p:
     cucho_sale = [x for x in data('sales') if x['id'] == piranha['saleId']][0]
     cucho_order = [x for x in data('orders') if x['id'] == cucho_sale['orderId']][0]
     tag = f"Para {cucho_order['number']}"
-    print('piece with an order:', piranha['name'], '→', cucho_order['number'])
+    print('piece with an order:', piranha['name'], '->', cucho_order['number'])
 
     # 1. Impresiones: only the piece row says what it is made for; its parts say nothing
     page.goto(BASE + '#/impresiones'); page.wait_for_timeout(1500)
@@ -41,6 +41,7 @@ with sync_playwright() as p:
     assert cucho_order['number'] in d.locator('.editor__order').inner_text()
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/301-pieza-pedido-cabecera.png')
+    show_parts(d)
     d.locator('.part').first.click()
     pd = dialog(page)
     pd.get_by_text(re.compile('Parte de')).wait_for()

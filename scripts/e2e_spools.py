@@ -56,7 +56,7 @@ with sync_playwright() as p:
     d.get_by_text('Cargar bobina en el AMS').wait_for()
     assert d.get_by_label('Purga de la carga (g)').input_value() == '2'
     d.get_by_label('Bobina que se carga').click()
-    page.locator('.v-overlay--active .v-list-item').first.click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_not_text='Dejar la ranura vacía').first.click()
     page.wait_for_timeout(400)
     sSummary = d.locator('.text-body-2').last.inner_text().strip()
     page.wait_for_timeout(500)
@@ -111,6 +111,29 @@ with sync_playwright() as p:
     d.get_by_role('button', name='Cancelar').click(); page.wait_for_timeout(500)
     print('setting: 3 g saved in Ajustes and proposed by the load dialog')
 
+    # ── 2c. A slot can be left empty: the spool comes out and none goes in ──
+    page.goto(BASE + '#/filamentos'); page.wait_for_timeout(1200)
+    oIn = [x for x in data('filaments') if x.get('amsSlot') == 'A1'][0]
+    page.locator('.ams-slot').first.click()
+    dialog(page).get_by_role('button', name='Cambiar bobina').click()
+    d = dialog(page)
+    d.get_by_text('Cargar bobina en el AMS').wait_for()
+    d.get_by_label('Bobina que se carga').click()
+    page.locator('.v-overlay--active .v-list-item').filter(has_text='Dejar la ranura vacía').first.click()
+    page.wait_for_timeout(400)
+    assert d.get_by_label('Purga de la carga (g)').count() == 0, 'nothing goes in, so there is nothing to purge'
+    page.wait_for_timeout(500)
+    page.screenshot(path=f'{OUT}/705c-vaciar-ranura.png')
+    iMoves = len(stock_of(oIn['id']))
+    d.get_by_role('button', name='Vaciar').click(); page.wait_for_timeout(2000)
+    oOut = [x for x in data('filaments') if x['id'] == oIn['id']][0]
+    assert oOut['amsSlot'] == 'Guardado', oOut
+    assert not [x for x in data('filaments') if x.get('amsSlot') == 'A1' and x['status'] != 'Agotado'], 'A1 must be empty'
+    assert len(stock_of(oIn['id'])) == iMoves, 'taking a spool out moves no grams'
+    page.goto(BASE + '#/filamentos'); page.wait_for_timeout(1500)
+    page.screenshot(path=f'{OUT}/705d-ranura-vacia.png')
+    print('empty slot:', oIn['name'], 'out of A1 and back to storage, no grams moved')
+
     # ── 3. A part is deleted, not taken out as a print of its own ───
     piece = [x for x in data('projects') if 'Soporte mando' in x['name']][0]
     parts = sorted([x for x in data('prints') if x.get('projectId') == piece['id']], key=lambda x: x.get('plateIndex') or 0)
@@ -119,6 +142,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Todas').click(); page.wait_for_timeout(400)
     page.locator(f'#pieza-{piece["id"]}').get_by_role('button', name='Editar pieza').click()
     d = dialog(page)
+    show_parts(d)
     d.locator('.part').last.get_by_role('button', name='Más acciones').click()
     page.locator('.v-overlay--active .v-list-item').filter(has_text='Eliminar la parte').click()
     page.get_by_text('Se elimina «').wait_for()
@@ -147,6 +171,7 @@ with sync_playwright() as p:
     page.locator(f'#pieza-{piece["id"]}').get_by_role('button', name='Editar pieza').click()
     d = dialog(page)
     assert d.get_by_label('Piezas completas').input_value() == str(piece['units'])
+    show_parts(d)
     d.locator('.part').first.click()
     d = dialog(page)
     d.get_by_label('Copias de la parte en la placa').wait_for()
