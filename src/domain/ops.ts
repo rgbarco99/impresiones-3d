@@ -1,6 +1,12 @@
 /* Every change is an operation. Operations are queued locally and replayed
    on top of the latest remote data when saving, which makes offline edits
-   and concurrent devices safe without a server. */
+   and concurrent devices safe without a server.
+
+   Replaying is not blind: a queued upsert whose record is OLDER than the one
+   already in the data set is dropped, because another device changed that same
+   record afterwards. Without this a queue kept in IndexedDB (a failed push, a
+   tab closed before sending, a session closed) would put its own old copy back
+   over the newer one, both on screen and in the next commit. */
 
 import type { BaseRecord, CollectionKey, DataSet, ListCollectionKey, Settings } from './types'
 
@@ -12,8 +18,25 @@ export type Op =
 
 /** Pure function: returns a new DataSet; untouched collections keep their reference. */
 export function applyOps(oData: DataSet, aOps: Op[]): DataSet {
+  return replay(oData, aOps).oData
+}
+
+/**
+ * Queued operations that another device already overtook: replaying them would
+ * undo newer changes, so they are dropped instead (same references as in aOps).
+ */
+export function staleOps(oData: DataSet, aOps: Op[]): Op[] {
+  return replay(oData, aOps).aStale
+}
+
+/** Older than what is already stored: the other side wrote it later. */
+const isOlder = (sOpTime: string | undefined, sStoredTime: string | undefined): boolean =>
+  !!sOpTime && !!sStoredTime && sOpTime < sStoredTime
+
+function replay(oData: DataSet, aOps: Op[]): { oData: DataSet; aStale: Op[] } {
   const oResult: DataSet = { ...oData }
   const oCopied = new Set<CollectionKey>()
+  const aStale: Op[] = []
 
   const editable = (sKey: ListCollectionKey): BaseRecord[] => {
     if (!oCopied.has(sKey)) {
@@ -26,19 +49,24 @@ export function applyOps(oData: DataSet, aOps: Op[]): DataSet {
   for (const oOp of aOps) {
     if (oOp.kind === 'file') continue // files live outside the data set
     if (oOp.kind === 'settings') {
-      oResult.settings = oOp.settings
+      // Settings saved before this field existed carry no time: they are applied as before
+      if (isOlder(oOp.settings.updatedAt, oResult.settings.updatedAt)) aStale.push(oOp)
+      else oResult.settings = oOp.settings
       continue
     }
     const aList = editable(oOp.collection)
     const iIndex = aList.findIndex((oRecord) => oRecord.id === (oOp.kind === 'upsert' ? oOp.record.id : oOp.id))
     if (oOp.kind === 'upsert') {
-      if (iIndex >= 0) aList[iIndex] = oOp.record
-      else aList.push(oOp.record)
+      // A record nobody else has (a new one, or one not uploaded yet) always goes in
+      if (iIndex < 0) aList.push(oOp.record)
+      else if (isOlder(oOp.record.updatedAt, aList[iIndex].updatedAt)) aStale.push(oOp)
+      else aList[iIndex] = oOp.record
     } else if (iIndex >= 0) {
+      // Deleting is an explicit intention: it is never dropped
       aList.splice(iIndex, 1)
     }
   }
-  return oResult
+  return { oData: oResult, aStale }
 }
 
 export function touchedCollections(aOps: Op[]): Set<CollectionKey> {

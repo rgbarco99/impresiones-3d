@@ -18,8 +18,10 @@ const oView = computed(() => {
     case 'error':
       return { sIcon: mdiCloudAlert, sColor: 'error', sLabel: 'Error' }
     default:
-      return iPending
-        ? { sIcon: mdiCloudSync, sColor: 'warning', sLabel: `${iPending} sin subir` }
+      if (iPending) return { sIcon: mdiCloudSync, sColor: 'warning', sLabel: `${iPending} sin subir` }
+      // Nothing pending, but something of this device was overtaken: it has to be seen
+      return oDataStore.sDiscarded
+        ? { sIcon: mdiCloudAlert, sColor: 'warning', sLabel: 'Cambio descartado' }
         : { sIcon: mdiCloudCheck, sColor: 'success', sLabel: 'Al día' }
   }
 })
@@ -36,6 +38,19 @@ const oView = computed(() => {
       <v-card-text>
         <div class="text-subtitle-2 mb-1">{{ oView.sLabel }}</div>
         <div v-if="oDataStore.sError" class="text-error text-body-2 mb-2">{{ oDataStore.sError }}</div>
+        <!-- Something this device had queued was overtaken: said once, and closable -->
+        <v-alert
+          v-if="oDataStore.sDiscarded"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-2"
+          closable
+          close-label="Entendido"
+          @click:close="oDataStore.sDiscarded = null"
+        >
+          {{ oDataStore.sDiscarded }}
+        </v-alert>
         <div class="text-body-2 text-medium-emphasis">
           <div v-if="oDataStore.sLastSync">Última sincronización: {{ formatDateTime(oDataStore.sLastSync) }}</div>
           <div>Cambios pendientes: {{ oDataStore.iPending }}</div>

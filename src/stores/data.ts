@@ -3,9 +3,10 @@
 
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
-import type { Op } from '../domain/ops'
+import { touchedCollections, type Op } from '../domain/ops'
 import { stampStart } from '../domain/running'
 import type { DataSet, ListCollectionKey, Print, RecordOf, Settings } from '../domain/types'
+import { COLLECTION_NAMES } from '../domain/defaults'
 import { createIndexedDbCache } from '../lib/cache'
 import { GitHubError } from '../lib/github'
 import { takeUnsentPhoto } from '../lib/photos'
@@ -17,6 +18,9 @@ import { withCurrentCircles } from '../domain/legacy'
 export type SyncStatus = 'idle' | 'loading' | 'saving' | 'offline' | 'error'
 
 const PUSH_DELAY_MS = 800
+/* With the app open, changes from another device arrive on their own: a pull
+   whose head has not moved is a single cheap request. */
+const POLL_MS = 60_000
 
 export const useDataStore = defineStore('data', () => {
   const oAuth = useAuthStore()
@@ -27,6 +31,8 @@ export const useDataStore = defineStore('data', () => {
   const iPending = ref(0)
   const sLastSync = ref<string | null>(null)
   const sHeadSha = ref<string | null>(null)
+  /* Local changes dropped because another device changed the same record later */
+  const sDiscarded = ref<string | null>(null)
   const bReady = computed(() => oData.value !== null)
 
   let oEngine: SyncEngine | null = null
@@ -37,6 +43,14 @@ export const useDataStore = defineStore('data', () => {
     oData.value = oView && withCurrentCircles(oView)
     iPending.value = oEngine?.pendingCount ?? 0
     sHeadSha.value = oEngine?.headSha ?? null
+    const aDropped = oEngine?.drainDiscarded() ?? []
+    if (aDropped.length > 0) {
+      const sWhat = [...touchedCollections(aDropped)].map((sKey) => COLLECTION_NAMES[sKey] ?? sKey).join(', ')
+      sDiscarded.value =
+        aDropped.length === 1
+          ? `Un cambio de este equipo (${sWhat}) no se ha enviado: otro dispositivo cambió lo mismo después.`
+          : `${aDropped.length} cambios de este equipo (${sWhat}) no se han enviado: otro dispositivo cambió lo mismo después.`
+    }
   }
 
   function handleError(oError: unknown): void {
@@ -71,15 +85,16 @@ export const useDataStore = defineStore('data', () => {
     await sync()
   }
 
-  /** Downloads remote changes (if any) and uploads pending ones. */
-  async function sync(): Promise<void> {
+  /** Downloads remote changes (if any) and uploads pending ones. bQuiet: the routine
+      check every minute, which only shows itself when it brings or sends something. */
+  async function sync(oOptions: { bQuiet?: boolean } = {}): Promise<void> {
     if (!oEngine) return
     if (!navigator.onLine) {
-      sStatus.value = 'offline'
+      if (!oOptions.bQuiet) sStatus.value = 'offline'
       return
     }
     try {
-      sStatus.value = 'loading'
+      if (!oOptions.bQuiet) sStatus.value = 'loading'
       await oEngine.pull()
       refreshView()
       if (oEngine.pendingCount > 0) {
@@ -137,7 +152,8 @@ export const useDataStore = defineStore('data', () => {
 
   const remove = (sCollection: ListCollectionKey, sId: string) => apply({ kind: 'delete', collection: sCollection, id: sId })
 
-  const saveSettings = (oSettings: Settings) => apply({ kind: 'settings', settings: oSettings })
+  // Stamped here, whatever screen saved them: it is what tells an old copy from a newer one
+  const saveSettings = (oSettings: Settings) => apply({ kind: 'settings', settings: { ...oSettings, updatedAt: new Date().toISOString() } })
 
   function reset(): void {
     clearTimeout(iPushTimer)
@@ -145,12 +161,22 @@ export const useDataStore = defineStore('data', () => {
     refreshView()
     sStatus.value = 'idle'
     sError.value = null
+    sDiscarded.value = null
   }
 
   window.addEventListener('online', () => void sync())
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void sync()
   })
+  // Closing with changes still queued is how they end up overtaken by another device
+  window.addEventListener('beforeunload', (oEvent) => {
+    if (iPending.value === 0) return
+    oEvent.preventDefault()
+    oEvent.returnValue = ''
+  })
+  setInterval(() => {
+    if (document.visibilityState === 'visible') void sync({ bQuiet: true })
+  }, POLL_MS)
 
-  return { oData, sStatus, sError, iPending, sLastSync, sHeadSha, bReady, init, sync, flush, upsert, remove, saveSettings, reset }
+  return { oData, sStatus, sError, iPending, sLastSync, sHeadSha, sDiscarded, bReady, init, sync, flush, upsert, remove, saveSettings, reset }
 })

@@ -257,6 +257,8 @@ export interface AmortScenario {
 
 export interface Settings {
   schemaVersion: number
+  /** When these settings were saved: lets a device tell its own copy from a newer one. */
+  updatedAt?: IsoDateTime
   electricity: ElectricityRate[]
   power: PowerProfile[]
   amortization: {

@@ -19,6 +19,23 @@ export const COLLECTION_FILES: Record<CollectionKey, string> = {
   orders: 'data/orders.json',
 }
 
+/** What each collection is called on screen (notices, sync messages). */
+export const COLLECTION_NAMES: Record<CollectionKey, string> = {
+  settings: 'ajustes',
+  filaments: 'filamentos',
+  stock: 'movimientos de stock',
+  prints: 'impresiones',
+  projects: 'piezas',
+  maintenance: 'mantenimiento',
+  shopping: 'compras',
+  gallery: 'galería',
+  quotes: 'presupuestos',
+  customers: 'clientes',
+  sales: 'ventas',
+  discounts: 'descuentos',
+  orders: 'pedidos',
+}
+
 export const LIST_COLLECTIONS: ListCollectionKey[] = [
   'filaments',
   'stock',

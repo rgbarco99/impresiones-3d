@@ -119,6 +119,37 @@ describe('SyncEngine', () => {
     expect(oPhone.view?.filaments).toHaveLength(2)
   })
 
+  it('does not put its own older copy back over what another device changed later', async () => {
+    // The bug of 22/12: the phone marked a part as failed and this device, with its
+    // own copy of the same record still queued, reverted it on the next push.
+    const oRepo = new FakeRepo()
+    const oCache = new MemoryCache()
+    const oPc = new SyncEngine(oRepo, oCache)
+    await oPc.pull()
+    await oPc.enqueue({ kind: 'upsert', collection: 'filaments', record: makeFilament('f1', 'Negro') })
+    await oPc.push()
+
+    // This device queues a change and never manages to send it
+    const oOld = { ...makeFilament('f1', 'Negro (local)'), updatedAt: '2026-12-22T11:00:00.000Z' }
+    await oPc.enqueue({ kind: 'upsert', collection: 'filaments', record: oOld })
+
+    // Meanwhile the phone changes the same spool, an hour later
+    const oPhone = new SyncEngine(oRepo, new MemoryCache())
+    await oPhone.pull()
+    await oPhone.enqueue({ kind: 'upsert', collection: 'filaments', record: { ...makeFilament('f1', 'Negro (móvil)'), updatedAt: '2026-12-22T12:00:00.000Z' } })
+    await oPhone.push()
+
+    await oPc.pull()
+    expect(oPc.view?.filaments[0]?.name).toBe('Negro (móvil)') // on screen, straight away
+    expect(oPc.pendingCount).toBe(0) // the overtaken operation left the queue
+    expect(oPc.drainDiscarded()).toHaveLength(1)
+    expect(oCache.aQueue).toEqual([])
+
+    await oPc.push()
+    const aNames = JSON.parse(oRepo.head.mFiles[COLLECTION_FILES.filaments]).items.map((oItem: Filament) => oItem.name)
+    expect(aNames).toEqual(['Negro (móvil)'])
+  })
+
   it('keeps pending operations across restarts (offline use)', async () => {
     const oRepo = new FakeRepo()
     const oCache = new MemoryCache()

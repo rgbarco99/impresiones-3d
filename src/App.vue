@@ -38,7 +38,23 @@ const toggleTheme = () => {
   localStorage.setItem(THEME_STORAGE_KEY, sNext)
 }
 
+/* Closing the session with changes still queued is how they end up overtaken by
+   another device: they go up first, and if they cannot, it is said out loud. */
+const sLogoutWarning = ref('')
 const logout = async () => {
+  await oDataStore.flush()
+  if (oDataStore.iPending > 0) {
+    const iLeft = oDataStore.iPending
+    sLogoutWarning.value = `Queda ${iLeft === 1 ? '1 cambio sin subir' : `${iLeft} cambios sin subir`}. Se enviarán al volver a entrar, salvo que otro dispositivo cambie lo mismo antes.`
+    return
+  }
+  oAuth.logout()
+  oDataStore.reset()
+  await oRouter.replace({ name: 'login' })
+}
+/** Asked again after the warning: the session closes with the changes still queued. */
+const logoutAnyway = async () => {
+  sLogoutWarning.value = ''
   oAuth.logout()
   oDataStore.reset()
   await oRouter.replace({ name: 'login' })
@@ -116,6 +132,19 @@ watch(
     <v-main v-else>
       <router-view />
     </v-main>
+    <!-- Session closed with changes still queued -->
+    <v-dialog :model-value="!!sLogoutWarning" max-width="440" @update:model-value="sLogoutWarning = ''">
+      <v-card>
+        <v-card-title class="text-subtitle-1">Cambios sin subir</v-card-title>
+        <v-card-text class="text-body-2">{{ sLogoutWarning }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="sLogoutWarning = ''">Seguir en la sesión</v-btn>
+          <v-btn color="warning" variant="flat" @click="logoutAnyway">Cerrar sesión igual</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <PhotoLightbox />
     <ThumbPreview />
   </v-app>

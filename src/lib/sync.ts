@@ -9,10 +9,14 @@
    push(): replays the queue on top of base and writes ONE commit. If another
            device pushed first, GitHub rejects it (ConflictError): we pull the
            new base, replay the queue again and retry. Nothing is overwritten
-           blindly and offline edits simply wait in the queue. */
+           blindly and offline edits simply wait in the queue.
+
+   Every pull prunes the queue: an operation another device already overtook
+   (staleOps) is dropped, so replaying never puts an old copy of a record back
+   over a newer one. What was dropped is kept for the UI to report. */
 
 import { COLLECTION_FILES, defaultSettings, emptyDataSet, parseDataSet, serializeCollection } from '../domain/defaults'
-import { applyOps, describeOps, touchedCollections, type Op } from '../domain/ops'
+import { applyOps, describeOps, staleOps, touchedCollections, type Op } from '../domain/ops'
 import type { CollectionKey, DataSet } from '../domain/types'
 import { ConflictError, type FileWrite } from './github'
 
@@ -44,6 +48,8 @@ export class SyncEngine {
   private oCache: SyncCache
   private oBase: Snapshot | null = null
   private aQueue: Op[] = []
+  /* Dropped on the last pulls because another device changed the same record later */
+  private aDiscarded: Op[] = []
   /* The cached base was saved by an older version of the app that did not know
      every collection: it must be read again even if the head has not moved. */
   private bIncomplete = false
@@ -63,6 +69,13 @@ export class SyncEngine {
 
   get headSha(): string | null {
     return this.oBase?.headSha ?? null
+  }
+
+  /** Operations dropped as overtaken since the last read; reading them clears the list. */
+  drainDiscarded(): Op[] {
+    const aDropped = this.aDiscarded
+    this.aDiscarded = []
+    return aDropped
   }
 
   get view(): DataSet | null {
@@ -108,7 +121,18 @@ export class SyncEngine {
     this.oBase = { headSha: sHead, data: parseDataSet(mByKey), loadedAt: new Date().toISOString() }
     this.bIncomplete = false
     await this.oCache.saveSnapshot(this.oBase)
+    await this.pruneQueue()
     return true
+  }
+
+  /** Drops the queued operations that the data just downloaded already overtook. */
+  private async pruneQueue(): Promise<void> {
+    if (!this.oBase || this.aQueue.length === 0) return
+    const aStale = staleOps(this.oBase.data, this.aQueue)
+    if (aStale.length === 0) return
+    this.aQueue = this.aQueue.filter((oOp) => !aStale.includes(oOp))
+    this.aDiscarded = [...this.aDiscarded, ...aStale]
+    await this.oCache.saveQueue(this.aQueue)
   }
 
   async enqueue(oOp: Op): Promise<void> {
