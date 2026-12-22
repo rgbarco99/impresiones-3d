@@ -6,6 +6,9 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 
+# Texts of the app travel to the console: a «→» must not break a test on a cp1252 terminal
+sys.stdout.reconfigure(errors='replace')
+
 BASE = 'http://localhost:4173/impresiones-3d/'
 OUT = sys.argv[1]
 OWNER = 'rgbarco99'

@@ -4,7 +4,7 @@
 import { mdiCheckCircle, mdiClose, mdiCubeOutline, mdiFileUploadOutline } from '@mdi/js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
-import { analyzePlates, OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { analyzePlates, isUnsliced, OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, UNSLICED_NOTICE, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { formatNumber } from '../lib/format'
 
 const bOpen = defineModel<boolean>({ required: true })
@@ -86,6 +86,8 @@ const bAnalyzing = ref(false)
 const fAnalyzed = ref(0)
 const sAnalyzing = ref('')
 const bSliced = computed(() => !!oFile.value?.aPlates.some((oPlate) => oPlate.bGcode))
+/* Project saved instead of exported: the figures would have to be typed by hand */
+const bUnsliced = computed(() => !!oFile.value && isUnsliced(oFile.value))
 
 async function hand(aPlates: ThreeMfPlate[]) {
   const oSource = oFile.value
@@ -203,6 +205,7 @@ const sPickHint = computed(() =>
             {{ oFile.aPlates.length === 1 ? '1 placa' : `${oFile.aPlates.length} placas` }}.
             {{ sPickHint }}
             <template v-if="bSliced">Fichero laminado: del G-code se separan modelo, soporte, expulsado y torre.</template>
+            <span v-else-if="bUnsliced" class="text-warning">{{ UNSLICED_NOTICE }}</span>
             <template v-if="oFile.sPrinterModel && oFile.sPrinterModel !== OWN_PRINTER_MODEL">
               Laminado para la {{ printerName(oFile.sPrinterModel) }}: el tiempo previsto puede no coincidir con la X2D.
             </template>

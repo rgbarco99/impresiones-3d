@@ -91,6 +91,8 @@ with sync_playwright() as p:
     aFree = [x for x in aPlates if x['index'] not in {y['plateIndex'] for y in aOwn} and x['name'] not in {y['title'] for y in aOwn}]
     assert aFree, 'el .3mf no trae ninguna placa libre'
     assert 'Ya es una parte' not in page.locator('.plate').filter(has_text=aFree[0]['label']).first.inner_text()
+    # A project saved without slicing brings no time and no grams: the picker says so
+    assert 'Sin laminar' in page.locator('.v-overlay--active').last.inner_text(), 'falta el aviso del .3mf sin laminar'
     page.wait_for_timeout(400)
     page.screenshot(path=f'{OUT}/21c-placas-ya-usadas.png')
     print('picker:', [(mPlates[x['plateIndex']]['label'], x['title']) for x in aOwn if x['plateIndex'] in mPlates], 'already parts')
@@ -153,6 +155,7 @@ with sync_playwright() as p:
         d.get_by_role('button', name='Añadir partes').click()
     oChooser.value.set_files(SLICED_3MF)
     page.get_by_text(aSliced[0]['label']).wait_for(timeout=30000)
+    assert 'Sin laminar' not in page.locator('.v-overlay--active').last.inner_text(), 'el fichero laminado no lleva ese aviso'
     for oDrop in aSliced[len(aKeep):]:
         page.locator('.plate').filter(has_text=oDrop['label']).first.click()
     page.wait_for_timeout(300)

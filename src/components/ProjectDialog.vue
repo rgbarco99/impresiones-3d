@@ -36,7 +36,7 @@ import { cloneRecord, createRecord, touch } from '../domain/records'
 import type { Print, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
-import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
+import { isUnsliced, plateSplit, printerName, readThreeMf, toPlate, UNSLICED_NOTICE, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
 import { useOwnDesign } from '../composables/useOwnDesign'
 import { usageFromSlice } from '../domain/colors'
@@ -354,9 +354,11 @@ async function onInfoInput(oEvent: Event) {
       aFilled.push('imagen')
     }
     const sMissing = !oRead.sModelUrl && !oDraft.value.modelUrl?.trim() ? ' No trae enlace al modelo: hay que pegarlo a mano.' : ''
-    sInfoNote.value = aFilled.length
-      ? `Del .3mf: ${aFilled.join(', ')}.${sMissing}`
-      : 'El .3mf no trae autor, licencia ni enlace (MakerWorld los escribe en los proyectos que se descargan de allí).'
+    const sUnsliced = isUnsliced(oRead) ? ` ${UNSLICED_NOTICE}` : ''
+    sInfoNote.value =
+      (aFilled.length
+        ? `Del .3mf: ${aFilled.join(', ')}.${sMissing}`
+        : 'El .3mf no trae autor, licencia ni enlace (MakerWorld los escribe en los proyectos que se descargan de allí).') + sUnsliced
   } catch (oError) {
     sInfoNote.value = oError instanceof Error ? oError.message : 'No se ha podido leer el .3mf.'
   } finally {
@@ -396,7 +398,12 @@ function applyModelInfo(oFile: ThreeMfFile, bReplace: boolean): string[] {
 
 async function addPlates(aPlates: ThreeMfPlate[], oFile: ThreeMfFile) {
   applyModelInfo(oFile, false)
-  sInfoNote.value = !oFile.sModelUrl && !oDraft.value.modelUrl?.trim() ? 'El .3mf no trae enlace al modelo: hay que pegarlo a mano.' : ''
+  sInfoNote.value = [
+    !oFile.sModelUrl && !oDraft.value.modelUrl?.trim() ? 'El .3mf no trae enlace al modelo: hay que pegarlo a mano.' : '',
+    isUnsliced(oFile) ? UNSLICED_NOTICE : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (!oDraft.value.name.trim()) oDraft.value.name = oFile.sFileName.replace(/(\.gcode)?\.3mf$/i, '').replace(/[_-]+/g, ' ').trim()
   oDraft.value.sourceFile = oFile.sFileName
   if (oFile.sSlicerVersion) oDraft.value.slicerVersion = oFile.sSlicerVersion

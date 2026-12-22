@@ -297,6 +297,17 @@ export function plateSplit(oPlate: Pick<ThreeMfPlate, 'oBreakdown'>): { modelG: 
   }
 }
 
+/**
+ * A .3mf saved as a project («Guardar proyecto») carries no time and no grams:
+ * only an export of the sliced plates does. Said wherever a .3mf is opened, so
+ * the figures do not end up typed by hand.
+ */
+export const UNSLICED_NOTICE =
+  'Sin laminar: no trae tiempo ni gramos. Laminar todas las placas y guardar el proyecto, o exportarlas laminadas (.gcode.3mf), que además separa modelo y purga.'
+
+export const isUnsliced = (oFile: Pick<ThreeMfFile, 'aPlates'>): boolean =>
+  oFile.aPlates.length > 0 && oFile.aPlates.every((oPlate) => !oPlate.bGcode && !oPlate.iPredictedMinutes && !oPlate.fWeightG)
+
 /** "Placa 3 · Head Upper" */
 export const plateLabel = (oPlate: Pick<ThreeMfPlate, 'index' | 'name'>): string =>
   oPlate.name ? `Placa ${oPlate.index} · ${oPlate.name}` : `Placa ${oPlate.index}`

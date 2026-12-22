@@ -45,7 +45,7 @@ import { createRecord } from '../domain/records'
 import { itemStock, quoteStock } from '../domain/sales'
 import type { Print, Quote, QuoteSource } from '../domain/types'
 import { formatDate, formatEur, formatNumber } from '../lib/format'
-import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, type ThreeMfFile } from '../lib/threemf'
+import { OWN_PRINTER_MODEL, plateLabel, printerName, readThreeMf, UNSLICED_NOTICE, type ThreeMfFile } from '../lib/threemf'
 import { useDataStore } from '../stores/data'
 
 const oDataStore = useDataStore()
@@ -155,7 +155,7 @@ async function loadFile(oSource: File) {
   try {
     const oRead = await readThreeMf(oSource)
     const aSliced = oRead.aPlates.filter((oPlate) => oPlate.iPredictedMinutes && oPlate.aFilaments.length)
-    if (aSliced.length === 0) throw new Error('El fichero no está laminado: sin tiempo ni gramos por placa. En Bambu Studio, laminar y guardar el proyecto (o exportar el .gcode.3mf).')
+    if (aSliced.length === 0) throw new Error(UNSLICED_NOTICE)
     freePlateUrls()
     const mUrls = new Map<number, string>()
     for (const oPlate of aSliced) if (oPlate.oImage) mUrls.set(oPlate.index, URL.createObjectURL(oPlate.oImage))
