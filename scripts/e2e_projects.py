@@ -150,6 +150,36 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/36-proyectos-tras-marcar.png')
     print('proyectos: placa empezada (En curso) y marcada como impresa (OK, con tarifas congeladas)')
 
+    # 4b. Los filtros de partes: cada botón deja las suyas, y una pieza sin ninguna desaparece
+    aPieceParts = parts_of(new['id'])
+    iDone = len([x for x in aPieceParts if x['status'] == 'OK'])
+    iOpen = len([x for x in aPieceParts if x['status'] in ('Pendiente', 'En curso')])
+    iFailed = len([x for x in aPieceParts if x['status'] in ('Fallida', 'Cancelada')])
+    assert iDone and iOpen and not iFailed, (iDone, iOpen, iFailed)  # the piece as the steps above left it
+    oParts = page.locator('.toolbar__parts')
+    oDone = oParts.get_by_role('button', name='Mostrar las partes hechas')
+    oOpen = oParts.get_by_role('button', name='Mostrar las partes pendientes o en curso')
+    oFailed = oParts.get_by_role('button', name='Mostrar las partes fallidas')
+    card = page.locator('.piece').filter(has_text='Pieza de prueba')
+    assert card.locator('.plate').count() == len(aPieceParts), 'de inicio salen todas las partes'
+    oOpen.click(); oFailed.click()  # «hechas» alone
+    page.wait_for_timeout(400)
+    assert card.locator('.plate').count() == iDone, card.locator('.plate').count()
+    assert f'{iDone} de {len(aPieceParts)} partes' in card.inner_text()
+    page.screenshot(path=f'{OUT}/36b-filtro-hechas.png')
+    oOpen.click(); oDone.click()  # «pendientes o en curso» alone
+    page.wait_for_timeout(400)
+    assert card.locator('.plate').count() == iOpen, card.locator('.plate').count()
+    page.screenshot(path=f'{OUT}/36c-filtro-pendientes.png')
+    oFailed.click(); oOpen.click()  # «fallidas» alone: this piece has none
+    page.wait_for_timeout(400)
+    assert card.count() == 0, 'la pieza sin partes fallidas debe desaparecer'
+    page.screenshot(path=f'{OUT}/36d-filtro-fallidas.png')
+    oDone.click(); oOpen.click()  # back to the three
+    page.wait_for_timeout(400)
+    assert card.locator('.plate').count() == len(aPieceParts)
+    print(f'filtros de partes: {iDone} hechas, {iOpen} pendientes, y sin fallidas la pieza no sale')
+
     # 5. Compras: ticking an item with no cost opens the editor
     item = [x for x in data('shopping') if not x.get('bought')][0]
     page.goto(BASE + '#/compras')

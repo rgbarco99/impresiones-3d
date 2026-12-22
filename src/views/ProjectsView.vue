@@ -50,13 +50,27 @@ type Filter = 'open' | 'done' | 'all'
 const sFilter = ref<Filter>('open')
 const sSearch = useSearchText()
 
+/* ── Which parts are shown: the three buttons next to the piece filter ── */
+type PartGroup = 'done' | 'open' | 'failed'
+const PART_GROUP: Record<PrintStatus, PartGroup> = { OK: 'done', Pendiente: 'open', 'En curso': 'open', Fallida: 'failed', Cancelada: 'failed' }
+const PART_GROUP_LABEL: Record<PartGroup, string> = { done: 'hechas', open: 'pendientes o en curso', failed: 'fallidas' }
+const aPartFilter = ref<PartGroup[]>(['done', 'open', 'failed'])
+const aPartButtons: { sValue: PartGroup; sIcon: string; sColor: string }[] = [
+  { sValue: 'done', sIcon: mdiCheckCircle, sColor: 'success' },
+  { sValue: 'open', sIcon: mdiPlay, sColor: 'info' },
+  { sValue: 'failed', sIcon: mdiCloseCircleOutline, sColor: 'error' },
+]
+const bAllParts = computed(() => aPartFilter.value.length === 3)
+
 /* Only projects: pieces from Impresiones join with «Crear proyecto» or when an order takes them */
 const aProjects = computed(() => {
   const oData = oDataStore.oData
   return oData ? oData.projects.filter((oProject) => isTracked(oProject, oData.prints)) : []
 })
 
-const aCards = computed(() => {
+/* Pieces that pass the search and the piece filter; the part filter comes after,
+   so its counters do not change as the buttons are pressed. */
+const aMatched = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return []
   const sQuery = searchQuery(sSearch.value)
@@ -73,6 +87,21 @@ const aCards = computed(() => {
         (oRight.oSummary.sDate ?? oRight.oProject.createdAt).localeCompare(oLeft.oSummary.sDate ?? oLeft.oProject.createdAt),
     )
 })
+
+/** Parts of each group among the pieces on screen, for the number on each button. */
+const mPartCounts = computed(() => {
+  const mCounts: Record<PartGroup, number> = { done: 0, open: 0, failed: 0 }
+  for (const { oSummary } of aMatched.value) for (const oPart of oSummary.aParts) mCounts[PART_GROUP[oPart.status]]++
+  return mCounts
+})
+
+/* A piece with no part left to show goes away with them: only what is filtered stays.
+   Its figures (progress, cost, «2 de 5 hechas») keep counting every part. */
+const aCards = computed(() =>
+  aMatched.value
+    .map((oCard) => ({ ...oCard, aVisible: oCard.oSummary.aParts.filter((oPart) => aPartFilter.value.includes(PART_GROUP[oPart.status])) }))
+    .filter((oCard) => oCard.aVisible.length > 0 || oCard.oSummary.aParts.length === 0),
+)
 const iOpenCount = computed(() => {
   const oData = oDataStore.oData
   if (!oData) return 0
@@ -186,6 +215,19 @@ const sLostOf = (aParts: Print[]) =>
         <v-btn value="done">Terminadas</v-btn>
         <v-btn value="all">Todas</v-btn>
       </v-btn-toggle>
+      <!-- Which plates are shown inside each piece -->
+      <v-btn-toggle v-model="aPartFilter" multiple mandatory density="comfortable" variant="outlined" divided class="toolbar__parts">
+        <v-btn
+          v-for="oGroup in aPartButtons"
+          :key="oGroup.sValue"
+          :value="oGroup.sValue"
+          :title="`Partes ${PART_GROUP_LABEL[oGroup.sValue]}`"
+          :aria-label="`Mostrar las partes ${PART_GROUP_LABEL[oGroup.sValue]}`"
+        >
+          <v-icon :icon="oGroup.sIcon" :color="aPartFilter.includes(oGroup.sValue) ? oGroup.sColor : undefined" />
+          <span class="ml-1 text-tabular">{{ mPartCounts[oGroup.sValue] }}</span>
+        </v-btn>
+      </v-btn-toggle>
       <span v-if="iLeftAll > 0" class="toolbar__left text-body-2 text-medium-emphasis text-tabular" title="Suma de las placas pendientes y de las fallidas por repetir">
         Quedan {{ formatMinutes(iLeftAll) }} de impresión
       </span>
@@ -198,7 +240,7 @@ const sLostOf = (aParts: Print[]) =>
 
     <!-- One card per piece -->
     <v-card
-      v-for="{ oProject, oSummary } in aCards"
+      v-for="{ oProject, oSummary, aVisible } in aCards"
       :id="`pieza-${oProject.id}`"
       :key="oProject.id"
       border
@@ -284,7 +326,7 @@ const sLostOf = (aParts: Print[]) =>
       <!-- Plates -->
       <div class="plates">
         <div
-          v-for="oPart in oSummary.aParts"
+          v-for="oPart in aVisible"
           :key="oPart.id"
           class="plate"
           :class="`plate--${PRINT_STATUS_COLOR[oPart.status]}`"
@@ -325,14 +367,21 @@ const sLostOf = (aParts: Print[]) =>
         <div v-if="oSummary.aParts.length === 0" class="plates__empty text-body-2 text-medium-emphasis">
           Sin placas. Desde «Editar pieza» se añaden placas de un .3mf o impresiones ya hechas.
         </div>
+        <div v-else-if="!bAllParts" class="plates__filtered text-caption text-medium-emphasis">
+          {{ aVisible.length }} de {{ oSummary.aParts.length }} partes
+        </div>
       </div>
     </v-card>
 
     <v-empty-state
       v-if="aCards.length === 0"
       :icon="mdiPuzzleOutline"
-      :title="sFilter === 'open' ? 'Ninguna pieza en marcha' : 'Ninguna pieza'"
-      text="Las piezas por partes reúnen las placas de un mismo modelo: «Nueva por partes» las crea desde un .3mf y «Agrupar ya hechas» junta impresiones registradas."
+      :title="bAllParts ? (sFilter === 'open' ? 'Ninguna pieza en marcha' : 'Ninguna pieza') : 'Ninguna pieza con esas partes'"
+      :text="
+        bAllParts
+          ? 'Las piezas por partes reúnen las placas de un mismo modelo: «Nueva por partes» las crea desde un .3mf y «Agrupar ya hechas» junta impresiones registradas.'
+          : `Ninguna pieza tiene partes ${aPartFilter.map((sGroup) => PART_GROUP_LABEL[sGroup]).join(' ni ')}.`
+      "
     />
 
     <ProjectDialog v-model="bProjectDialog" :o-project="oSelectedProject" b-project />
@@ -351,6 +400,12 @@ const sLostOf = (aParts: Print[]) =>
 .toolbar__search {
   flex: 1 1 240px;
   max-width: 340px;
+}
+.toolbar__parts .v-btn {
+  padding-inline: 10px;
+}
+.plates__filtered {
+  grid-column: 1 / -1;
 }
 .piece {
   padding: 18px 20px 20px;
