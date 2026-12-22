@@ -1,19 +1,38 @@
 <script setup lang="ts">
 /* Shopping list by block: what is left to buy (with its expected range), what was
    bought (with its real cost) and the printer spares that add to the amortization. */
-import { mdiMagnify, mdiNoteTextOutline, mdiOpenInNew, mdiPlus, mdiPrinter3dNozzleOutline } from '@mdi/js'
+import {
+  mdiAlertOutline,
+  mdiCartOutline,
+  mdiCashMultiple,
+  mdiChartLine,
+  mdiMagnify,
+  mdiNoteTextOutline,
+  mdiOpenInNew,
+  mdiPlus,
+  mdiPrinter3dNozzleOutline,
+  mdiScaleBalance,
+  mdiTextRecognition,
+} from '@mdi/js'
 import { computed, ref } from 'vue'
 import { useDisplay } from 'vuetify'
+import MaterialCheckDialog from '../components/MaterialCheckDialog.vue'
+import PurchaseShotDialog from '../components/PurchaseShotDialog.vue'
 import ShoppingDialog from '../components/ShoppingDialog.vue'
 import { todayIso } from '../domain/calc'
 import { touch } from '../domain/records'
+import { blockIcon, shoppingIcon } from '../domain/shopping'
 import type { ShoppingItem } from '../domain/types'
 import { formatEur, formatShortDate } from '../lib/format'
 import { useDataStore } from '../stores/data'
 import { searchQuery, useSearchText } from '../composables/useSearch'
 
 const oDataStore = useDataStore()
-const { mdAndUp } = useDisplay()
+const { mdAndUp, xs } = useDisplay()
+
+/* Reading a ticket or a basket, and checking the filament of a piece */
+const bShot = ref(false)
+const bMaterial = ref(false)
 
 type Filter = 'pending' | 'bought' | 'all'
 const sFilter = ref<Filter>('pending')
@@ -120,29 +139,29 @@ const toggleBought = async (oItem: ShoppingItem) => {
     <!-- Figures -->
     <v-sheet border rounded="lg" class="figures mb-4 text-tabular">
       <div class="figure">
-        <div class="figure__label">Gastado</div>
+        <div class="figure__label"><v-icon :icon="mdiCashMultiple" size="16" class="mr-1" />Gastado</div>
         <div class="figure__value text-primary">{{ formatEur(oSummary.fSpent) }}</div>
         <div class="figure__note">{{ oSummary.iBought }} artículos comprados</div>
       </div>
       <div class="figure">
-        <div class="figure__label">Por comprar</div>
+        <div class="figure__label"><v-icon :icon="mdiCartOutline" size="16" class="mr-1" />Por comprar</div>
         <div class="figure__value">{{ oSummary.iPending }}</div>
         <div class="figure__note">{{ range(oSummary.fPendingMin, oSummary.fPendingMax) }} previstos</div>
       </div>
       <div class="figure" :class="{ 'figure--alert': oSummary.fDeviation > 0 }">
-        <div class="figure__label">Frente a lo previsto</div>
+        <div class="figure__label"><v-icon :icon="mdiChartLine" size="16" class="mr-1" />Frente a lo previsto</div>
         <div class="figure__value" :class="oSummary.fDeviation > 0 ? 'text-error' : 'text-success'">
           {{ oSummary.fDeviation > 0 ? '+' : '' }}{{ formatEur(oSummary.fDeviation) }}
         </div>
         <div class="figure__note">coste real menos máximo, en {{ oSummary.iCompared }} compras</div>
       </div>
       <div class="figure">
-        <div class="figure__label">Suma a la amortización</div>
+        <div class="figure__label"><v-icon :icon="mdiPrinter3dNozzleOutline" size="16" class="mr-1" />Suma a la amortización</div>
         <div class="figure__value">{{ formatEur(oSummary.fSpares) }}</div>
         <div class="figure__note">{{ oSummary.iSpares === 1 ? '1 recambio' : `${oSummary.iSpares} recambios` }} de la impresora</div>
       </div>
       <div class="figure" :class="{ 'figure--warn': oSummary.iWithoutCost > 0 }">
-        <div class="figure__label">Sin coste real</div>
+        <div class="figure__label"><v-icon :icon="mdiAlertOutline" size="16" class="mr-1" />Sin coste real</div>
         <div class="figure__value" :class="{ 'text-warning': oSummary.iWithoutCost > 0 }">{{ oSummary.iWithoutCost }}</div>
         <div class="figure__note">compras con el importe por anotar</div>
       </div>
@@ -157,13 +176,17 @@ const toggleBought = async (oItem: ShoppingItem) => {
         <v-btn value="all">Todos</v-btn>
       </v-btn-toggle>
       <v-spacer class="toolbar__spacer" />
-      <v-btn color="primary" variant="flat" :prepend-icon="mdiPlus" class="toolbar__new" @click="openEditor(null)">Nuevo artículo</v-btn>
+      <div class="toolbar__new d-flex ga-2">
+        <v-btn variant="tonal" color="primary" :prepend-icon="mdiTextRecognition" @click="bShot = true">{{ xs ? 'Captura' : 'Leer captura' }}</v-btn>
+        <v-btn variant="tonal" color="primary" :prepend-icon="mdiScaleBalance" @click="bMaterial = true">{{ xs ? 'Material' : 'Comprobar material' }}</v-btn>
+        <v-btn color="primary" variant="flat" :prepend-icon="mdiPlus" @click="openEditor(null)">{{ xs ? 'Nuevo' : 'Nuevo artículo' }}</v-btn>
+      </div>
     </div>
 
     <!-- Blocks -->
     <section v-for="oGroup in aGroups" :key="oGroup.sBlock" class="mb-5">
       <div class="group-head">
-        <span class="text-subtitle-1 font-weight-bold">{{ oGroup.sBlock }}</span>
+        <span class="text-subtitle-1 font-weight-bold"><v-icon :icon="blockIcon(oGroup.sBlock)" size="18" color="primary" class="mr-1" />{{ oGroup.sBlock }}</span>
         <span class="text-body-2 text-medium-emphasis text-tabular">
           <template v-if="oGroup.iPending">{{ oGroup.iPending }} por comprar, {{ oGroup.sPending }}</template>
           <template v-if="oGroup.iPending && oGroup.fSpent">; </template>
@@ -197,7 +220,7 @@ const toggleBought = async (oItem: ShoppingItem) => {
           </span>
           <div class="shop-row__main">
             <div class="shop-row__name">
-              {{ oItem.item }}
+              <v-icon :icon="shoppingIcon(oItem)" size="16" class="mr-1 text-medium-emphasis" aria-hidden="true" />{{ oItem.item }}
               <v-icon v-if="oItem.isPrinterSpare" :icon="mdiPrinter3dNozzleOutline" size="16" color="tertiary" class="ml-1" title="Recambio de la impresora: suma a la amortización" />
               <v-icon v-if="oItem.notes" :icon="mdiNoteTextOutline" size="16" class="ml-1 text-medium-emphasis" :title="oItem.notes" />
             </div>
@@ -260,6 +283,8 @@ const toggleBought = async (oItem: ShoppingItem) => {
     />
 
     <ShoppingDialog v-model="bDialog" :o-item="oSelected" :o-patch="oPatch" :s-default-block="sNewBlock" />
+    <PurchaseShotDialog v-model="bShot" />
+    <MaterialCheckDialog v-model="bMaterial" />
   </div>
 </template>
 
@@ -346,6 +371,13 @@ const toggleBought = async (oItem: ShoppingItem) => {
   }
   .toolbar__spacer {
     display: none;
+  }
+  .toolbar__new {
+    flex: 1 1 100%;
+  }
+  .toolbar__new .v-btn {
+    flex: 1 1 0;
+    min-width: 0;
   }
 }
 </style>

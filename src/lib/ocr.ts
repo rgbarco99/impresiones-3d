@@ -29,9 +29,9 @@ function toCanvas(oRaster: Raster): HTMLCanvasElement {
 }
 
 /** Pixels of an image file; very big screenshots are scaled down to a readable size. */
-async function rasterOf(oBlob: Blob): Promise<Raster> {
+async function rasterOf(oBlob: Blob, iMaxWidth = 1400): Promise<Raster> {
   const oBitmap = await createImageBitmap(oBlob)
-  const fScale = Math.min(1, 1400 / oBitmap.width)
+  const fScale = Math.min(1, iMaxWidth / oBitmap.width)
   const iWidth = Math.round(oBitmap.width * fScale)
   const iHeight = Math.round(oBitmap.height * fScale)
   const oCanvas = document.createElement('canvas')
@@ -48,6 +48,16 @@ async function rasterOf(oBlob: Blob): Promise<Raster> {
 export async function readShot(oBlob: Blob): Promise<SliceShot | null> {
   const [oRaster, oReady] = await Promise.all([rasterOf(oBlob), getEngine()])
   return readSliceShot(oRaster, oReady)
+}
+
+/* Text lines of any screenshot or photo: tickets, invoices and shop baskets.
+   Handed over as they come: the binarization of sliceShot.ts is tuned for the
+   small light-on-dark text of Bambu Studio and eats the decimal comma of a
+   ticket, whereas tesseract's own threshold reads dark text on white well. */
+export async function readTextLines(oBlob: Blob): Promise<string[]> {
+  const [oRaster, oReady] = await Promise.all([rasterOf(oBlob, 1800), getEngine()])
+  const aLines = await oReady.lines(oRaster)
+  return aLines.map((oLine) => oLine.text.replace(/\s{2,}/g, ' ').trim()).filter(Boolean)
 }
 
 /** Image in the clipboard, or null when there is none or it cannot be read. */

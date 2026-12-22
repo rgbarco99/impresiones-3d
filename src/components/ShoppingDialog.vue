@@ -7,6 +7,7 @@ import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import { amortizationBase, todayIso } from '../domain/calc'
 import { cloneRecord, createRecord, touch } from '../domain/records'
+import { shoppingIcon } from '../domain/shopping'
 import type { ShoppingItem } from '../domain/types'
 import { formatEur } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -93,7 +94,7 @@ const remove = async () => {
   <v-dialog v-model="bOpen" :persistent="bOpenGuard" max-width="820" :fullscreen="smAndDown" scrollable>
     <v-card class="editor">
       <div class="editor__head">
-        <v-icon :icon="mdiCartOutline" size="28" color="primary" />
+        <v-icon :icon="shoppingIcon(oDraft)" size="28" color="primary" />
         <div class="editor__name">
           <div class="text-caption text-medium-emphasis">{{ oDraft.id ? 'Compra' : 'Nuevo artículo' }}</div>
           <input v-model="oDraft.item" class="editor__title" placeholder="Nombre del artículo" aria-label="Nombre del artículo" />
