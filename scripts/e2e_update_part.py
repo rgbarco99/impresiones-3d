@@ -32,6 +32,18 @@ def as_text(minutes):
     return f'{minutes // 60} h {minutes % 60:02d} min' if minutes >= 60 else f'{minutes} min'
 
 
+def minutes_of(text):
+    """«Quedan 7 h 05 min de impresión» -> 425."""
+    oMatch = re.search(r'(?:(\d+) h )?(\d+) min', text)
+    assert oMatch, text
+    return int(oMatch.group(1) or 0) * 60 + int(oMatch.group(2))
+
+
+def running_minutes(parts):
+    """What the plates on the printer still have ahead: between 0 and their whole time, as the clock ticks."""
+    return sum(x['minutes'] for x in parts if x['status'] == 'En curso')
+
+
 def parts_of(project_id):
     return [x for x in data('prints') if x.get('projectId') == project_id]
 
@@ -65,9 +77,16 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/740b-pieza-tiempo.png')
     print('toolbar:', page.locator('.toolbar__left').inner_text())
     print(f'card «{piece["name"]}»:', card.locator('.piece__progress-row').inner_text().strip())
-    assert f'Quedan {as_text(expected)}' in card.inner_text(), (as_text(expected), card.inner_text())
-    iAll = sum(left_minutes(parts_of(x['id'])) for x in data('projects') if tracked(x))
-    assert as_text(iAll) in page.locator('.toolbar__left').inner_text(), (as_text(iAll), page.locator('.toolbar__left').inner_text())
+    # A plate on the printer adds what is left of it, which ticks down with the clock: hence the range
+    iPieceRunning = running_minutes(parts_of(piece['id']))
+    iPieceShown = minutes_of(card.locator('.piece__progress-row').inner_text())
+    assert expected <= iPieceShown <= expected + iPieceRunning, (expected, iPieceShown, iPieceRunning)
+    # The toolbar adds up every piece, plus what is left of the plates on the printer
+    aTracked = [x for x in data('projects') if tracked(x)]
+    iAll = sum(left_minutes(parts_of(x['id'])) for x in aTracked)
+    iRunning = sum(running_minutes(parts_of(x['id'])) for x in aTracked)
+    iShown = minutes_of(page.locator('.toolbar__left').inner_text())
+    assert iAll <= iShown <= iAll + iRunning, (iAll, iShown, iRunning)
 
     # 2. One part updated from another .3mf: the plate takes its place
     target = [x for x in parts_of(piece['id']) if x['status'] == 'Pendiente'][0]
@@ -116,9 +135,11 @@ with sync_playwright() as p:
     card = page.locator('.piece').filter(has_text=piece['name']).first
     after = left_minutes(parts_of(piece['id']))
     assert after == expected - target['minutes'] + 40, (after, expected)
-    assert f'Quedan {as_text(after)}' in card.inner_text(), card.inner_text()
+    iAfterShown = minutes_of(card.locator('.piece__progress-row').inner_text())
+    assert after <= iAfterShown <= after + iPieceRunning, (after, iAfterShown, iPieceRunning)
+    assert iAfterShown < iPieceShown, (iPieceShown, iAfterShown)  # the new plate is shorter
     page.screenshot(path=f'{OUT}/744-tiempo-tras-actualizar.png')
-    print(f'time left: {as_text(expected)} -> {as_text(after)}')
+    print(f'time left: {as_text(iPieceShown)} -> {as_text(iAfterShown)} (en curso aparte: {as_text(iPieceRunning)})')
 
     # 4. A .3mf with author and licence but no model link says so
     page.get_by_role('button', name='Nueva por partes').click()
