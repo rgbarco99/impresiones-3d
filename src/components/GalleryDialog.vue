@@ -3,12 +3,13 @@ import { useOpenGuard } from '../composables/useOpenGuard'
 /* Editor of a gallery card: what it shows (title, description, photos), whose
    design it is and under which licence, and whether it is published. On the
    right, the card as the public will see it: costs never appear there. */
-import { mdiCashRegister, mdiClose, mdiDelete, mdiEyeOutline, mdiImagePlus, mdiLinkVariant, mdiOpenInNew, mdiStarOutline, mdiTextBoxOutline, mdiTrashCanOutline } from '@mdi/js'
+import { mdiCashRegister, mdiClose, mdiDelete, mdiEyeOutline, mdiImagePlus, mdiLinkVariant, mdiOpenInNew, mdiStar, mdiStarOutline, mdiTextBoxOutline, mdiTrashCanOutline } from '@mdi/js'
 import { computed, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import PrintThumb from './PrintThumb.vue'
 import { useLookups } from '../composables/useLookups'
 import { GALLERY_STATUS_COLOR, GALLERY_STATUS_TEXT, galleryStatus, knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense, publicEntry, publicHash, slugify } from '../domain/gallery'
+import { useOwnDesign } from '../composables/useOwnDesign'
 import { cloneRecord, createRecord, touch } from '../domain/records'
 import { todayIso } from '../domain/calc'
 import { failureRate, pricingOf } from '../domain/pricing'
@@ -129,6 +130,7 @@ const bSourcePhotoMissing = computed(() => !!sSourcePhoto.value && !oDraft.value
 
 /* ── Licence ────────────────────────────────────────────────────────── */
 const aLicenses = LICENSES.map((oLicense) => oLicense.sName)
+const { bOwnDesign } = useOwnDesign(() => oDraft.value)
 watch(
   () => oDraft.value.license,
   (sLicense, sOld) => {
@@ -320,7 +322,13 @@ const openCredit = () => oDraft.value.creditUrl && window.open(oDraft.value.cred
               </div>
               <input ref="oCreditsInput" type="file" accept=".3mf" hidden @change="onCreditsFile" />
               <v-row dense>
-                <v-col cols="12" sm="5"><v-text-field v-model="oDraft.designer" label="Diseño de" /></v-col>
+                <v-col cols="12" sm="5">
+                  <v-text-field v-model="oDraft.designer" label="Diseño de" :readonly="bOwnDesign">
+                    <template v-if="bOwnDesign" #prepend-inner>
+                      <v-icon :icon="mdiStar" color="primary" size="20" role="img" aria-label="Diseño propio" title="Diseño propio" />
+                    </template>
+                  </v-text-field>
+                </v-col>
                 <v-col cols="12" sm="7">
                   <v-text-field v-model="oDraft.creditUrl" label="Enlace al modelo original" type="url">
                     <template v-if="oDraft.creditUrl" #append-inner>

@@ -7,11 +7,14 @@ sys.argv = ['x', OUT]
 SCRIPTS = Path(__file__).resolve().parent
 exec((SCRIPTS / 'e2e_maintenance.py').read_text(encoding='utf-8').split("\nwith sync_playwright() as p:")[0])
 
-def stock_of(sFilamentId):
+def stock_all():
     try:
-        return [x for x in data('stock') if x['filamentId'] == sFilamentId]
+        return data('stock')
     except KeyError:
         return []
+
+def stock_of(sFilamentId):
+    return [x for x in stock_all() if x['filamentId'] == sFilamentId]
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
@@ -50,6 +53,7 @@ with sync_playwright() as p:
 
     # ── 2. Loading a spool discounts the purge ──────────────────────
     before = {x['id']: x for x in data('filaments')}
+    aMovesBefore = {x['id'] for x in stock_all()}  # the real data already carries purges of its own
     page.locator('.ams-slot').first.click()
     dialog(page).get_by_role('button', name='Cambiar bobina').click()
     d = dialog(page)
@@ -68,13 +72,13 @@ with sync_playwright() as p:
     chosen = [x for x in after.values() if x.get('amsSlot') == 'A1'][0]
     assert before[chosen['id']].get('amsSlot') in (None, 'Guardado'), 'it was stored before'
     print('loading:', chosen['name'], '|', sSummary)
-    purges = [x for x in stock_of(chosen['id']) if x.get('spentG')]
-    assert len(purges) == 1 and purges[0]['spentG'] == 2 and purges[0]['reason'] == 'Purga', purges
-    # The spool that was in A1 goes back to storage and keeps its own grams
+    # One movement and only one, against the spool going in: the one that comes out keeps its grams
+    aPurges = [x for x in stock_all() if x['id'] not in aMovesBefore]
+    assert len(aPurges) == 1, aPurges
+    assert aPurges[0]['filamentId'] == chosen['id'] and aPurges[0]['spentG'] == 2 and aPurges[0]['reason'] == 'Purga', aPurges[0]
     old = [x for x in after.values() if x['id'] != chosen['id'] and before[x['id']]['amsSlot'] == 'A1']
     assert all(x['amsSlot'] == 'Guardado' for x in old), old
-    assert not [x for x in stock_of(old[0]['id']) if x.get('spentG')], 'only the spool going in purges'
-    print('purge:', purges[0]['spentG'], 'g charged to', chosen['name'], '| notes:', purges[0]['notes'])
+    print('purge:', aPurges[0]['spentG'], 'g charged to', chosen['name'], '| notes:', aPurges[0]['notes'])
 
     # It shows in the record, and the remaining grams drop by those 2 g
     page.goto(BASE + '#/filamentos'); page.wait_for_timeout(1200)

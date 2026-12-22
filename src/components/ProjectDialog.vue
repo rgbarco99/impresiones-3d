@@ -17,6 +17,7 @@ import {
   mdiOpenInNew,
   mdiPlus,
   mdiPuzzleOutline,
+  mdiStar,
   mdiAutoFix,
   mdiTagOutline,
 } from '@mdi/js'
@@ -37,6 +38,7 @@ import { formatEur, formatNumber, formatShortDate } from '../lib/format'
 import { savePhoto } from '../lib/photos'
 import { plateSplit, printerName, readThreeMf, toPlate, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { knownCredits, LICENSES, licenseAllowsSelling, normalizeLicense } from '../domain/gallery'
+import { useOwnDesign } from '../composables/useOwnDesign'
 import { usageFromSlice } from '../domain/colors'
 import { duplicatedParts, duplicatePiece, pieceFrom, type DuplicateSource } from '../domain/duplicate'
 import { useDataStore } from '../stores/data'
@@ -57,6 +59,7 @@ const emptyProject = (): ProjectDraft => ({ name: '', units: 1, colors: [], trac
 
 const oDraft = ref<ProjectDraft>(emptyProject())
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
+const { bOwnDesign } = useOwnDesign(() => oDraft.value)
 const sError = ref('')
 const bConfirm = ref(false)
 const sDuplicated = ref('') // notice after «Duplicar»: the editor now shows the copy
@@ -308,7 +311,8 @@ const bPicker = ref(false)
 const oModelInput = ref<HTMLInputElement | null>(null)
 const oPickedFile = ref<File | null>(null)
 const bImporting = ref(false)
-const aTakenPlates = computed(() => aParts.value.map((oCandidate) => oCandidate.plateIndex).filter((iIndex): iIndex is number => !!iIndex))
+// The picker says which part holds each plate, by number and by name
+const aTakenPlates = computed(() => aParts.value.map((oPart) => ({ iIndex: oPart.plateIndex ?? 0, sTitle: oPart.title })))
 
 /* ── Same file again: re-import instead of adding the plates twice ──── */
 const bReimport = ref(false)
@@ -654,7 +658,11 @@ const sDuration = (fHours: number) => `${formatNumber(Math.round(fHours * 100) /
                   </v-text-field>
                 </v-col>
                 <v-col cols="12" sm="5">
-                  <v-text-field v-model="oDraft.designer" label="Diseño de" hint="Vale para todas las partes" persistent-hint />
+                  <v-text-field v-model="oDraft.designer" label="Diseño de" :readonly="bOwnDesign" hint="Vale para todas las partes" persistent-hint>
+                    <template v-if="bOwnDesign" #prepend-inner>
+                      <v-icon :icon="mdiStar" color="primary" size="20" role="img" aria-label="Diseño propio" title="Diseño propio" />
+                    </template>
+                  </v-text-field>
                 </v-col>
                 <v-col cols="12" sm="7">
                   <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />

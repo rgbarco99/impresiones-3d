@@ -12,6 +12,7 @@ import {
   mdiOpenInNew,
   mdiPlus,
   mdiRefresh,
+  mdiStar,
   mdiAlbum,
   mdiTextRecognition,
 } from '@mdi/js'
@@ -35,6 +36,7 @@ import { duplicatePrint } from '../domain/duplicate'
 import type { Print, PrintStatus } from '../domain/types'
 import { plateSplit, type ThreeMfFile, type ThreeMfPlate } from '../lib/threemf'
 import { knownCredits, LICENSES, normalizeLicense } from '../domain/gallery'
+import { useOwnDesign } from '../composables/useOwnDesign'
 import { usageFromSlice } from '../domain/colors'
 import { formatDate, formatEur, formatNumber, formatRate } from '../lib/format'
 import { useDataStore } from '../stores/data'
@@ -328,6 +330,7 @@ const oProject = computed(() => oDataStore.oData?.projects.find((oCandidate) => 
 
 /** A plate picked from a .3mf: its image is already set; fill what is still empty. */
 const aLicenseNames = LICENSES.map((oLicense) => oLicense.sName)
+const { bOwnDesign } = useOwnDesign(() => oDraft.value)
 
 const oRouter = useRouter()
 const goToPrice = () => {
@@ -545,7 +548,11 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 </template>
                 <template v-else>
                   <v-col cols="12" sm="6" md="5">
-                    <v-text-field v-model="oDraft.designer" label="Diseño de" />
+                    <v-text-field v-model="oDraft.designer" label="Diseño de" :readonly="bOwnDesign">
+                      <template v-if="bOwnDesign" #prepend-inner>
+                        <v-icon :icon="mdiStar" color="primary" size="20" role="img" aria-label="Diseño propio" title="Diseño propio" />
+                      </template>
+                    </v-text-field>
                   </v-col>
                   <v-col cols="12" sm="6" md="7">
                     <v-combobox v-model="oDraft.license" :items="aLicenseNames" label="Licencia" clearable />

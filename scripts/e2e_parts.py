@@ -74,6 +74,30 @@ with sync_playwright() as p:
     page.screenshot(path=f'{OUT}/21b-partes-editor.png')
     print('piece editor: folded on opening,', len(aTitles), 'parts once unfolded')
 
+    # 2b. The picker says which part holds each plate: by number, and by name when
+    #     the .3mf was exported again and its plates moved about
+    aOwn = [x for x in parts_of(piece['id']) if x.get('plateIndex')]
+    with page.expect_file_chooser() as oChooser:
+        d.get_by_role('button', name='Añadir partes').click()
+    oChooser.value.set_files(PLATES_3MF)
+    page.get_by_text(aPlates[0]['label']).wait_for(timeout=30000)
+    mPlates = {x['index']: x for x in aPlates}
+    for oPart in aOwn:
+        oFrom = mPlates.get(oPart['plateIndex'])
+        if not oFrom:
+            continue
+        sCard = page.locator('.plate').filter(has_text=oFrom['label']).first.inner_text()
+        assert f'Ya es una parte: «{oPart["title"]}»' in sCard, (oFrom['label'], sCard)
+    aFree = [x for x in aPlates if x['index'] not in {y['plateIndex'] for y in aOwn} and x['name'] not in {y['title'] for y in aOwn}]
+    assert aFree, 'el .3mf no trae ninguna placa libre'
+    assert 'Ya es una parte' not in page.locator('.plate').filter(has_text=aFree[0]['label']).first.inner_text()
+    page.wait_for_timeout(400)
+    page.screenshot(path=f'{OUT}/21c-placas-ya-usadas.png')
+    print('picker:', [(mPlates[x['plateIndex']]['label'], x['title']) for x in aOwn if x['plateIndex'] in mPlates], 'already parts')
+    dialog(page).get_by_role('button', name='Cancelar').click()
+    page.wait_for_timeout(600)
+    d = dialog(page)
+
     # 3. The picture of a part, from a plate of a .3mf
     oPlate = [x for x in aPlates if x['name']][-1]  # a named plate, so the label is recognisable
     part = parts_of(piece['id'])[0]

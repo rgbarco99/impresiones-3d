@@ -144,6 +144,11 @@ export const LICENSES: { sName: string; bCommercial: boolean }[] = [
   { sName: 'Standard Digital File License (MakerWorld)', bCommercial: false },
   { sName: 'Diseño propio', bCommercial: true },
 ]
+/** Licence of a model designed here, and the author every one of them carries. */
+export const OWN_LICENSE = 'Diseño propio'
+export const OWN_DESIGNER = 'rgbarco99'
+export const isOwnDesign = (sLicense: string | undefined): boolean => (sLicense ?? '').trim().toLowerCase() === OWN_LICENSE.toLowerCase()
+
 /**
  * Licence as written in a .3mf (MakerWorld writes "BY-NC-SA",
  * "Standard Digital File License"…) → the name used in the app.

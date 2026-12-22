@@ -107,9 +107,21 @@ with sync_playwright() as p:
     page.get_by_role('button', name=f'Añadir {len(aSliced)} partes').click()
     dialog(page).locator('.part').filter(has_text=aSliced[0]['name']).wait_for(timeout=30000)
     page.wait_for_timeout(2000)
+    # «Diseño propio» fills the author with the owner, locked and with its star
+    dialog(page).get_by_role('combobox', name='Licencia').fill('Diseño propio')
+    page.keyboard.press('Tab')
+    page.wait_for_timeout(500)
+    oAuthor = dialog(page).get_by_label('Diseño de')
+    assert oAuthor.input_value() == 'rgbarco99', oAuthor.input_value()
+    assert oAuthor.get_attribute('readonly') is not None, 'el autor debe quedar bloqueado'
+    assert dialog(page).locator('[aria-label="Diseño propio"]').count() == 1, 'falta la estrella'
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/33b-diseno-propio.png')
     dialog(page).get_by_role('button', name='Guardar').click()
     page.wait_for_timeout(1500)
     new = [x for x in data('projects') if x['name'] == 'Pieza de prueba'][0]
+    assert new['designer'] == 'rgbarco99' and new['license'] == 'Diseño propio', new
+    print('diseño propio: la pieza queda a nombre de', new['designer'])
     assert [x['index'] for x in new['plates']] == [x['index'] for x in aSliced], new['plates']
     first = [x for x in parts_of(new['id']) if x['plateIndex'] == aSliced[0]['index']][0]
     mSpools = {x['id']: x['name'] for x in data('filaments')}

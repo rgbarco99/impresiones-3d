@@ -9,7 +9,12 @@ import { formatNumber } from '../lib/format'
 
 const bOpen = defineModel<boolean>({ required: true })
 // sPurpose, with one plate: the picture of a print, or the plate that replaces a part
-const oProps = withDefaults(defineProps<{ bMultiple?: boolean; oInitialFile?: File | null; aTakenPlates?: number[]; sPurpose?: 'image' | 'swap'; sSubject?: string }>(), {
+// A part already in the piece: which plate it came from and what it is called
+interface TakenPlate {
+  iIndex: number
+  sTitle: string
+}
+const oProps = withDefaults(defineProps<{ bMultiple?: boolean; oInitialFile?: File | null; aTakenPlates?: TakenPlate[]; sPurpose?: 'image' | 'swap'; sSubject?: string }>(), {
   bMultiple: false,
   oInitialFile: null,
   aTakenPlates: () => [],
@@ -50,7 +55,7 @@ async function load(oSource: File) {
   releaseUrls()
   try {
     oFile.value = await readThreeMf(oSource)
-    aSelected.value = oProps.bMultiple ? oFile.value.aPlates.filter((oPlate) => !oProps.aTakenPlates.includes(oPlate.index)).map((oPlate) => oPlate.index) : []
+    aSelected.value = oProps.bMultiple ? oFile.value.aPlates.filter((oPlate) => !takenBy(oPlate)).map((oPlate) => oPlate.index) : []
   } catch (oError) {
     oFile.value = null
     sError.value = oError instanceof Error ? oError.message : String(oError)
@@ -115,6 +120,20 @@ const confirm = () => {
   if (!oFile.value) return
   void hand(oFile.value.aPlates.filter((oPlate) => aSelected.value.includes(oPlate.index)))
 }
+
+/**
+ * The part that already holds this plate. By number, as the piece stores it;
+ * and by name, because a .3mf exported again can move its plates about and
+ * leave the numbers saying one thing and the names another.
+ */
+function takenBy(oPlate: ThreeMfPlate): string {
+  const oByIndex = oProps.aTakenPlates.find((oTaken) => oTaken.iIndex === oPlate.index)
+  if (oByIndex) return `Ya es una parte: «${oByIndex.sTitle}»`
+  const sName = oPlate.name.trim().toLowerCase()
+  const oByName = sName ? oProps.aTakenPlates.find((oTaken) => oTaken.sTitle.trim().toLowerCase() === sName) : undefined
+  return oByName ? `Hay una parte «${oByName.sTitle}»` : ''
+}
+const mTaken = computed(() => new Map((oFile.value?.aPlates ?? []).map((oPlate) => [oPlate.index, takenBy(oPlate)])))
 
 const sDuration = (iMinutes: number) => `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min`
 const sMeta = (oPlate: ThreeMfPlate) => {
@@ -194,7 +213,7 @@ const sPickHint = computed(() =>
               :key="oPlate.index"
               type="button"
               class="plate"
-              :class="{ 'plate--selected': aSelected.includes(oPlate.index), 'plate--taken': aTakenPlates.includes(oPlate.index) }"
+              :class="{ 'plate--selected': aSelected.includes(oPlate.index), 'plate--taken': !!mTaken.get(oPlate.index) }"
               @click="toggle(oPlate)"
             >
               <div class="plate__image">
@@ -204,7 +223,7 @@ const sPickHint = computed(() =>
               </div>
               <div class="plate__name">{{ plateLabel(oPlate) }}</div>
               <div class="plate__meta text-tabular">{{ sMeta(oPlate) }}</div>
-              <div v-if="aTakenPlates.includes(oPlate.index)" class="plate__meta text-info">Ya es una parte</div>
+              <div v-if="mTaken.get(oPlate.index)" class="plate__meta text-info">{{ mTaken.get(oPlate.index) }}</div>
             </button>
           </div>
         </template>

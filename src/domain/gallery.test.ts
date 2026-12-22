@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { galleryStatus, knownCredits, licenseAllowsSelling, modelKey, normalizeLicense, publicEntry, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
+import { galleryStatus, isOwnDesign, knownCredits, licenseAllowsSelling, modelKey, normalizeLicense, publicEntry, publicHash, sharePage, slugify, uniqueSlug } from './gallery'
 import type { Filament, GalleryEntry, Print, Project } from './types'
 
 const oBlack: Filament = {
@@ -92,3 +92,11 @@ describe('credits from the model', () => {
   })
 })
 
+describe('own design', () => {
+  it('knows the licence of a model made here', () => {
+    expect(isOwnDesign('Diseño propio')).toBe(true)
+    expect(isOwnDesign('  diseño propio  ')).toBe(true)
+    expect(isOwnDesign('CC BY 4.0')).toBe(false)
+    expect(isOwnDesign(undefined)).toBe(false)
+  })
+})

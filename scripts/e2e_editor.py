@@ -73,6 +73,23 @@ with sync_playwright() as p:
     d.get_by_role('button', name='Cerrar').click()
     page.wait_for_timeout(600)
 
+    # 3b. «Diseño propio»: the author is the owner, locked and with its star
+    d = open_print(page, 'Papelera Poop Bin')
+    d.get_by_role('combobox', name='Licencia').fill('Diseño propio')
+    page.keyboard.press('Tab')
+    page.wait_for_timeout(500)
+    oAuthor = d.get_by_label('Diseño de')
+    assert oAuthor.input_value() == 'rgbarco99', oAuthor.input_value()
+    assert oAuthor.get_attribute('readonly') is not None, 'el autor debe quedar bloqueado'
+    assert d.locator('[aria-label="Diseño propio"]').count() == 1, 'falta la estrella'
+    page.wait_for_timeout(300)
+    page.screenshot(path=f'{OUT}/310b-diseno-propio.png')
+    d.get_by_role('button', name='Guardar').click()
+    page.wait_for_timeout(2500)
+    own = [x for x in data('prints') if x['title'].startswith('Papelera Poop Bin')][0]
+    assert own['designer'] == 'rgbarco99' and own['license'] == 'Diseño propio', own
+    print('own design: author locked on', own['designer'], 'with a star')
+
     # 4. Ctrl+V inside a new print editor
     page.goto(BASE + '#/'); page.wait_for_timeout(1000)
     page.get_by_role('button', name='Nueva impresión').click()
