@@ -448,6 +448,21 @@ function joinUnits(oLine: OcrLine): OcrLine {
   return { ...oLine, words: aWords }
 }
 
+/**
+ * The Total row when OCR missed its label: the last row whose cells are the sums of
+ * the rows above it. Without this it would count as one more filament, doubling the
+ * grams and taking the grey of the separator line as its colour.
+ */
+export function markSumRow(aRows: { mCells: Map<ColumnKey, number | null>; bTotal: boolean }[]): void {
+  if (aRows.length < 3 || aRows.some((oRow) => oRow.bTotal)) return
+  const oLast = aRows[aRows.length - 1]
+  const aAbove = aRows.slice(0, -1)
+  const aChecked = [...oLast.mCells.entries()].filter(([sKey, fValue]) => fValue !== null && aAbove.every((oRow) => oRow.mCells.get(sKey) !== null && oRow.mCells.get(sKey) !== undefined))
+  if (aChecked.length === 0) return
+  const iMatches = aChecked.filter(([sKey, fValue]) => Math.abs(aAbove.reduce((fSum, oRow) => fSum + (oRow.mCells.get(sKey) ?? 0), 0) - fValue!) <= 0.02 * aAbove.length + 0.01).length
+  if (iMatches * 2 > aChecked.length) oLast.bTotal = true
+}
+
 function readStudio(aAllLines: OcrLine[], oPixels: Raster): SliceShot | null {
   const aLines = aAllLines.map(joinUnits)
   // Header: «Filamento Modelo Soporte … Total»; with one filament and nothing else, only «Filamento Modelo»
@@ -503,6 +518,7 @@ function readStudio(aAllLines: OcrLine[], oPixels: Raster): SliceShot | null {
     if (!oRow || oRow.mCells.size) continue
     oRow.mCells = cellsOf(oLine, (sText) => parseGrams(sText, 2))
   }
+  markSumRow(aRows.filter((oRow) => oRow.mCells.size))
   const aFilamentRows = aRows.filter((oRow) => !oRow.bTotal && oRow.mCells.size)
   if (!aFilamentRows.length) return null
   let iFixed = 0

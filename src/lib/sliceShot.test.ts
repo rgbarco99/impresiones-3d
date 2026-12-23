@@ -12,6 +12,7 @@ import {
   parseMetres,
   parseSlot,
   readSliceShot,
+  markSumRow,
   squareTable,
   type OcrEngine,
   type OcrLine,
@@ -158,5 +159,24 @@ describe('pixels', () => {
     expect(oOut.width).toBe(40)
     expect(iDark).toBeGreaterThan(30)
     expect(oOut.data[0]).toBe(255)
+  })
+})
+
+describe('markSumRow', () => {
+  const row = (aValues: number[]) => ({
+    bTotal: false,
+    mCells: new Map([['model', aValues[0]], ['flushed', aValues[1]], ['tower', aValues[2]], ['total', aValues[3]]] as const) as Map<never, number | null>,
+  })
+
+  it('takes the last row as the Total when it adds up the others (OCR missed «Total»)', () => {
+    const aRows = [row([8.21, 0.43, 0.11, 8.76]), row([2.89, 0.88, 0.12, 3.9]), row([50.48, 0.13, 1.19, 51.8]), row([61.59, 1.44, 1.42, 64.45])]
+    markSumRow(aRows)
+    expect(aRows.map((oRow) => oRow.bTotal)).toEqual([false, false, false, true])
+  })
+
+  it('leaves three real filaments alone', () => {
+    const aRows = [row([8.21, 0.43, 0.11, 8.76]), row([2.89, 0.88, 0.12, 3.9]), row([50.48, 0.13, 1.19, 51.8])]
+    markSumRow(aRows)
+    expect(aRows.some((oRow) => oRow.bTotal)).toBe(false)
   })
 })

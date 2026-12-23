@@ -72,6 +72,19 @@ describe.skipIf(!sDir || !existsSync(sDir))('readSliceShot with real screenshots
     ])
   }, 60_000)
 
+  it('Bambu Studio, three filaments, «Total» row without a readable label', async () => {
+    const oShot = await readSliceShot(load('studio7.png'), oEngine)
+    console.log(JSON.stringify(oShot))
+    expect(oShot?.minutes).toBe(98)
+    expect(oShot?.filaments.map((oFilament) => [oFilament.grams, oFilament.colorHex])).toEqual([
+      [8.76, '#FFFAFB'],
+      [3.9, '#F7D959'],
+      [51.8, '#000000'],
+    ])
+    expect(oShot?.modelG).toBeCloseTo(61.59, 2)
+    expect(oShot?.purgeG).toBeCloseTo(2.86, 2)
+  }, 60_000)
+
   it('Bambu Studio, three filaments, long print', async () => {
     const oShot = await readSliceShot(load('studio3.png'), oEngine)
     console.log(JSON.stringify(oShot))

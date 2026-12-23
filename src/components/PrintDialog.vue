@@ -6,6 +6,7 @@ import {
   mdiClose,
   mdiContentCopy,
   mdiDelete,
+  mdiAutoFix,
   mdiDivision,
   mdiLayersTripleOutline,
   mdiNoteTextOutline,
@@ -158,6 +159,14 @@ const fUsageGrams = computed(() => oDraft.value.usage.reduce((fSum, oUsage) => f
 const bUsageMismatch = computed(
   () => oDraft.value.usage.length > 0 && fSlicedGrams.value > 0 && Math.abs(fUsageGrams.value - fSlicedGrams.value) > 0.05,
 )
+/** Model + support that makes the slice add up to the spools; null when the purge alone is already more. */
+const fModelFromUsage = computed(() => {
+  const fModel = Math.round((fUsageGrams.value - fPurgeGrams.value) * 100) / 100
+  return fModel >= 0 ? fModel : null
+})
+const useModelFromUsage = () => {
+  if (fModelFromUsage.value !== null) oDraft.value.modelG = fModelFromUsage.value
+}
 const sDuration = computed(() => {
   const iMinutes = Math.round(Number(oDraft.value.minutes) || 0)
   return `${Math.floor(iMinutes / 60)} h ${String(iMinutes % 60).padStart(2, '0')} min`
@@ -476,7 +485,36 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
                 <div v-for="sWarning in oShotResult.oShot.warnings" :key="sWarning" class="text-caption mt-1">{{ sWarning }}</div>
               </v-alert>
               <v-row dense align="center">
-                <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.modelG" type="number" min="0" step="0.01" label="Modelo + soporte (g)" /></v-col>
+                <!-- The mismatch with the spools lives in the field: warning colour, message below, wand to fix it -->
+                <v-col cols="6" sm="4">
+                  <v-text-field
+                    v-model.number="oDraft.modelG"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    label="Modelo + soporte (g)"
+                    :hint="bUsageMismatch ? `Las bobinas suman ${formatNumber(Math.round(fUsageGrams * 100) / 100)} g` : undefined"
+                    :persistent-hint="bUsageMismatch"
+                    :color="bUsageMismatch ? 'warning' : undefined"
+                    :base-color="bUsageMismatch ? 'warning' : undefined"
+                    :class="{ 'grams-field--warn': bUsageMismatch }"
+                  >
+                    <template v-if="bUsageMismatch && fModelFromUsage !== null" #append-inner>
+                      <v-btn
+                        :icon="mdiAutoFix"
+                        size="small"
+                        variant="text"
+                        color="warning"
+                        :aria-label="`Poner ${formatNumber(fModelFromUsage)} g`"
+                        @mousedown.stop
+                        @click.stop="useModelFromUsage"
+                      >
+                        <v-icon :icon="mdiAutoFix" />
+                        <v-tooltip activator="parent" location="top">Poner {{ formatNumber(fModelFromUsage) }} g: lo que suman las bobinas menos la purga</v-tooltip>
+                      </v-btn>
+                    </template>
+                  </v-text-field>
+                </v-col>
                 <v-col cols="6" sm="4"><v-text-field v-model.number="oDraft.purgeG" type="number" min="0" step="0.01" label="Expulsado + torre (g)" /></v-col>
                 <v-col cols="12" sm="4" class="text-tabular">
                   <div class="text-body-2">Total <strong>{{ formatNumber(Math.round(fSlicedGrams * 100) / 100) }} g</strong></div>
@@ -525,9 +563,6 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
               </div>
               <div v-if="oDraft.usage.length === 0" class="text-body-2 text-medium-emphasis">
                 Sin bobinas: el coste de filamento queda a 0 y no se descuenta stock.
-              </div>
-              <div v-if="bUsageMismatch" class="text-caption text-warning mt-2">
-                Las bobinas suman {{ formatNumber(Math.round(fUsageGrams * 100) / 100) }} g y el corte {{ formatNumber(Math.round(fSlicedGrams * 100) / 100) }} g.
               </div>
             </section>
 
@@ -725,5 +760,9 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
 }
 .credits-note {
   align-self: center;
+}
+.grams-field--warn :deep(.v-messages) {
+  color: rgb(var(--v-theme-warning));
+  opacity: 1;
 }
 </style>
