@@ -162,22 +162,28 @@ with sync_playwright() as p:
     oFailed = oParts.get_by_role('button', name='Mostrar las partes fallidas')
     card = page.locator('.piece').filter(has_text='Pieza de prueba')
     assert card.locator('.plate').count() == len(aPieceParts), 'de inicio salen todas las partes'
-    oOpen.click(); oFailed.click()  # «hechas» alone
-    page.wait_for_timeout(400)
-    assert card.locator('.plate').count() == iDone, card.locator('.plate').count()
+    def plates():
+        page.wait_for_timeout(400)
+        return card.locator('.plate').count()
+    oDone.click()  # with the three on, a click leaves only that one
+    assert plates() == iDone, card.locator('.plate').count()
     assert f'{iDone} de {len(aPieceParts)} partes' in card.inner_text()
     page.screenshot(path=f'{OUT}/36b-filtro-hechas.png')
-    oOpen.click(); oDone.click()  # «pendientes o en curso» alone
-    page.wait_for_timeout(400)
-    assert card.locator('.plate').count() == iOpen, card.locator('.plate').count()
+    oOpen.click()  # from then on each click adds its group...
+    assert plates() == len(aPieceParts)
+    oDone.click()  # ...or takes it away
+    assert plates() == iOpen
     page.screenshot(path=f'{OUT}/36c-filtro-pendientes.png')
     oFailed.click(); oOpen.click()  # «fallidas» alone: this piece has none
     page.wait_for_timeout(400)
     assert card.count() == 0, 'la pieza sin partes fallidas debe desaparecer'
     page.screenshot(path=f'{OUT}/36d-filtro-fallidas.png')
     oDone.click(); oOpen.click()  # back to the three
-    page.wait_for_timeout(400)
-    assert card.locator('.plate').count() == len(aPieceParts)
+    assert plates() == len(aPieceParts)
+    oOpen.click()  # and again, a click on the three leaves only that one
+    assert plates() == iOpen
+    oDone.click(); oFailed.click()
+    assert plates() == len(aPieceParts)
     print(f'filtros de partes: {iDone} hechas, {iOpen} pendientes, y sin fallidas la pieza no sale')
 
     # 5. Compras: ticking an item with no cost opens the editor

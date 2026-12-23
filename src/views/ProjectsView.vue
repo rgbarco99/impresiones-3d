@@ -61,6 +61,11 @@ const aPartButtons: { sValue: PartGroup; sIcon: string; sColor: string }[] = [
   { sValue: 'failed', sIcon: mdiCloseCircleOutline, sColor: 'error' },
 ]
 const bAllParts = computed(() => aPartFilter.value.length === 3)
+/* With all three on, a click shows only that group; otherwise each click adds or removes its own group */
+const setPartFilter = (aNext: PartGroup[]) => {
+  const aClicked = bAllParts.value ? aPartButtons.map((oGroup) => oGroup.sValue).filter((sGroup) => !aNext.includes(sGroup)) : []
+  aPartFilter.value = aClicked.length === 1 ? aClicked : aNext
+}
 
 /* Only projects: pieces from Impresiones join with «Crear proyecto» or when an order takes them */
 const aProjects = computed(() => {
@@ -216,7 +221,7 @@ const sLostOf = (aParts: Print[]) =>
         <v-btn value="all">Todas</v-btn>
       </v-btn-toggle>
       <!-- Which plates are shown inside each piece -->
-      <v-btn-toggle v-model="aPartFilter" multiple mandatory density="comfortable" variant="outlined" divided class="toolbar__parts">
+      <v-btn-toggle :model-value="aPartFilter" @update:model-value="setPartFilter" multiple mandatory density="comfortable" variant="outlined" divided class="toolbar__parts">
         <v-btn
           v-for="oGroup in aPartButtons"
           :key="oGroup.sValue"
