@@ -7,12 +7,14 @@ import type { IsoDate, Print, Project } from './types'
 
 const bLost = (oPrint: Pick<Print, 'status'>) => oPrint.status === 'Fallida' || oPrint.status === 'Cancelada'
 
-/** One template per part of a piece (by plate, or by title when it has none): its latest print that did not fail. */
+/** One template per part of a piece: its latest print that did not fail. Failures never pass to the copy.
+ *  A part is its plate AND its title: a re-sliced .3mf reuses plate numbers for other parts
+ *  («Head Upper» and «Dots Big» both on plate 1), and keying by number alone dropped one of them. */
 export function partTemplates(aParts: Print[]): { aTemplates: Print[]; iSets: number } {
   const mByPart = new Map<string, Print[]>()
   for (const oPart of [...aParts].sort((oLeft, oRight) => oLeft.createdAt.localeCompare(oRight.createdAt))) {
     if (bLost(oPart)) continue
-    const sKey = oPart.plateIndex !== undefined ? `plate:${oPart.plateIndex}` : `title:${oPart.title}`
+    const sKey = `${oPart.plateIndex ?? ''}|${oPart.title}`
     mByPart.set(sKey, [...(mByPart.get(sKey) ?? []), oPart])
   }
   const aGroups = [...mByPart.values()]

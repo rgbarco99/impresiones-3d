@@ -5,6 +5,7 @@ import {
   mdiCalendarClock,
   mdiClose,
   mdiContentCopy,
+  mdiReplay,
   mdiDelete,
   mdiAutoFix,
   mdiDivision,
@@ -71,6 +72,11 @@ const bNew = computed(() => !oDraft.value.id)
 const sError = ref('')
 const bConfirmDelete = ref(false)
 const sDuplicated = ref('') // notice after «Duplicar»: the editor now shows the copy
+/* A saved failure is copied to be printed again: the same button reads «Repetir» */
+const bRetry = computed(() => {
+  const sStatus = oDataStore.oData?.prints.find((oPrint) => oPrint.id === oDraft.value.id)?.status
+  return sStatus === 'Fallida' || sStatus === 'Cancelada'
+})
 
 watch(bOpen, (bIsOpen) => {
   if (!bIsOpen) return
@@ -308,13 +314,14 @@ const duplicate = async () => {
   const oData = oDataStore.oData
   const oSource = oDataStore.oData?.prints.find((oPrint) => oPrint.id === oDraft.value.id)
   if (!oData || !oSource) return
+  const bRetried = bRetry.value
   const oCopy = duplicatePrint(oSource, todayIso())
   await oDataStore.upsert('prints', oCopy)
   oDraft.value = cloneRecord(oCopy)
   oDraft.value.colors ??= []
   sError.value = ''
   bConfirmDelete.value = false
-  sDuplicated.value = `Copia creada como pendiente con fecha de hoy y las tarifas actuales; esta es la copia${oSource.projectId ? ', en la misma pieza' : ''}.`
+  sDuplicated.value = bRetried ? `Repetición creada como pendiente con fecha de hoy${oSource.projectId ? ', en la misma pieza' : ''}; esta es la nueva.` : `Copia creada como pendiente con fecha de hoy y las tarifas actuales; esta es la copia${oSource.projectId ? ', en la misma pieza' : ''}.`
 }
 
 const remove = async () => {
@@ -689,8 +696,8 @@ const onPlate = (oPlate: ThreeMfPlate, oFile?: ThreeMfFile) => {
             <v-btn v-else :prepend-icon="mdiDelete" color="error" variant="text" @click="bConfirmDelete = true">Eliminar</v-btn>
           </template>
           <v-btn v-else color="error" variant="flat" @click="remove">{{ xs ? 'Confirmar' : 'Confirmar eliminación' }}</v-btn>
-          <v-btn v-if="xs" :icon="mdiContentCopy" variant="text" aria-label="Duplicar" title="Duplicar como pendiente" @click="duplicate" />
-          <v-btn v-else :prepend-icon="mdiContentCopy" variant="text" title="Duplicar como pendiente" @click="duplicate">Duplicar</v-btn>
+          <v-btn v-if="xs" :icon="bRetry ? mdiReplay : mdiContentCopy" variant="text" :aria-label="bRetry ? 'Repetir' : 'Duplicar'" :title="bRetry ? 'Repetir como pendiente' : 'Duplicar como pendiente'" @click="duplicate" />
+          <v-btn v-else :prepend-icon="bRetry ? mdiReplay : mdiContentCopy" variant="text" :title="bRetry ? 'Repetir como pendiente' : 'Duplicar como pendiente'" @click="duplicate">{{ bRetry ? 'Repetir' : 'Duplicar' }}</v-btn>
         </template>
         <v-spacer />
         <v-btn variant="text" @click="bOpen = false">Cancelar</v-btn>

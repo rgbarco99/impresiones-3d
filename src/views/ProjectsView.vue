@@ -32,7 +32,8 @@ import { isClosed, projectSummary, remainingMinutes, todayIso } from '../domain/
 import { finishPatch, plateOf, proposedUsage } from '../domain/finish'
 import { PRINT_STATUS_COLOR } from '../domain/options'
 import { isTracked, lineWork, saleTags } from '../domain/orderLines'
-import { cloneRecord, createRecord, touch } from '../domain/records'
+import { touch } from '../domain/records'
+import { duplicatePrint } from '../domain/duplicate'
 import { formatMinutes } from '../domain/running'
 import type { Print, PrintStatus, Project } from '../domain/types'
 import { formatEur, formatNumber, formatShortDate } from '../lib/format'
@@ -154,8 +155,7 @@ watch(
   { immediate: true },
 )
 
-/* ── Print time still ahead: pending plates, what is left of the running one
-      and the failed plates nobody has queued again ── */
+/* ── Print time still ahead: pending plates and what is left of the running ones ── */
 const iLeftOf = (aParts: Print[]) => remainingMinutes(aParts, dNow.value)
 const iLeftAll = computed(() => {
   const oData = oDataStore.oData
@@ -202,8 +202,7 @@ const finish = (oProject: Project, oPart: Print, sStatus: PrintStatus) =>
 
 /** New pending attempt of a failed plate: same plate, picture and spools. */
 const retry = async (oPart: Print) => {
-  const { id: _sId, createdAt: _sCreated, updatedAt: _sUpdated, rates: _oRates, failureCause: _sCause, completedPct: _iPct, ...oFields } = cloneRecord(oPart)
-  await oDataStore.upsert('prints', createRecord<Print>({ ...oFields, status: 'Pendiente', date: todayIso() }))
+  await oDataStore.upsert('prints', duplicatePrint(oPart, todayIso()))
 }
 
 const sLostOf = (aParts: Print[]) =>
@@ -233,7 +232,7 @@ const sLostOf = (aParts: Print[]) =>
           <span class="ml-1 text-tabular">{{ mPartCounts[oGroup.sValue] }}</span>
         </v-btn>
       </v-btn-toggle>
-      <span v-if="iLeftAll > 0" class="toolbar__left text-body-2 text-medium-emphasis text-tabular" title="Suma de las placas pendientes y de las fallidas por repetir">
+      <span v-if="iLeftAll > 0" class="toolbar__left text-body-2 text-medium-emphasis text-tabular" title="Suma de las placas pendientes y de lo que falta de las que están en curso">
         Quedan {{ formatMinutes(iLeftAll) }} de impresión
       </span>
       <v-spacer class="toolbar__spacer" />

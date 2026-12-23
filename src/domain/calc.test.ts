@@ -74,8 +74,8 @@ describe('calc', () => {
     const dNow = new Date('2026-12-19T12:00:00')
     const part = (sStatus: PrintStatus, iMinutes: number, iPlate: number, oExtra: Partial<Print> = {}) =>
       ({ id: `${sStatus}-${iPlate}-${iMinutes}`, status: sStatus, minutes: iMinutes, plateIndex: iPlate, date: '2026-12-18', ...oExtra }) as Print
-    // Plate 1 done, plate 2 running (half of it left), plate 3 failed with nothing queued,
-    // plate 4 failed and already queued again, plate 5 pending twice (two copies)
+    // Plate 1 done, plate 2 running (half of it left), plate 3 failed and redone elsewhere,
+    // plate 4 failed and queued again, plate 5 pending twice (two copies)
     const aParts = [
       part('OK', 120, 1),
       part('En curso', 120, 2, { startedAt: '2026-12-19T11:00:00' }),
@@ -85,7 +85,7 @@ describe('calc', () => {
       part('Pendiente', 30, 5),
       part('Pendiente', 30, 5),
     ]
-    expect(remainingMinutes(aParts, dNow)).toBe(60 + 45 + 90 + 60)
+    expect(remainingMinutes(aParts, dNow)).toBe(60 + 90 + 60)
     expect(remainingMinutes([part('OK', 120, 1)], dNow)).toBe(0)
   })
 

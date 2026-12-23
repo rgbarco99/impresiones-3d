@@ -2,8 +2,8 @@
    parts still need, spool by spool, and sets them against what each spool has
    left (plus any unopened spare of the same material and colour).
 
-   What counts: the pending plates and the failed ones nobody has queued again,
-   the same criterion as remainingMinutes() in calc.ts. A plate on the printer
+   What counts: the pending plates, the same criterion as remainingMinutes() in
+   calc.ts (a failure counts once «Repetir» queues it again). A plate on the printer
    does NOT count: its grams already came off the spool (spoolStock discounts
    «En curso»), and a plate already printed is done with. */
 
@@ -30,21 +30,9 @@ export interface MaterialCheck {
   fMissingG: number
 }
 
-/** Parts whose filament is still to be spent: pending, and failed with nothing queued again. */
+/** Parts whose filament is still to be spent: the pending ones. */
 export function partsToPrint(aParts: Print[]): Print[] {
-  const aPending = aParts.filter((oPart) => oPart.status === 'Pendiente')
-  const mPlates = new Map<string, Print[]>()
-  for (const oPart of aParts) {
-    const sKey = oPart.plateIndex ? `placa:${oPart.plateIndex}` : `parte:${oPart.id}`
-    mPlates.set(sKey, [...(mPlates.get(sKey) ?? []), oPart])
-  }
-  const aToRepeat: Print[] = []
-  for (const aPlate of mPlates.values()) {
-    if (aPlate.some((oPart) => oPart.status === 'OK' || oPart.status === 'Pendiente' || oPart.status === 'En curso')) continue
-    const oLast = [...aPlate].sort((oLeft, oRight) => oLeft.date.localeCompare(oRight.date))[aPlate.length - 1]
-    if (oLast) aToRepeat.push(oLast)
-  }
-  return [...aPending, ...aToRepeat]
+  return aParts.filter((oPart) => oPart.status === 'Pendiente')
 }
 
 /** Grams of a part, from its spools or, failing that, from what the .3mf said. */

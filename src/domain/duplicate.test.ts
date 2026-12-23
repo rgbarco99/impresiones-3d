@@ -27,6 +27,17 @@ describe('duplicating a piece', () => {
     for (const sKey of ['rates', 'saleId', 'notes', 'designer', 'failureCause', 'completedPct']) expect(oHead).not.toHaveProperty(sKey)
     expect(aParts[1]!.photo).toBe('photos/pot.webp')
   })
+  it('keeps two parts sharing a plate number (re-sliced .3mf) and never copies a failure', () => {
+    const aResliced = [
+      makePrint('Head Upper', { projectId: 'pr1', plateIndex: 1 }),
+      makePrint('Dots Big', { projectId: 'pr1', plateIndex: 1, createdAt: '2026-12-18T00:00:00Z' }),
+      makePrint('Dots Big', { projectId: 'pr1', plateIndex: 1, status: 'Fallida', createdAt: '2026-12-17T00:00:00Z' }),
+      makePrint('Head Dots Mixed', { projectId: 'pr1', plateIndex: 4, status: 'Fallida' }),
+    ]
+    const { aParts, iUnits } = duplicatedParts({ sKind: 'project', oProject: oPlant }, aResliced, 'new', '2026-12-12')
+    expect(aParts.map((oPart) => oPart.title).sort()).toEqual(['Dots Big', 'Head Upper'])
+    expect(iUnits).toBe(1)
+  })
   it('a single print becomes a one-part piece with its units', () => {
     const { aParts, iUnits } = duplicatedParts({ sKind: 'print', oPrint: makePrint('keyring', { units: 4 }) }, [], 'new', '2026-12-12')
     expect(aParts).toHaveLength(1)

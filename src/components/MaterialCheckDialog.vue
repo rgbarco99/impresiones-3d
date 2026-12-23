@@ -162,7 +162,7 @@ const addToList = async (oNeed: MaterialNeed) => {
           Alguna parte apunta a una bobina que ya no está en Filamentos: {{ sGrams(oCheck.aUnknownSpools.reduce((fSum, oSpool) => fSum + oSpool.fGrams, 0)) }} sin comprobar.
         </v-alert>
 
-        <v-empty-state v-if="aPieces.length === 0" :icon="mdiScaleBalance" title="Nada por imprimir" text="Ninguna pieza tiene placas pendientes ni fallos por repetir." />
+        <v-empty-state v-if="aPieces.length === 0" :icon="mdiScaleBalance" title="Nada por imprimir" text="Ninguna pieza tiene placas pendientes." />
       </v-card-text>
 
       <v-divider />

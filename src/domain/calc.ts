@@ -304,25 +304,15 @@ export interface ProjectSummary {
 }
 
 /**
- * Print time still ahead: every pending part, what is left of the ones on the
- * printer, and the failed plates that nobody has queued again. A failed attempt
- * with a pending retry counts once, through that retry.
+ * Print time still ahead: every pending part and what is left of the ones on the
+ * printer. A failed attempt adds nothing: «Repetir» queues it again as a pending part,
+ * and a plate may well have been redone in other plates of a re-sliced .3mf.
  */
 export function remainingMinutes(aParts: Print[], dNow: Date): number {
   let fMinutes = 0
-  const mPlates = new Map<string, Print[]>()
   for (const oPart of aParts) {
     if (oPart.status === 'Pendiente') fMinutes += oPart.minutes
     else if (oPart.status === 'En curso') fMinutes += runningState(oPart, dNow).iLeftMinutes ?? oPart.minutes
-    // Plates are grouped to tell a retry of the same plate from a second copy of it
-    const sKey = oPart.plateIndex ? `placa:${oPart.plateIndex}` : `parte:${oPart.id}`
-    mPlates.set(sKey, [...(mPlates.get(sKey) ?? []), oPart])
-  }
-  for (const aPlate of mPlates.values()) {
-    if (aPlate.some((oPart) => oPart.status === 'OK' || oPart.status === 'Pendiente' || oPart.status === 'En curso')) continue
-    // Nothing queued for this plate: its last attempt is the one to repeat
-    const oLast = [...aPlate].sort((oLeft, oRight) => oLeft.date.localeCompare(oRight.date))[aPlate.length - 1]
-    if (oLast) fMinutes += oLast.minutes
   }
   return Math.round(fMinutes)
 }

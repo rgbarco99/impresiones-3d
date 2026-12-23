@@ -186,6 +186,38 @@ with sync_playwright() as p:
     assert plates() == len(aPieceParts)
     print(f'filtros de partes: {iDone} hechas, {iOpen} pendientes, y sin fallidas la pieza no sale')
 
+    # 4c. A failed part adds nothing to the time left; «Repetir» in its editor queues it again
+    def fmt_minutes(iMinutes):
+        return f'{iMinutes // 60} h {iMinutes % 60:02d} min' if iMinutes >= 60 else f'{iMinutes} min'
+    aFailed = [x for x in data('prints') if x.get('projectId') and x['status'] == 'Fallida'
+               and any(y.get('projectId') == x['projectId'] and y['status'] == 'Pendiente' for y in data('prints'))]
+    assert aFailed, 'hace falta una pieza con una parte fallida y alguna pendiente'
+    failed = aFailed[0]
+    piece = [x for x in data('projects') if x['id'] == failed['projectId']][0]
+    def left_of(project_id):
+        return sum(x['minutes'] for x in parts_of(project_id) if x['status'] == 'Pendiente')
+    page.get_by_role('button', name='Todas', exact=True).first.click()
+    card = page.locator('.piece').filter(has_text=piece['name'])
+    card.first.wait_for(timeout=10000)
+    assert f'Quedan {fmt_minutes(left_of(piece["id"]))}' in card.inner_text(), card.inner_text()[:400]
+    card.locator('.piece__thumb, img').first.scroll_into_view_if_needed()
+    page.screenshot(path=f'{OUT}/36e-quedan-solo-pendientes.png')
+    iBefore = left_of(piece['id'])
+    card.locator('.plate').filter(has_text=failed['title']).filter(has_text='Fallida').first.locator('.plate__name').click()
+    d = dialog(page)
+    oRetry = d.get_by_role('button', name='Repetir')
+    oRetry.wait_for(timeout=5000)
+    page.wait_for_timeout(600)
+    page.screenshot(path=f'{OUT}/36f-editor-fallida-repetir.png')
+    oRetry.click()
+    page.wait_for_timeout(1500)
+    d.get_by_text('Repetición creada como pendiente').wait_for(timeout=5000)
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(2500)
+    assert left_of(piece['id']) == iBefore + failed['minutes'], (left_of(piece['id']), iBefore, failed['minutes'])
+    assert f'Quedan {fmt_minutes(iBefore + failed["minutes"])}' in card.inner_text()
+    print(f'tiempo que queda: «{piece["name"]}» suma solo lo pendiente; «Repetir» en «{failed["title"]}» añade {failed["minutes"]} min')
+
     # 5. Compras: ticking an item with no cost opens the editor
     item = [x for x in data('shopping') if not x.get('bought')][0]
     page.goto(BASE + '#/compras')

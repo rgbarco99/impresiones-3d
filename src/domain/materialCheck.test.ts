@@ -36,7 +36,7 @@ const makePart = (sId: string, oExtra: Partial<Print> = {}): Print => ({
 const dataWith = (aPrints: Print[], aFilaments: Filament[]): DataSet => ({ ...emptyDataSet(), prints: aPrints, filaments: aFilaments })
 
 describe('partsToPrint', () => {
-  it('counts pending plates and failures nobody queued again', () => {
+  it('counts the pending plates only: a failure counts once it is queued again', () => {
     const aParts = [
       makePart('pendiente', { plateIndex: 1 }),
       makePart('en curso', { plateIndex: 2, status: 'En curso' }),
@@ -45,7 +45,7 @@ describe('partsToPrint', () => {
       makePart('fallida con reintento', { plateIndex: 5, status: 'Fallida' }),
       makePart('reintento', { plateIndex: 5 }),
     ]
-    expect(partsToPrint(aParts).map((oPart) => oPart.id).sort()).toEqual(['fallida sin repetir', 'pendiente', 'reintento'])
+    expect(partsToPrint(aParts).map((oPart) => oPart.id).sort()).toEqual(['pendiente', 'reintento'])
   })
 })
 
